@@ -1,3 +1,62 @@
+import { waterExit, blockedExit, workshopEscape } from "./provision-escape.js";
+import { urgentRecovery } from "./provision-recovery.js";
+import {
+  retreatSearch,
+  fallbackSearch,
+  prospectSearch,
+  alternateRoute,
+} from "./provision-return.js";
+import { pickupSearch } from "./provision-pickup.js";
+import {
+  wheatSearch,
+  berrySearch,
+  nearbyFood,
+  recoveryCrops,
+  firstFieldSearch,
+  fieldMaintenance,
+  fieldRoute,
+} from "./provision-food.js";
+import {
+  resumeTree,
+  timberRoute,
+  treeSearch,
+  gatherFuel,
+} from "./provision-timber.js";
+import {
+  resumeFiring,
+  supplyFurnace,
+  deliverOre,
+} from "./provision-furnace.js";
+import { unloadCargo, expeditionStorage } from "./provision-storage.js";
+import { visibleMinerals } from "./provision-ore.js";
+import { relaySupplies } from "./provision-workshop.js";
+import {
+  soilSearch,
+  sandSearch,
+  patchSearch,
+  repairSearch,
+} from "./provision-repair.js";
+import { probePlanner, exploreRock } from "./provision-probe.js";
+import { recipeSearch, essentialSupplies } from "./provision-materials.js";
+import { ironEquipment } from "./provision-equipment.js";
+import {
+  SupplyMemory,
+  ironReserveTarget,
+  ironUnits,
+  canBridge,
+  type Unsafe,
+  harvestPicks,
+  SupplyChecks,
+  mineAnchor,
+  failureRetryMs,
+  workshopRecheckRadius,
+  wading,
+  equipPick,
+  protectedWall,
+  protectedHarvest,
+  type ApproachCounts,
+  returnThrough,
+} from "./provision-context.js";
 import { recordSelection } from "./provision-selection.js";
 import type { Action, Rest } from "./provision-action.js";
 import { treadOverlap } from "./grass-descent.js";
@@ -8,27 +67,15 @@ import { forestWork, noteCut } from "./forest.js";
 import { forestValid } from "./forest-site.js";
 import { bedHead, hasBed, prepareBed, tableSpace } from "./bedding.js";
 import { breed, selectPair } from "./breeding.js";
-import {
-  workshopAccess,
-  workshopButton,
-  workshopExit,
-} from "./workshop-access.js";
+import { workshopAccess, workshopButton } from "./workshop-access.js";
 import { FurnaceBank } from "./furnace-bank.js";
 import { canReceive } from "../minecraft/pickup-space.js";
 import { DiamondSearch } from "./diamond-supply.js";
 import { miningOrder } from "./materials.js";
-import { mineralYield, oreTier, oreTiers } from "../minecraft/ore.js";
+import { mineralYield, oreTier } from "../minecraft/ore.js";
 import { Roadwork } from "./roadwork.js";
-import { footingMaterials } from "../minecraft/footing.js";
+import { caveBank, supportsPlayer } from "./escape.js";
 import {
-  caveBank,
-  escapeStep,
-  supportsPlayer,
-  restoreTread,
-  rejoinStair,
-} from "./escape.js";
-import {
-  candidate,
   miningShelter,
   residence,
   canResupplyPick,
@@ -36,14 +83,11 @@ import {
   prepareHandles,
   relayDestination,
   relayDisrupted,
-  fitFurnace,
   stowCargo,
   processingMinimum,
   furnaceBay,
   surfaceBase,
-  relayLanding,
   inspectRelay,
-  lightBehind,
   relayStep,
   visitNeeded,
   unloadStone,
@@ -60,22 +104,14 @@ import {
   cell,
   standingCell,
   galleryFloor,
-  nearbyTip,
   reconcilePassageStep,
   recordPassageCut,
   recordPassageWalk,
   refillTarget,
   retrace,
 } from "./gallery.js";
-import {
-  address,
-  initial,
-  detect,
-  deferPassage,
-  rememberBank,
-  beyondBank,
-} from "./outcomes.js";
-import { coastLeg, diagonalExit, passageLeg, type Passage } from "./coast.js";
+import { address, initial, detect, deferPassage } from "./outcomes.js";
+import { coastLeg, passageLeg, type Passage } from "./coast.js";
 import { food, shortages, tool } from "./provision-needs.js";
 import {
   candidatePolicy,
@@ -83,16 +119,9 @@ import {
   recordWork,
   workRetry,
 } from "./provision-policy.js";
-import { DecisionChecks } from "./decision.js";
 import { quarryStands } from "./quarry.js";
-import { fieldExit, Garden, canCultivate, hoes } from "./garden.js";
-import {
-  drySandEdge,
-  sandEdges,
-  sandRadius,
-  soilBanks,
-  supportedLip,
-} from "./yard.js";
+import { Garden, canCultivate, hoes } from "./garden.js";
+import { drySandEdge } from "./yard.js";
 import {
   expansionRadius,
   canStore,
@@ -103,14 +132,11 @@ import {
 import { offset, reservedSite } from "./homestead.js";
 import { canLight, lightStep, torchReaches } from "./lighting.js";
 import {
-  climbBack,
   leaveContestedStair,
-  closerLeg,
   Prospect,
   surfaceRoutes,
   shelterLeg,
   ironLandings,
-  nearbyWorkface,
   type Walk,
 } from "./prospect.js";
 import {
@@ -120,15 +146,12 @@ import {
   rememberSoil,
   findBreach,
   surveyYard,
-  repairStep,
   noteRepairArrival,
 } from "./repair.js";
 import {
   heat,
   smelt,
   settleBatch,
-  nextLoad,
-  earliestReceipt,
   product as smeltedItem,
   type Heat,
 } from "./smelting.js";
@@ -137,32 +160,23 @@ import {
   deferContestedWork,
   recentlyContestedWork,
   nearLoss,
-  recovery,
   failedRecoveryPickup,
   recoveryView,
 } from "./recovery.js";
 import { key, type Point } from "../minecraft/survey.js";
-import type { BodyVisibleEntity } from "../minecraft/player-body-observation.js";
 import type { PlayerBodyObservation as View } from "../minecraft/player-body.js";
-import { findInventoryEquipmentUpgrade } from "../player/equipment-upkeep.js";
 import { box, type RoomState } from "./model.js";
 import {
   move,
-  timberStep,
-  fieldPlanks,
   afterTreeStep,
   continueTree,
-  type Harvest,
   allocate,
   availableStock,
   due,
-  furnaceInputs,
-  consumedGoal,
   allowed,
   approach,
   offLimits,
   supportTable,
-  placeStation,
   inBedRange,
   sleepPlan,
   shearable,
@@ -170,10 +184,9 @@ import {
   type World,
   type Step,
 } from "./planning.js";
+import type { passingCargo } from "./storage.js";
 import {
   homeReserve,
-  fitsCargo,
-  passingCargo,
   storageReach,
   stoneReserve,
   type Stores,
@@ -183,159 +196,15 @@ import type { Execute } from "./room.js";
 
 export { availableStock };
 
-const ironReserveTarget = 128;
-
-// Count portable supplies only. Stored blocks are usable iron, unlike the
-// floor of a workshop. Storage memory already coalesces double chests.
-function ironUnits(stock: Context["stock"]) {
-  return (
-    (stock.raw_iron ?? 0) +
-    (stock.iron_ingot ?? 0) +
-    (stock.iron_ore ?? 0) +
-    (stock.deepslate_iron_ore ?? 0) +
-    9 * ((stock.iron_block ?? 0) + (stock.raw_iron_block ?? 0)) +
-    Math.floor((stock.iron_nugget ?? 0) / 9)
-  );
-}
-
-function canBridge(s: RoomState, free: Context["stock"]) {
-  return (
-    !s.locks.includes("place") &&
-    !s.locks.includes("equip") &&
-    footingMaterials.some((name) => (free[name] ?? 0) > 0)
-  );
-}
 export type { SupplyTrace } from "./provision-action.js";
-type Unsafe = (p: Point) => boolean;
-
-// Opportunistic pickup is not a recovery mission. A small horizontal
-// distance alone can hide a long walk down a ledge and back.
-export function quickPickup(from: Point, p: Point) {
-  return range(from, p) <= 6 && Math.abs(from.y - p.y) <= 1.5;
-}
-
-const harvestPicks: Readonly<Record<string, number>> = {
-  wooden_pickaxe: 1,
-  golden_pickaxe: 1,
-  stone_pickaxe: 2,
-  copper_pickaxe: 2,
-  iron_pickaxe: 3,
-  diamond_pickaxe: 4,
-  netherite_pickaxe: 4,
-};
-export function stairPick(
-  rock: string,
-  preferred: string,
-  hand: string | undefined,
-  usable: (name: string) => boolean,
-) {
-  const tier = oreTier(rock);
-  if (!tier) return preferred;
-  const suitable = (name: string) =>
-    (harvestPicks[name] ?? 0) >= tier && usable(name);
-  return hand && suitable(hand)
-    ? hand
-    : Object.keys(harvestPicks).find(suitable);
-}
-
-const minerals = [
-  "raw_iron",
-  "raw_copper",
-  "raw_gold",
-  "coal",
-  "diamond",
-  "emerald",
-  "quartz",
-  "redstone",
-  "lapis_lazuli",
-  "gold_nugget",
-  ...Object.keys(oreTiers),
-];
-
-// Local replay of the opportunistic ore pass. Other planners (notably
-// iron supply) may still select a block later in the same decision.
-type OreOutcome =
-  | "capacity"
-  | "repair"
-  | "protected"
-  | "changed"
-  | "support"
-  | "ineligible"
-  | "tool"
-  | "approach"
-  | "selected";
-type OreCounts = Record<string, Partial<Record<OreOutcome | "seen", number>>>;
-class SupplyChecks extends DecisionChecks {
-  // The first reserve trip has no relay or equipment shortage. Preserve
-  // the same demand through selection, monitoring and the dispatch check.
-  reserveShortfall = 0;
-  orePass = "earlierAction";
-  readonly ores = Object.create(null) as OreCounts;
-
-  count(name: string, outcome: OreOutcome | "seen") {
-    const row = (this.ores[name] ??= {});
-    row[outcome] = (row[outcome] ?? 0) + 1;
-  }
-}
-
-// Route memory survives the loss of workshop furniture. Never use this
-// position as proof that a particular chest or furnace can still be used.
-function mineAnchor(s: RoomState, c: Context) {
-  const r = s.relay;
-  if (r?.dimension === c.dimension && r.visits > 0 && r.stay) return r;
-}
-const failureRetryMs = 60000;
-const workshopRecheckRadius = 16;
-const wading = (w: World, p: Point) =>
-  ["water", "seagrass", "tall_seagrass", "kelp", "kelp_plant"].includes(
-    w.block(p) ?? "",
-  );
-const equipPick = (item: string) =>
-  ({ kind: "equip", item, destination: "hand" }) as const;
-
-function protectedWall(s: RoomState, dimension: string, p: Point) {
-  return (
-    reservedSite(s, dimension, p) ||
-    s.repairs.some((r) => r.dimension === dimension && range(r.position, p) < 4)
-  );
-}
-
-// A trunk identified before the first cut can border a repair without
-// belonging to the wall. Keep the wider buffer for leaves and scaffolding.
-function protectedHarvest(s: RoomState, w: World, tree: Harvest, p: Point) {
-  if (w.block(p) !== tree.log || !tree.logs.some((q) => key(q) === key(p)))
-    return protectedWall(s, tree.dimension, p);
-  return (
-    reservedSite(s, tree.dimension, p) ||
-    s.repairs.some(
-      (r) => r.dimension === tree.dimension && key(r.position) === key(p),
-    )
-  );
-}
-
-export interface ApproachCounts {
-  covered: number;
-  unshielded: number;
-  otherRisk: number;
-  selectedCovered: boolean;
-  arrival: "pending" | "confirmed" | "missed" | null;
-}
-
-// Rebuild the next prerequisite from fresh inventory on every wake. Nothing
-// is dequeued or marked complete on the strength of an attempted input.
-function returnThrough(
-  leg: NonNullable<ReturnType<typeof workshopAccess>>,
-  survey: Point,
-): Walk & Action {
-  return {
-    ...leg,
-    survey,
-    returning: true,
-    ...(leg.workshopDoor.cross ? {} : { via: true as const }),
-  };
-}
+export {
+  quickPickup,
+  stairPick,
+  type ApproachCounts,
+} from "./provision-context.js";
 
 export class Provisioner {
+  private readonly memory = new SupplyMemory();
   private readonly bank = new FurnaceBank();
   // Preserve the destination, never a button or permission, across the two
   // legs of a return. Reconstruct the entrance from the next observation.
@@ -422,7 +291,7 @@ export class Provisioner {
       Date.now() < this.takeCoverUntil || (!!this.contact && this.contact())
     );
   }
-  private kilnSeen?: { position: Point; dimension: string; until: number };
+
   private passage:
     | undefined
     | {
@@ -433,8 +302,7 @@ export class Provisioner {
       };
   private checkCoast = 0;
   private swimming?: { p: Point; dimension: string; until: number };
-  private shores: { p: Point; dimension: string; until: number }[] = [];
-  private nextShore = 0;
+
   private shoreArrival?: { p: Point; dimension: string; until: number };
   private soilVisits: { p: Point; dimension: string; until: number }[] = [];
   private blockedBanks: { p: Point; dimension: string; until: number }[] = [];
@@ -484,31 +352,7 @@ export class Provisioner {
     )
       return transfer;
   }
-  private trunk: Harvest | undefined;
-  private interruptedTree: Harvest | undefined;
-  private lastLog: { tree: Harvest; held: number; until: number } | undefined;
-  // A missed cut says nothing about another tree in the same grove.
-  // Retain each failed root across trips, including alternating targets.
-  private readonly failedTimber = new Map<string, number>();
-  private deferTree(dimension: string, root: Point, now: number) {
-    for (const [id, until] of this.failedTimber)
-      if (until <= now) this.failedTimber.delete(id);
-    this.failedTimber.set(dimension + ":" + key(root), now + 180000);
-  }
-  private timberTrip:
-    | {
-        home: Point;
-        dimension: string;
-        returning: boolean;
-        limit: number;
-        until: number;
-        target: Point;
-        legs: number;
-        spareUntil?: number;
-        repairWood?: Action["repairWood"];
-        fuel?: { until: number; units: number };
-      }
-    | undefined;
+
   private stalledDelivery?: {
     dimension: string;
     from: Point;
@@ -1089,211 +933,28 @@ export class Provisioner {
       w.block(offset(feet, 0, -2)) === "water"
     )
       return pause("水面で着水を確認", 250);
-    if (v.self.inWater && !s.locks.includes("move_to")) {
-      checks.add("安全", "水中では岸への退避を優先");
-      const p = {
-        x: Math.floor(c.position.x),
-        y: Math.floor(c.position.y),
-        z: Math.floor(c.position.z),
-      };
-      const dry = (q: Point) => w.block(q) === "air";
-      const solid = (q: Point) =>
-        /^(grass_block|dirt|stone|cobblestone|sand|[a-z_]+_planks)$/u.test(
-          w.block(q) ?? "",
-        );
-      const below = { ...p, y: p.y - 1 };
-      const continuation =
-        this.swimming?.dimension === c.dimension &&
-        this.swimming.until > now &&
-        range(this.swimming.p, c.position) < 1.6;
-      // A shelf can be wider than the local five-cell wading search.
-      // Continue along it only with uninterrupted, verified footing.
-      const shelf = solid(below);
-      // Crossing several legs on one shallow shelf must admit the same
-      // plants as wading. Never infer a deep swimming route from a plant.
-      const passableWater = (q: Point) =>
-        shelf
-          ? wading(w, q) && solid(offset(q, 0, -1))
-          : w.block(q) === "water";
-      const blocked = (q: Point) =>
-        reservedSite(s, c.dimension, q) || restricted(q);
-      const clearSwim = (target: Point, distance: number) => {
-        const n = Math.min(distance, 6);
-        for (let k = 1; k <= n; k++) {
-          const q = offset(
-            p,
-            Math.sign(target.x - p.x) * k,
-            0,
-            Math.sign(target.z - p.z) * k,
-          );
-          if (
-            blocked(q) ||
-            blocked(offset(q, 0, 1)) ||
-            !dry(offset(q, 0, 1)) ||
-            !dry(offset(q, 0, 2))
-          )
-            return false;
-          if (k === distance) {
-            if (
-              !solid(q) &&
-              !["clay", "sandstone", "gravel"].includes(w.block(q) ?? "")
-            )
-              return false;
-          } else if (!passableWater(q)) return false;
-        }
-        return true;
-      };
-      if (shelf && !continuation && wading(w, p) && dry(offset(p, 0, 1))) {
-        // Finish an in-reach stock check before walking straight back
-        // to shore. Revalidate any requested withdrawal as on dry land.
-        const trip = this.arrival;
-        if (
-          trip?.dimension === c.dimension &&
-          trip.until > now &&
-          !threatened &&
-          !v.self.suffocating &&
-          !v.self.onFire &&
-          (v.self.oxygen ?? 20) > 14
-        ) {
-          stores.refresh(s, w, c, restricted);
-          const check =
-            this.resumeWithdrawal(s, c, stores, now) ??
-            stores.inspectAt(c, trip.at);
-          if (
-            check?.op?.kind === "open_window" &&
-            allowed(check.op, s, c.dimension) &&
-            !this.failures.has(JSON.stringify(check.op))
-          )
-            return check;
-        }
-        const exits: Point[] = [];
-        for (const [x, z] of [
-          [1, 0],
-          [-1, 0],
-          [0, 1],
-          [0, -1],
-        ] as const) {
-          for (let d = 1; d <= 5; d++) {
-            const q = { x: p.x + x * d, y: p.y, z: p.z + z * d };
-            if (
-              reservedSite(s, c.dimension, q) ||
-              restricted(q) ||
-              reservedSite(s, c.dimension, offset(q, 0, 1)) ||
-              !dry({ ...q, y: q.y + 1 })
-            )
-              break;
-            if (wading(w, q) && solid({ ...q, y: q.y - 1 })) continue;
-            const land = solid(q) ? { ...q, y: q.y + 1 } : q;
-            if (
-              dry(land) &&
-              dry({ ...land, y: land.y + 1 }) &&
-              solid({ ...land, y: land.y - 1 }) &&
-              !reservedSite(s, c.dimension, land)
-            )
-              exits.push(land);
-            break;
-          }
-        }
-        for (const land of exits.sort(
-          (a, b) => range(a, c.position) - range(b, c.position),
-        )) {
-          const exit = move(land, "浅瀬から岸へ戻る", 0.65);
-          if (
-            !this.failures.has(JSON.stringify(exit.op)) &&
-            exit.op &&
-            allowed(exit.op, s, c.dimension)
-          ) {
-            // A one-block lip in water needs sustained upward input.
-            // Use the same bounded swim as on a longer shelf, preserving
-            // flat walk-outs and the original nearest-bank order.
-            const distance = Math.abs(land.x - p.x) + Math.abs(land.z - p.z);
-            const clear = () =>
-              dry(offset(p, 0, 2)) && clearSwim(land, distance);
-            if (land.y === p.y + 1 && clear())
-              return { ...exit, swim: land, guardSwim: clear };
-            return exit;
-          }
-        }
-      }
-      if (
-        passableWater(p) &&
-        (shelf || w.block(below) === "water" || continuation)
-      ) {
-        // At the surface, a long swim is only a series of short hops.
-        // Find a real, loaded landing first. Never walk on an assumed floor.
-        if (dry({ ...p, y: p.y + 1 }) && dry({ ...p, y: p.y + 2 })) {
-          const options: { land: Point; target: Point; distance: number }[] =
-            [];
-          for (const [dx, dz] of [
-            [1, 0],
-            [-1, 0],
-            [0, 1],
-            [0, -1],
-          ] as const) {
-            for (let d = 1; d <= 48; d++) {
-              const q = offset(p, dx * d, 0, dz * d);
-              const up = offset(q, 0, 1);
-              if (
-                blocked(q) ||
-                blocked(up) ||
-                !dry(up) ||
-                !dry(offset(up, 0, 1))
-              )
-                break;
-              if (passableWater(q)) continue;
-              const cell = w.block(q);
-              if (
-                solid(q) ||
-                cell === "gravel" ||
-                cell === "clay" ||
-                cell === "sandstone"
-              ) {
-                const target = d <= 6 ? up : offset(p, dx * 6, 0, dz * 6);
-
-                options.push({ land: up, target, distance: d });
-              }
-              break;
-            }
-          }
-          for (const { land, target, distance } of options.sort(
-            (a, b) => a.distance - b.distance,
-          )) {
-            const step = move(
-              target,
-              land === target ? "水面から岸へ上がる" : "水面を岸に向かって泳ぐ",
-              0.65,
-            );
-            if (
-              step.op &&
-              allowed(step.op, s, c.dimension) &&
-              !this.failures.has(JSON.stringify(step.op))
-            ) {
-              checks.add(
-                "安全",
-                "上陸できる岸まで " + String(distance) + " ブロック",
-              );
-              return {
-                ...step,
-                swim: target,
-                guardSwim: () => clearSwim(target, distance),
-              };
-            }
-          }
-          if (!shelf) {
-            const diagonal = diagonalExit(w, c.position, blocked);
-            if (
-              diagonal?.op &&
-              allowed(diagonal.op, s, c.dimension) &&
-              !this.failures.has(JSON.stringify(diagonal.op))
-            ) {
-              checks.add("安全", "斜めの岸まで水面と両脇を確認");
-              return diagonal;
-            }
-          }
-          checks.add("安全", "上陸地点なし・他の行動を検討");
-        }
-      }
-    }
+    const conditions = {
+      s,
+      w,
+      c,
+      v,
+      stores,
+      now,
+      checks,
+      commit,
+      risk,
+      restricted,
+      threatened,
+      zones,
+      unsafe,
+    };
+    const waterExitAction = waterExit(conditions, {
+      swimming: this.swimming,
+      arrival: this.arrival,
+      resumeWithdrawal: () => this.resumeWithdrawal(s, c, stores, now),
+      failures: this.failures,
+    });
+    if (waterExitAction) return waterExitAction;
     // Rotate work priorities without suspending every other job at the boundary.
     if (this.steps >= 40) this.steps = 0;
     this.soilVisits = this.soilVisits.filter((b) => b.until > now);
@@ -1400,6 +1061,15 @@ export class Provisioner {
         : a;
     };
 
+    const context = {
+      ...conditions,
+      eligible,
+      choose,
+      overworld,
+      distantBase,
+      front,
+      indoors,
+    };
     if (overworld && v.self.inWater) {
       const bank = () =>
         caveBank(
@@ -1589,110 +1259,10 @@ export class Provisioner {
       const space = prepareSlots(2);
       if (space) return choose(space, "食料の補充", "受け取り枠の確保");
     }
-    // A recently respawned player may only have a shelter and a chest.
-    // Re-check current threats before inspecting it or taking food.
-    if (
-      overworld &&
-      distantBase &&
-      !front &&
-      c.health < 18 &&
-      c.food < 18 &&
-      range(c.position, distantBase) <= 32 &&
-      s.losses.some(
-        (l) => l.dimension === c.dimension && now - l.at < 300000,
-      ) &&
-      !food.some((k) => c.stock[k]) &&
-      !s.locks.includes("open_window")
-    ) {
-      const threats =
-        v.perception.nearbyHostiles?.entities.filter(
-          (m) => m.health !== 0 && m.position.dimension === c.dimension,
-        ) ?? [];
-      const excluded = (p: Point) =>
-        restricted(p) ||
-        range(p, distantBase) > 8 ||
-        threats.some((m) => m.distance <= 12 || range(m.position, p) <= 12);
-      stores.refresh(s, w, c, excluded, distantBase);
-      const meal = stores.fetch(c, food, 4) ?? stores.inspect(c);
-      // Known food still has priority. Leave distant unknown boxes to the
-      // ordinary scan below when we can get back to a tended field.
-      if (
-        eligible(meal) &&
-        (meal.take || !urgentField || meal.op?.kind !== "move_to")
-      )
-        return choose(meal, "復活後の食料補給");
-    }
-    const rescue = recovery(s, w, c, v, food, risk);
-    if (eligible(rescue)) return choose(rescue);
-    const upgrade = findInventoryEquipmentUpgrade(v);
-    if (upgrade) {
-      const equip: Step = {
-        phase: "装備を整える",
-        op: {
-          kind: "equip",
-          item: upgrade.item.name,
-          destination: upgrade.destination,
-        },
-      };
-      if (eligible(equip)) return choose(equip);
-    }
-    if (c.stock.shield && !v.self.equipment["off-hand"]) {
-      const equip: Step = {
-        phase: "盾を構える",
-        op: { kind: "equip", item: "shield", destination: "off-hand" },
-      };
-      if (eligible(equip)) return choose(equip);
-    }
-    if (reroute && overworld && !s.locks.includes("move_to")) {
-      // Get off the floor of the hollow first. A range below one forces
-      // an actual step, and failed landings remain excluded by eligible().
-      const here = {
-        x: Math.floor(c.position.x),
-        y: Math.floor(c.position.y),
-        z: Math.floor(c.position.z),
-      };
-      const options: Point[] = [];
-      const free = (p: Point) =>
-        ["air", "short_grass"].includes(w.block(p) ?? "");
-      for (const [x, z] of [
-        [1, 0],
-        [-1, 0],
-        [0, 1],
-        [0, -1],
-      ] as const) {
-        const q = offset(here, x, 0, z);
-        const up = !free(q);
-        const p = up ? offset(q) : q;
-        if (
-          !free(p) ||
-          !free(offset(p)) ||
-          (up && !free(offset(here, 0, 2))) ||
-          !/^(?:grass_block|dirt|stone|cobblestone|andesite|granite|diorite|gravel|[a-z_]+_planks)$/u.test(
-            w.block(offset(p, 0, -1)) ?? "",
-          ) ||
-          restricted(p)
-        )
-          continue;
-        if (up || range(p, exit.toward) < range(here, exit.toward))
-          options.push(p);
-      }
-      options.sort(
-        (a, b) =>
-          Number(w.safeApproach?.(a, "supply") === false) -
-            Number(w.safeApproach?.(b, "supply") === false) ||
-          b.y - a.y ||
-          range(a, exit.toward) - range(b, exit.toward),
-      );
-      for (const p of options) {
-        const step = {
-          ...move(p, "帰路の段差から離脱", 0.65),
-          bed: exit.toward,
-          exitStep: true,
-        };
-        if (eligible(step)) return choose(step, "安全な足場に移る");
-      }
-    }
-
+    const urgentRecoveryAction = urgentRecovery(context, { urgentField });
+    if (urgentRecoveryAction) return urgentRecoveryAction;
+    const blockedExitAction = blockedExit(context, { reroute, exit });
+    if (blockedExitAction) return blockedExitAction;
     const returnForWorkshop = () => {
       if (reroute || !overworld || s.locks.includes("move_to")) return;
       // A distant bed is only a hint. Revisit a known workshop before
@@ -1764,89 +1334,10 @@ export class Provisioner {
             j.intent.crop === "wheat" &&
             j.field?.plots.length,
         ));
-    const sideExit = () => {
-      if (
-        !overworld ||
-        front ||
-        !distantBase ||
-        v.self.inWater ||
-        this.prospect.openingStair ||
-        !s.workMisses?.length
-      )
-        return;
-      const live = w.context();
-      if (
-        live.dimension !== c.dimension ||
-        live.position.y >= distantBase.y - 3
-      )
-        return;
-      return rejoinStair(
-        s,
-        w,
-        live,
-        (p) => restricted(p) || protectedWall(s, live.dimension, p),
-        availableStock(s, live, w),
-      );
-    };
-    const side = sideExit();
-    if (eligible(side))
-      return choose(
-        {
-          ...side,
-          exitGuard: () =>
-            JSON.stringify(sideExit()?.op) === JSON.stringify(side.op),
-        },
-        "帰路",
-        "空洞から試掘の階段へ",
-      );
-    const repairStair = () => {
-      const live = w.context();
-      if (
-        !overworld ||
-        !s.experience?.depart ||
-        !distantBase ||
-        distantBase.y - live.position.y < 8 ||
-        live.dimension !== c.dimension
-      )
-        return;
-      return restoreTread(
-        s,
-        w,
-        live,
-        (p) => restricted(p) || protectedWall(s, live.dimension, p),
-        availableStock(s, live, w),
-      );
-    };
-    const tread = repairStair();
-    if (eligible(tread))
-      return choose(
-        {
-          ...tread,
-          exitGuard: () =>
-            JSON.stringify(repairStair()?.op) === JSON.stringify(tread.op),
-        },
-        "帰路",
-        "上りの段差を復旧",
-      );
-    const escape = () =>
-      escapeStep(
-        s,
-        w,
-        w.context(),
-        (p) => restricted(p) || protectedWall(s, c.dimension, p),
-        v.self.equipment.hand?.name,
-      );
-    const notch = escape();
-    if (eligible(notch))
-      return choose(
-        {
-          ...notch,
-          exitGuard: () =>
-            JSON.stringify(escape()?.op) === JSON.stringify(notch.op),
-        },
-        "帰路",
-        "採掘した低所から退避",
-      );
+    const workshopEscapeAction = workshopEscape(context, {
+      prospecting: this.prospect,
+    });
+    if (workshopEscapeAction) return workshopEscapeAction;
     // A restart or emergency can end an outbound trip beyond the bed
     // survey. A remembered base is a direction, not proof of a safe bed.
     const strandedAt = (p: Point) =>
@@ -1876,74 +1367,6 @@ export class Provisioner {
           "調達",
           "到着後すぐに回復の帰路に戻る作業は回復後に再開",
         ));
-    const retreat = () => {
-      if ((!weakened && !stranded && !breakingOff) || !overworld) return;
-      // Seek food and shelter before risking another harvest trip.
-      // The next observation must reconfirm every intermediate leg.
-      const base = recoveryBase;
-      if (base && outsideRecovery(c.position) && !s.locks.includes("move_to")) {
-        // A fed player can regenerate during a stationary craft. Do not
-        // turn back at the last step of a short workshop approach.
-        if (
-          !front &&
-          !breakingOff &&
-          !threatened &&
-          !v.self.inWater &&
-          c.food >= 18 &&
-          range(c.position, base) <= 16 &&
-          !s.locks.includes("craft") &&
-          !supportTable({ ...c, stock: free }, w, zones) &&
-          shortages(c, v).some(({ items }) =>
-            items.some((item) => {
-              const recipe = w.recipe(item, free);
-              return recipe?.table && !recipe.missing;
-            }),
-          )
-        )
-          return;
-        const reject = (p: Point) => restricted(p);
-        const mouth = retrace(
-          w,
-          c,
-          s.experience,
-          (q) => reject(q) || protectedWall(s, c.dimension, q),
-        );
-        if (mouth) {
-          const step: Walk = {
-            ...move(mouth, "退避・水平坑道から階段の踊り場へ戻る", 0.55),
-            survey: mouth,
-            via: true,
-            returning: true,
-            retrace: true,
-          };
-          if (eligible(step)) return choose(step, "帰路", "採掘区間から退出");
-        }
-        const dest =
-          range(base, c.position) <= 24 && !reject(base)
-            ? base
-            : shelterLeg(w, c.position, base, reject);
-        if (dest) {
-          const step = {
-            ...move(
-              dest,
-              weakened
-                ? "体力の回復を優先して拠点に戻る"
-                : "安全な足場を経由して拠点に戻る",
-              2,
-            ),
-            bed: base,
-          };
-          if (eligible(step)) return choose(step, "安全な場所で回復");
-        }
-      }
-    };
-    const chooseRetreat = (): Action | undefined => {
-      const back = retreat();
-      if (!back) return;
-      if (commit && breakingOff)
-        deferContestedWork(breakingOff, c.position, now);
-      return { ...back, retreat: true };
-    };
     const carriedSlots = v.self.inventory.filter(
       (i) => i.slot >= 9 && i.slot < 45,
     );
@@ -1966,122 +1389,17 @@ export class Provisioner {
       (name === "raw_iron"
         ? canCarryIron
         : freeForMinerals > 0 || (canCarryIron && stackRoom(name) >= count));
-    // Reaching an intermediate retreat waypoint does not satisfy hunger.
-    // Keep food ahead of the material order on both sides of the retreat
-    // threshold, including the harvest and crafting steps on arrival.
-    const drop = (
-      items: string[],
-      incidental = false,
-      accept?: (entity: BodyVisibleEntity) => boolean,
-    ): Step | undefined => {
-      const itemsInReach = v.perception.nearbyDroppedItems?.entities.filter(
-        (d) =>
-          d.droppedItem &&
-          items.includes(d.droppedItem.name) &&
-          (!incidental ||
-            !tight ||
-            !minerals.includes(d.droppedItem.name) ||
-            fitsMineral(d.droppedItem.name, d.droppedItem.count)) &&
-          !(
-            weakened &&
-            food.includes(d.droppedItem.name) &&
-            unsafe(d.position)
-          ) &&
-          !this.failures.has(
-            JSON.stringify({ kind: "collect_item", entityId: d.id }),
-          ) &&
-          d.distance <= 24 &&
-          (!accept || accept(d)) &&
-          (!incidental || quickPickup(c.position, d.position)) &&
-          d.position.dimension === c.dimension &&
-          !restricted(d.position) &&
-          !offLimits(
-            {
-              x: Math.floor(d.position.x),
-              y: Math.floor(d.position.y),
-              z: Math.floor(d.position.z),
-            },
-            zones,
-          ),
-      );
-      const e =
-        itemsInReach?.find(
-          (d) =>
-            !risk(d.position) &&
-            w.safeApproach?.(d.position, "supply") !== false,
-        ) ?? itemsInReach?.[0];
-      if (e)
-        return {
-          phase: "必需品の回収・" + String(e.droppedItem?.name),
-          op: { kind: "collect_item", entityId: e.id },
-        };
-    };
-    const replantWheat = (free: Context["stock"]) => {
-      const replant = s.replant;
-      if (replant?.dimension === c.dimension) {
-        const p = replant.position;
-        const cell = w.block(p),
-          soil = w.block({ ...p, y: p.y - 1 });
-        if ((cell && cell !== "air") || (soil && soil !== "farmland")) {
-          s.replant = s.seedPlot;
-          delete s.seedPlot;
-        } else if (
-          cell === "air" &&
-          soil === "farmland" &&
-          free.wheat_seeds &&
-          !restricted(p)
-        ) {
-          const phase = "収穫した小麦を植え直す";
-          const plant = {
-            phase,
-            op: { kind: "place", position: p, item: "wheat_seeds", face: "up" },
-            expectedBlock: "air",
-          } as const;
-          // Check the interaction even when the first action will be a walk.
-          // Leaving the field must not bypass a failed sow or a placement lock.
-          if (restricted(offset(p, 0, -1)) || !eligible(plant)) return;
-          const here = standingCell(w, c.position);
-          if (
-            range(c.position, offset(p, 0.5, 0, 0.5)) <= 3.2 &&
-            here.y >= p.y - 1 &&
-            w.visibleFloor?.(p) !== false
-          )
-            return plant;
-          // A broad radius can end two blocks below the tilled surface.
-          // Prefer walking onto the bank, not jumping onto the crop.
-          const bank = [
-            offset(p, 1, 0),
-            offset(p, -1, 0),
-            offset(p, 0, 0, 1),
-            offset(p, 0, 0, -1),
-          ]
-            .filter((q) => {
-              const floor = w.block(offset(q, 0, -1));
-              return (
-                (floor === "grass_block" ||
-                  floor === "dirt_path" ||
-                  galleryFloor(floor ?? "")) &&
-                w.block(q) === "air" &&
-                w.block(offset(q)) === "air" &&
-                !restricted(q)
-              );
-            })
-            .sort((a, b) => range(c.position, a) - range(c.position, b));
-          // If the bank still has no sight line, finish on the plot.
-          // Never alternate between banks that hide the same soil.
-          if (key(here) === key(p)) return;
-          const onBank = bank.some((q) => key(here) === key(q));
-          for (const q of onBank ? [p] : [...bank, p]) {
-            const leg = move(q, "移動・" + phase, 0.65);
-            if (eligible(leg)) return leg;
-          }
-        }
-      }
-    };
+    const drop = pickupSearch(context, {
+      tight,
+      fitsMineral,
+      weakened,
+      failures: this.failures,
+    });
+    const replantWheat = wheatSearch(context);
     // An injury can interrupt a cut. Dismantle our own reachable steps
     // before a meal trip, unless escaping takes precedence.
     const pauseHarvest = needMeal && forage && !front;
-    const activeTree = this.trunk;
+    const activeTree = this.memory.trunk;
     if (pauseHarvest && activeTree && !breakingOff && !threatened) {
       const down = continueTree(
         w,
@@ -2094,20 +1412,36 @@ export class Provisioner {
       if (down) return choose(down, "備蓄の材料");
       if (commit) {
         if (activeTree.dimension === c.dimension && activeTree.logs.length)
-          this.interruptedTree = activeTree.scaffold.length
+          this.memory.interruptedTree = activeTree.scaffold.length
             ? activeTree
             : { ...activeTree, descending: false };
-        this.trunk = undefined;
+        this.memory.trunk = undefined;
       }
     }
     const miningJob = miningOrder(s, w, c, now);
     const free = availableStock(s, c, w);
+    const retreat = retreatSearch(context, {
+      free,
+      weakened,
+      stranded,
+      breakingOff,
+      recoveryBase,
+      outsideRecovery,
+    });
+    const chooseRetreat = (): Action | undefined => {
+      const back = retreat();
+      if (!back) return;
+      if (commit && breakingOff)
+        deferContestedWork(breakingOff, c.position, now);
+      return { ...back, retreat: true };
+    };
+
     if (
       overworld &&
       !front &&
       !breakingOff &&
-      !this.trunk &&
-      !this.timberTrip &&
+      !this.memory.trunk &&
+      !this.memory.timberTrip &&
       !miningJob &&
       !indoors &&
       !v.self.inWater &&
@@ -2126,51 +1460,18 @@ export class Provisioner {
       if (eligible(meal))
         return choose(meal, "食料の補充", "回復用の食事を確保");
     }
-    // A workshop return cannot restore health without food. Check nearby
-    // food before starting another trip, even without a remembered field.
-    const gatherBerries = () => {
-      if (s.locks.includes("use")) return;
-      for (const bush of w.ripeBerries?.() ?? []) {
-        if (
-          restricted(bush) ||
-          (needMeal && (breakingOff || threatened)) ||
-          (weakened && risk(bush))
-        )
-          continue;
-        const use = {
-          kind: "use",
-          target: { kind: "block", position: bush },
-        } as const;
-        const phase = "熟した実を摘む";
-        const step = {
-          ...approach(c, bush, use, phase),
-          expectedBlock: "sweet_berry_bush",
-        };
-        if (eligible({ op: use, phase }) && eligible(step)) return step;
-      }
-    };
-    if (
-      needMeal &&
-      !breakingOff &&
-      !threatened &&
-      !front &&
-      allowed({ kind: "consume" }, s, c.dimension)
-    ) {
-      const ready = drop(
-        food,
-        false,
-        (d) =>
-          !risk(d.position) &&
-          !!d.droppedItem &&
-          canReceive(v.self.inventory, d.droppedItem.name),
-      );
-      if (eligible(ready))
-        return choose(ready, "食料の補充", "回復用の食料を回収");
-      if (canReceive(v.self.inventory, "sweet_berries")) {
-        const berries = gatherBerries();
-        if (berries) return choose(berries, "食料の補充", "回復用の実を採取");
-      }
-    }
+    const gatherBerries = berrySearch(context, {
+      needMeal,
+      breakingOff,
+      weakened,
+    });
+    const nearbyFoodAction = nearbyFood(context, {
+      needMeal,
+      breakingOff,
+      drop,
+      gatherBerries,
+    });
+    if (nearbyFoodAction) return nearbyFoodAction;
     const growing = s.jobs.filter(
       (j) =>
         j.dimension === c.dimension &&
@@ -2210,150 +1511,37 @@ export class Provisioner {
       forage && needMeal && s.garden?.dimension === c.dimension
         ? s.garden.anchor
         : undefined;
-    if (
-      (recoveryField || (needMeal && !front && !threatened)) &&
-      !breakingOff &&
-      !growing.length
-    ) {
-      const bag = availableStock(s, c, w);
-      const sow = replantWheat(bag);
-      if (sow) return choose(sow, "畑を維持");
-      const fallen = drop(["wheat", "wheat_seeds", "hay_block"], true);
-      if (eligible(fallen))
-        return choose(fallen, "食料の補充", "足元の収穫物を回収");
-      if ((bag.wheat ?? 0) >= 3 || bag.hay_block) {
-        const item = (bag.wheat ?? 0) >= 3 ? "bread" : "wheat";
-        const recipe = w.recipe(item, bag);
-        if (recipe && !recipe.missing) {
-          const craft: Step = {
-            phase: "食料の補充・" + item,
-            op: { kind: "craft", item, count: recipe.count },
-          };
-          const task =
-            (recipe.table
-              ? supportTable({ ...c, stock: bag }, w, zones)
-              : undefined) ?? craft;
-          if (eligible(craft) && eligible(task))
-            return choose(task, "食料の補充", "手持ちの材料を加工");
-        }
-      } else if (
-        !packedForFood &&
-        (!s.replant || (!bag.wheat_seeds && !s.seedPlot))
-      ) {
-        const immature: Point[] = [];
-        for (const p of w.foodCrops?.() ?? []) {
-          const soil = offset(p, 0, -1);
-          if (
-            restricted(p) ||
-            restricted(soil) ||
-            (!recoveryField && risk(p)) ||
-            w.block(p) !== "wheat" ||
-            w.block(soil) !== "farmland"
-          )
-            continue;
-          const age = w.cropAge?.(p);
-          if (age !== 7) {
-            if ((age ?? 7) < 7) immature.push(p);
-            continue;
-          }
-          const op = { kind: "dig", position: p } as const;
-          const phase = "食料用に成熟した小麦を収穫";
-          const harvest = {
-            ...approach(c, p, op, phase),
-            expectedBlock: "wheat",
-          };
-          if (eligible({ phase, op }) && eligible(harvest))
-            return choose(harvest, "食料の補充", "成熟した小麦");
-        }
-        // A return trip can preempt ordinary farming. Check every ripe
-        // plant first, then use local supplies before leaving the field.
-        if (
-          !s.replant &&
-          !s.locks.includes("dig") &&
-          !s.locks.includes("place")
-        ) {
-          for (const p of immature) {
-            const boost = feedCrop(p);
-            if (eligible(boost))
-              return choose(boost, "食料の補充", "小麦を育てる");
-          }
-        }
-        // Surface-only waypoints cannot lead up a buried staircase. Let
-        // navigation find the ascent to the actual field, not its projection.
-        if (
-          recoveryField &&
-          now >= this.fieldCheck &&
-          recoveryField.y - c.position.y >= 8 &&
-          !restricted(recoveryField)
-        ) {
-          const plant = offset(recoveryField);
-          const visit = {
-            ...move(plant, "地下から食料のある畑へ戻る", 2),
-            visitField: true,
-          };
-          if (!restricted(plant) && eligible(visit))
-            return choose(visit, "食料の補充", "畑へ復帰");
-        }
-      }
-    }
-    // Without a known food source, check an uninspected box on the
-    // way home before spending a turn on lighting or repairs.
-    if (
-      needMeal &&
-      !forage &&
-      !front &&
-      !threatened &&
-      !breakingOff &&
-      recoveryBase &&
-      !outsideRecovery(c.position) &&
-      !s.locks.includes("open_window")
-    ) {
-      const box = stores.inspect(c);
-      if (eligible(box) && !outsideRecovery(box.storage.position))
-        return choose(box, "食料の補充", "拠点内の未確認の収納を調べる");
-    }
+    const recoveryCropsAction = recoveryCrops(context, {
+      recoveryField,
+      needMeal,
+      breakingOff,
+      growing,
+      replantWheat,
+      drop,
+      packedForFood,
+      feedCrop,
+      forage,
+      recoveryBase,
+      outsideRecovery,
+      fieldCheck: this.fieldCheck,
+    });
+    if (recoveryCropsAction) return recoveryCropsAction;
     // Ordinary food, including the remembered pantry and visible crops,
     // wins. Let upkeep check the remaining sources before a new work trip.
     if (checkEmergencyMeal && needMeal && !breakingOff && !threatened) {
       checks.add("食料", "重傷のため移動前に手持ちの非常食を再評価");
       return;
     }
-    const firstField = () => {
-      if (
-        overworld &&
-        !front &&
-        !s.replant &&
-        !growing.length &&
-        !s.smelting &&
-        !this.timberTrip &&
-        !miningJob &&
-        !threatened &&
-        !breakingOff &&
-        !indoors &&
-        !v.self.inWater &&
-        !v.self.onFire &&
-        !v.self.inLava &&
-        !tight &&
-        !food.some((item) => free[item]) &&
-        !free.hay_block &&
-        (free.wheat ?? 0) < 3
-      ) {
-        const home = surfaceBase(s);
-        if (home) {
-          return this.garden.start(
-            s,
-            w,
-            c,
-            v,
-            free,
-            home,
-            (p) => restricted(p) || risk(p),
-            eligible,
-            drop(["wheat_seeds"], false, (d) => !risk(d.position)),
-          );
-        }
-      }
-    };
+    const firstField = firstFieldSearch(context, {
+      growing,
+      miningJob,
+      breakingOff,
+      tight,
+      free,
+      drop,
+      memory: this.memory,
+      garden: this.garden,
+    });
     // A return cannot restore health while hungry. When no immediate meal
     // remains, follow a surveyed planting site before reconsidering retreat
     // on every leg, including the first trip to gather seeds.
@@ -2388,125 +1576,27 @@ export class Provisioner {
       this.checkCoast = now + 15000;
       checks.reject("帰路", "安全な迂回路・渡水先なし", this.checkCoast);
     };
-    // Resume only on a local return after recovery. A remembered crown
-    // is not a reason to start a second long trip.
-    const saved = this.interruptedTree;
-    const t = pauseHarvest
-      ? undefined
-      : (this.trunk ??
-        (!weakened &&
-        saved?.dimension === c.dimension &&
-        range(c.position, saved.root) <= 6
-          ? saved
-          : undefined));
-    if (t) {
-      if (c.dimension === t.dimension && range(c.position, t.root) <= 24) {
-        checks.add(
-          "原木",
-          "伐採対象の残り " +
-            String(t.logs.length) +
-            " 個・仮設足場 " +
-            String(t.scaffold.length) +
-            " 個",
-        );
-        // The last drop can still be above the ordinary pickup band
-        // when the return leg is chosen. Only follow this tree's log
-        // down an open column directly over its freshly cleared stump.
-        const last = this.lastLog;
-        const falling = (p: Point) => {
-          if (
-            last?.tree !== t ||
-            now >= last.until ||
-            (c.stock[t.log] ?? 0) > last.held ||
-            Math.abs(c.position.y - t.root.y) > 0.5 ||
-            p.y <= c.position.y + 1.5 ||
-            range(c.position, p) > 6 ||
-            Math.floor(p.x) !== t.root.x ||
-            Math.floor(p.z) !== t.root.z
-          )
-            return false;
-          for (let y = t.root.y; y <= Math.floor(p.y); y++)
-            if (w.block({ ...t.root, y }) !== "air") return false;
-          return true;
-        };
-        const pickup = !t.scaffold.length
-          ? drop(
-              [t.log],
-              false,
-              (e) => quickPickup(c.position, e.position) || falling(e.position),
-            )
-          : undefined;
-        if (eligible(pickup)) return choose(pickup, "原木の回収");
-        const next = continueTree(
-          w,
-          c,
-          t,
-          (p) => restricted(p) || protectedHarvest(s, w, t, p),
-          eligible,
-        );
-        if (next) {
-          if (commit && t === saved) {
-            this.trunk = t;
-            this.interruptedTree = undefined;
-          }
-          return choose(next, "備蓄の材料");
-        }
-      }
-      if (commit) {
-        if (t === saved) this.interruptedTree = undefined;
-        else this.trunk = undefined;
-      }
-    }
-    // Revisit only while passing within reach. The last log, any scaffold
-    // and urgent needs have priority; never wait for a leaf to drop a seed.
-    if (
-      s.stumps?.length &&
-      !pauseHarvest &&
-      !weakened &&
-      !threatened &&
-      !s.replant &&
-      !s.locks.includes("place")
-    ) {
-      for (const stump of s.stumps) {
-        const { sapling, root } = stump;
-        if (!canPlant(s, w, c, stump)) continue;
-        if (free[sapling]) {
-          // A failed pickup is on cooldown. If we need to step aside
-          // anyway, prefer the side where the last log landed.
-          const landed =
-            t && key(root) === key(t.root) && t.dimension === c.dimension
-              ? v.perception.nearbyDroppedItems?.entities.find(
-                  (e) =>
-                    e.droppedItem?.name === t.log &&
-                    e.position.dimension === c.dimension &&
-                    range(e.position, offset(root, 0.5, 0, 0.5)) <= 2 &&
-                    !risk(e.position),
-                )
-              : undefined;
-          const plant = plantStep(s, w, c, stump, landed?.position);
-          if (eligible(plant)) return choose({ ...plant, stump }, "植え直し");
-        } else if (!stump.collected && canReceive(carriedSlots, sapling)) {
-          const seed = drop(
-            [sapling],
-            true,
-            (e) => range(root, e.position) <= 4 && !risk(e.position),
-          );
-          if (eligible(seed)) return choose({ ...seed, stump }, "苗木の回収");
-        }
-      }
-    }
-    const trip = this.timberTrip;
+    const resumeTreeAction = resumeTree(context, {
+      pauseHarvest,
+      weakened,
+      drop,
+      free,
+      carriedSlots,
+      memory: this.memory,
+    });
+    if (resumeTreeAction) return resumeTreeAction;
+    const trip = this.memory.timberTrip;
     if (trip && reversesWork(trip.target)) trip.returning = true;
     if (
       trip &&
       (trip.dimension !== c.dimension ||
         (trip.returning && range(c.position, trip.home) <= 12))
     )
-      this.timberTrip = undefined;
+      this.memory.timberTrip = undefined;
     const cut = s.woodcut;
     if (
       overworld &&
-      !this.timberTrip?.repairWood &&
+      !this.memory.timberTrip?.repairWood &&
       cut?.repeated &&
       cut.until > now &&
       cut.dimension === c.dimension &&
@@ -2546,110 +1636,22 @@ export class Provisioner {
         );
       if (commit) cut.until = 0;
     }
-    const timberReturn = (journey: NonNullable<typeof trip>) => {
-      const home = front?.work ?? journey.home;
-      const pickup = drop(
-        journey.repairWood ? [journey.repairWood.log] : fallenLogs,
-        true,
-      );
-      if (eligible(pickup)) return choose(pickup, "原木の回収");
-
-      const reject = (p: Point) => restricted(p);
-      const leg =
-        range(c.position, home) <= 24 && !reject(home)
-          ? home
-          : shelterLeg(w, c.position, home, reject);
-      if (leg) {
-        const back = move(leg, "原木の調達から拠点へ戻る", 2);
-        if (eligible(back)) return choose(back, "資材の調達");
-      }
-      const coast = returnFromCoast(home);
-      if (coast) return coast;
-      const shorter = closerLeg(w, c.position, home, reject);
-      if (shorter) {
-        const approach = move(
-          shorter,
-          "原木の調達後に通行可能な足場から帰宅",
-          1,
-        );
-        if (eligible(approach))
-          return choose(approach, "資材の調達", "帰路の再選択");
-      }
-      // The short surface search cannot see every detour. Let ordinary
-      // navigation try the destination, respecting its failure cooldown.
-      if (!reject(home) && leg !== home) {
-        const direct = move(home, "伐採後の帰路を地形に合わせて開通", 2);
-        if (eligible(direct)) return choose(direct, "資材の調達");
-      }
-      const local =
-        journey.fuel || journey.repairWood
-          ? undefined
-          : fieldPlanks(w, availableStock(s, c, w));
-      if (commit) {
-        this.deferTree(c.dimension, journey.target, now);
-        this.timberTrip = undefined;
-      }
-      if (eligible(local)) return choose(local, "原木の現地利用");
-      checks.reject("帰路", "伐採の往復を打ち切り現地で再計画");
-    };
+    const timberReturn = timberRoute(context, {
+      drop,
+      fallenLogs,
+      returnFromCoast,
+      memory: this.memory,
+    });
     if (
       !pauseHarvest &&
-      this.timberTrip?.returning &&
+      this.memory.timberTrip?.returning &&
       !s.locks.includes("move_to")
     ) {
-      const back = timberReturn(this.timberTrip);
+      const back = timberReturn(this.memory.timberTrip);
       if (back) return back;
     }
-    if (
-      s.firing?.dimension === c.dimension &&
-      !s.locks.includes("open_window")
-    ) {
-      earliestReceipt(
-        s,
-        (b) =>
-          !restricted(b.position) &&
-          !!w.block(b.position) &&
-          eligible(heat(c, b.position, undefined, b.ore)),
-      );
-      const order = s.firing;
-      const load = nextLoad(s, w, c, free, eligible);
-      if (load && (!s.smelting || now < s.smelting.check))
-        return choose(load, "製錬", "未投入の原料を配分");
-      const stopped = [s.smelting, ...order.others].find(
-        (b) => b?.stalled && now - b.stalled.since >= 12000,
-      );
-      const need = stopped?.stalled?.count ?? Math.min(8, order.outstanding);
-      const short =
-        (order.fuel.endsWith("_planks")
-          ? Math.ceil(need / 1.5)
-          : Math.ceil(need / 8)) - (free[order.fuel] ?? 0);
-      if (short > 0 && (!s.smelting || now < s.smelting.check)) {
-        stores.refresh(s, w, c, restricted);
-        const refill = stores.fetch(c, [order.fuel], short);
-        if (
-          eligible(refill) &&
-          order.sites.some((p) => range(p, refill.storage.position) <= 8)
-        )
-          return choose(refill, "製錬", "不足した燃料を補給");
-      }
-      // No confirmed inputs remain if every receipt has been settled.
-      // Discard an impossible allocation so that a new workshop or a new
-      // supply of ore can be considered. Do not discard a loaded receipt.
-      if (
-        !s.smelting &&
-        !load &&
-        commit &&
-        ((free[order.ore] ?? 0) < Math.min(8, order.outstanding) ||
-          order.sites.every(
-            (p) =>
-              !["furnace", "blast_furnace"].includes(w.block(p) ?? "") ||
-              reservedSite(s, c.dimension, p),
-          ))
-      ) {
-        checks.add("加工能力", "未投入分を現在の設備と所持品から再計画");
-        delete s.firing;
-      }
-    }
+    const resumeFiringAction = resumeFiring(context, { free });
+    if (resumeFiringAction) return resumeFiringAction;
     const batch = s.smelting;
     // Use local storage when available. Leave room for both rock and
     // ore so the first pickup does not trigger a second trip.
@@ -2710,36 +1712,16 @@ export class Provisioner {
         )
         .map((j) => j.next),
     );
-    // Use a known box in reach. Keep the existing pressure threshold for
-    // equipment and only move cargo that frees a slot at normal pressure.
-    const nearbyCargo =
-      tight && !front
-        ? passingCargo(s, c, free, v, !!(this.trunk ?? this.interruptedTree))
-        : [];
-    if (
-      !miningJob &&
-      (used >= 35 || nearbyCargo.length) &&
-      !needMeal &&
-      !s.replant &&
-      !s.smelting &&
-      !v.self.inWater &&
-      s.storageMemory?.some(
-        (m) =>
-          m.dimension === c.dimension &&
-          ((used >= 35 && (m.space.bow ?? 0) > 0) ||
-            nearbyCargo.some((r) => fitsCargo(m.space, r))) &&
-          (range(c.position, m.position) <= storageReach ||
-            (m.mate && range(c.position, m.mate) <= storageReach)),
-      )
-    ) {
-      const space = prepareSlots(used - 32, nearbyCargo);
-      if (space)
-        return choose(
-          space,
-          "収納",
-          space.passingStore ? space.phase : "近くの収納に余分な装備を預ける",
-        );
-    }
+    const unloadCargoAction = unloadCargo(context, {
+      tight,
+      free,
+      miningJob,
+      used,
+      needMeal,
+      prepareSlots,
+      memory: this.memory,
+    });
+    if (unloadCargoAction) return unloadCargoAction;
     const isIron = (name: string) => /^(?:deepslate_)?iron_ore$/u.test(name);
     const fitsOre = (name: string) =>
       !tight ||
@@ -2867,7 +1849,7 @@ export class Provisioner {
     const kit = supplies(free, large);
     const atBase =
       !!distantBase && !underground && range(c.position, distantBase) < 32;
-    const planning = upkeep && atBase && !this.timberTrip;
+    const planning = upkeep && atBase && !this.memory.timberTrip;
     let shearsIron = 0;
     let bedTimber = false;
     if (
@@ -2875,7 +1857,7 @@ export class Provisioner {
       !underground &&
       !front &&
       !local &&
-      !this.timberTrip &&
+      !this.memory.timberTrip &&
       !miningJob &&
       !s.smelting &&
       !s.replant &&
@@ -2972,180 +1954,20 @@ export class Provisioner {
     };
     // An unavailable plot must not hide ore during the retry interval.
     const sow = replantWheat(free);
-    // Use current line of sight before spending another cut on plain rock.
-    if (breakingOff) checks.orePass = "retreat";
-    else if (!canCarryIron) checks.orePass = "capacity";
-    else if (s.smelting) checks.orePass = "smelting";
-    else if (sow || (s.replant && !free.wheat_seeds))
-      checks.orePass = "replant";
-    // A repair at another site must not suppress the current mining face.
-    else if (
-      s.repairs.some(
-        (r) =>
-          r.dimension === c.dimension && range(c.position, r.position) <= 6,
-      )
-    )
-      checks.orePass = "repair";
-    else if (v.self.inWater) checks.orePass = "water";
-    else {
-      checks.orePass = "evaluated";
-      // Hold only witnessed blocks. A later visit can trigger one camera
-      // turn in reach, never a trip or a dig from remembered coordinates.
-      const remember = (name: string, p: Point) => {
-        if (!commit || range(c.position, p) > 6) return;
-        const id = c.dimension + "/" + key(p);
-        this.deferredOres.delete(id);
-        this.deferredOres.set(id, {
-          name,
-          p,
-          dimension: c.dimension,
-          until: now + 30 * 60_000,
-        });
-        if (this.deferredOres.size > 24) {
-          const oldest = this.deferredOres.keys().next();
-          if (!oldest.done) this.deferredOres.delete(oldest.value);
-        }
-      };
-      const loose =
-        (tight ? drop(["raw_iron"], true) : undefined) ?? drop(minerals, true);
-      if (eligible(loose)) {
-        checks.orePass = "pickup";
-        for (const b of v.perception.blocks)
-          if (b.position.dimension === c.dimension && oreTier(b.name) > 0)
-            remember(b.name, b.position);
-        return choose(loose, "露出鉱物", "鉱物を回収");
-      }
-      const hand = v.self.equipment.hand;
-      const visible = tight
-        ? v.perception.blocks
-            .filter((b) => oreTier(b.name) > 0)
-            .sort((a, b) => Number(isIron(b.name)) - Number(isIron(a.name)))
-        : v.perception.blocks;
-      for (const b of visible) {
-        const tier = oreTier(b.name);
-        if (!tier || b.position.dimension !== c.dimension) continue;
-        if (!fitsOre(b.name)) {
-          checks.count(b.name, "capacity");
-          continue;
-        }
-        const { x, y, z } = b.position,
-          p = { x, y, z };
-        const op = { kind: "dig", position: p } as const,
-          phase = "露出鉱物を採掘";
-        // Collect what is in reach without adding a detour before repairs.
-        let reject: OreOutcome | undefined;
-        if (s.repairs.length && range(c.position, p) > 4) reject = "repair";
-        else if (restricted(p) || protectedWall(s, c.dimension, p))
-          reject = "protected";
-        else if (w.block(p) !== b.name) reject = "changed";
-        else if (supportsPlayer(w, c, s, p)) reject = "support";
-        else if (!eligible({ op, phase })) reject = "ineligible";
-        if (reject) {
-          checks.count(b.name, reject);
-          continue;
-        }
-        const usable = (name: string) =>
-          free[name] && (harvestPicks[name] ?? 0) >= tier;
-        const ready = hand && usable(hand.name) && hand.durability !== 0;
-        const pick = ready
-          ? hand.name
-          : Object.keys(harvestPicks).find(
-              (name) =>
-                usable(name) &&
-                v.self.inventory.some(
-                  (i) => i.name === name && i.durability !== 0,
-                ),
-            );
-        if (!pick) {
-          remember(b.name, p);
-          checks.count(b.name, "tool");
-          continue;
-        }
-        const action = ready
-          ? oreStep(p, b.name, phase, true)
-          : { op: equipPick(pick), phase: "露出鉱物の採掘準備" };
-        if (eligible(action)) {
-          checks.count(b.name, "selected");
-          return choose(action, "露出鉱物", phase);
-        }
-        checks.count(b.name, "approach");
-      }
-      // Pathfinding can turn the camera away from the vein. A prior
-      // sighting only authorizes a look, never a dig.
-      const arrival = this.oreArrival;
-      if (
-        arrival?.recheck &&
-        fitsOre(arrival.recheck) &&
-        arrival.dimension === c.dimension &&
-        now < arrival.until &&
-        range(c.position, arrival.target) <= 4
-      ) {
-        const p = cell(arrival.target);
-        if (
-          !restricted(p) &&
-          !protectedWall(s, c.dimension, p) &&
-          !supportsPlayer(w, c, s, p) &&
-          w.block(p) === arrival.recheck &&
-          !v.perception.blocks.some(
-            (b) =>
-              b.position.dimension === c.dimension &&
-              key(b.position) === key(p),
-          )
-        ) {
-          const look: Step = {
-            phase: "接近した鉱物を再確認",
-            op: { kind: "look", target: { ...arrival.target, y: p.y + 0.5 } },
-          };
-          if (eligible(look))
-            return choose(look, "露出鉱物", "接近後の視線を戻す");
-        }
-      }
-      for (const [id, entry] of this.deferredOres) {
-        const { p, name } = entry;
-        if (now >= entry.until) {
-          if (commit) this.deferredOres.delete(id);
-          continue;
-        }
-        if (
-          !fitsOre(name) ||
-          entry.dimension !== c.dimension ||
-          range(c.position, p) > 4
-        )
-          continue;
-        if (w.block(p) !== name) {
-          if (commit) this.deferredOres.delete(id);
-          continue;
-        }
-        if (
-          !v.self.inventory.some(
-            (i) =>
-              free[i.name] &&
-              i.durability !== 0 &&
-              (harvestPicks[i.name] ?? 0) >= oreTier(name),
-          ) ||
-          restricted(p) ||
-          protectedWall(s, c.dimension, p) ||
-          supportsPlayer(w, c, s, p) ||
-          v.perception.blocks.some(
-            (b) =>
-              b.position.dimension === c.dimension &&
-              key(b.position) === key(p),
-          )
-        )
-          continue;
-        const look: Step = {
-          phase: "見送った鉱物を再確認",
-          op: {
-            kind: "look",
-            target: { x: p.x + 0.5, y: p.y + 0.5, z: p.z + 0.5 },
-          },
-        };
-        if (eligible(look)) {
-          if (commit) this.deferredOres.delete(id);
-          return choose(look, "露出鉱物", "回収後に視線を戻す");
-        }
-      }
-    }
+    const visibleMineralsAction = visibleMinerals(context, {
+      breakingOff,
+      canCarryIron,
+      sow,
+      free,
+      tight,
+      drop,
+      isIron,
+      fitsOre,
+      oreStep,
+      deferredOres: this.deferredOres,
+      oreArrival: this.oreArrival,
+    });
+    if (visibleMineralsAction) return visibleMineralsAction;
     const rawTypes = ["raw_iron", "iron_ore", "deepslate_iron_ore"];
     const carried = rawTypes.find((n) => (free[n] ?? 0) >= processingMinimum);
     // A bed or chest stop beside the workshop can trigger the long torch
@@ -3198,7 +2020,8 @@ export class Provisioner {
       range(c.position, s.garden.anchor) < 12;
     const provisionMeals =
       large &&
-      (planning || (field && upkeep && !underground && !this.timberTrip)) &&
+      (planning ||
+        (field && upkeep && !underground && !this.memory.timberTrip)) &&
       kit.meals < 12 &&
       !local;
     const fieldMeals =
@@ -3266,130 +2089,20 @@ export class Provisioner {
         ctx.stock,
         stores.cargoSpace(site.chest, ctx.dimension),
       );
-    if (
-      front &&
-      siteKey &&
-      (atWork || ((tight || sorting) && range(c.position, front.work) <= 16)) &&
-      !s.smelting &&
-      !s.replant &&
-      !s.locks.includes("open_window")
-    ) {
-      if (clearSpace && (!atWork || !cargo(front, c))) {
-        stores.refresh(s, w, c, restricted);
-        const deposit = stores.unload(c, free, true, front.work);
-        if (eligible(deposit))
-          return choose(
-            { ...deposit, sortingAt: siteKey },
-            "地下中継拠点",
-            "周辺の箱にまとめて収納",
-          );
-      }
-      if (sorting && !atWork) {
-        const back = {
-          ...move(front.work, "整理後に作業場から掘進を再開", 0.45),
-          survey: front.work,
-          gallery: true as const,
-          returning: false,
-          relayEntry: front.entry,
-        };
-        if (eligible(back)) return choose(back, "地下中継拠点");
-      }
-    }
-    // The approach to the furnace can end one block off the work cell.
-    // Only use carried stock here. Never start a fuel trip from the gallery.
-    if (
-      front &&
-      range(c.position, front.work) <= 2 &&
-      !tight &&
-      !s.smelting &&
-      !s.replant &&
-      (free.torch ?? 0) < 8
-    ) {
-      const furnace = front.furnace;
-      const light = (): Step | Heat | undefined => {
-        const fuel = (free.coal ?? 0) + (free.charcoal ?? 0) > 0;
-        if (
-          !fuel &&
-          (!furnace ||
-            w.block(furnace) !== "furnace" ||
-            restricted(furnace) ||
-            s.locks.includes("open_window"))
-        )
-          return;
-        const prep = free.stick ? undefined : prepareHandles(w, free);
-        const stock = prep?.stock ?? free;
-        const log = Object.keys(stock).find(
-          (k) => k.endsWith("_log") && stock[k],
-        );
-        if (!fuel && !log) return;
-        if (!free.stick)
-          return (
-            prep && {
-              phase: "前線で松明の棒を準備",
-              op: { kind: "craft", item: prep.first, count: 1 },
-            }
-          );
-        if (fuel) {
-          const recipe = w.recipe("torch", free);
-          if (recipe && !recipe.missing && !recipe.table)
-            return {
-              phase: "前線で松明を製作",
-              op: { kind: "craft", item: "torch", count: recipe.count },
-            };
-          return;
-        }
-        if (!log || !furnace) return;
-        const planks = Object.keys(free).find(
-          (k) => k.endsWith("_planks") && free[k],
-        );
-        if (!planks)
-          return (free[log] ?? 0) > 1 ? fieldPlanks(w, free) : undefined;
-        const count = Math.min(
-          2,
-          free[log] ?? 0,
-          Math.floor((free[planks] ?? 0) * 1.5),
-        );
-        return heat(c, furnace, {
-          ore: log,
-          count,
-          fuel: planks,
-          units: Math.ceil(count / 1.5),
-        });
-      };
-      const action = light();
-      if (eligible(action)) return choose(action, "地下中継拠点", "照明を補充");
-    }
-    if (liveStation && atWork && !s.smelting && !s.replant) {
-      if (
-        distantBase &&
-        (front || (foundFurnace && !this.prospect.returningToBase))
-      )
-        this.prospect.resumeWorkshop(c, distantBase, liveStation.entry);
-      const install = () =>
-        (clearSpace ? cargo(liveStation, w.context()) : undefined) ??
-        fitFurnace(
-          w,
-          w.context(),
-          liveStation,
-          availableStock(s, w.context(), w),
-          denyBay,
-        );
-      const task = install();
-      if (eligible(task)) {
-        stores.refresh(s, w, c, restricted);
-        const guard = () =>
-          JSON.stringify(install()?.op) === JSON.stringify(task.op);
-        return choose(
-          {
-            ...task,
-            relayGuard: guard,
-            ...(task.deposit && siteKey ? { sortingAt: siteKey } : {}),
-          },
-          "地下中継拠点",
-          task.deposit ? "採掘用の空きを確保" : "製錬設備を整備",
-        );
-      }
-    }
+    const relaySuppliesAction = relaySupplies(context, {
+      siteKey,
+      atWork,
+      tight,
+      sorting,
+      clearSpace,
+      cargo,
+      free,
+      liveStation,
+      foundFurnace,
+      denyBay,
+      prospecting: this.prospect,
+    });
+    if (relaySuppliesAction) return relaySuppliesAction;
     const usable = Math.min(
       free.stone_pickaxe ?? 0,
       v.self.inventory.filter(
@@ -3492,120 +2205,19 @@ export class Provisioner {
       scheduled && c.position.y > scheduled.entry.y
         ? scheduled.entry
         : undefined;
-    if (
-      underground &&
-      (!this.prospect.returningToBase || (crowded && shelter)) &&
-      !s.smelting &&
-      !s.replant &&
-      (crowded || !tight)
-    ) {
-      const via =
-        scheduled &&
-        key(cell(c.position)) === key(scheduled.entry) &&
-        exp?.depart
-          ? scheduled
-          : undefined;
-      // The current stair may bypass the original entrance entirely.
-      // Recheck the workshop before a distant surface inventory inspection.
-      if (crowded && scheduled && shelter) {
-        const stay = workshopReturn();
-        if (stay) return choose(stay, "地下中継拠点", "採掘用の空きを確保");
-      }
-      const stationed =
-        shelter?.stay && shelter.stay.depart === exp?.depart && shelter;
-      const site =
-        via ??
-        candidate(s, c) ??
-        (stationed && range(cell(c.position), stationed.work) <= 1
-          ? stationed
-          : undefined);
-      if (site) {
-        const reject = (q: Point) =>
-          restricted(q) || protectedWall(s, c.dimension, q);
-        let reason = "";
-        const safe = () => {
-          reason = "";
-          if (site === stationed && !via) {
-            const current = w.context();
-            const stand = relayLanding(s, w, current, site, reject);
-            return !!stand && key(cell(current.position)) === key(stand);
-          }
-          return inspectRelay(
-            s,
-            w,
-            w.context(),
-            site,
-            (p) => !!climbBack(w, p, distantBase, reject),
-            reject,
-            (issue) => {
-              reason = issue;
-            },
-            !!via,
-          );
-        };
-        if (safe()) {
-          if (!via && reason === "作業床の光量不足") {
-            const lamp = lightBehind(w, site, free);
-            if (eligible(lamp)) {
-              const guard = () =>
-                safe() &&
-                reason === "作業床の光量不足" &&
-                !!lightBehind(w, site, free);
-              return choose(
-                { ...lamp, relay: site, relayGuard: guard },
-                "地下中継拠点",
-                "作業床の照明を補う",
-              );
-            }
-          }
-          if (via) {
-            const step = move(site.work, "地下作業場へ補給に寄る", 0.45);
-            if (eligible(step))
-              return choose(
-                { ...step, relay: via, relayGuard: safe },
-                "地下中継拠点",
-                "通路と作業位置を再確認",
-              );
-          } else {
-            stores.refresh(s, w, c, restricted);
-            const space = crowded
-              ? stores.recentSpace(site.chest, c.dimension)
-              : undefined;
-            const task = relayStep(
-              w,
-              c,
-              site,
-              free,
-              v.self.equipment.hand?.name,
-              crowded && !space
-                ? undefined
-                : stores.cacheAt(site.chest, c.dimension),
-              usable,
-              space,
-            );
-            if (eligible(task) && (!task.deposit || tight))
-              return choose(
-                { ...task, relayGuard: safe },
-                "地下中継拠点",
-                "掘進前の設備・備蓄確認",
-              );
-            if (site.returning && site.detour === exp?.depart) {
-              const back = move(
-                site.entry,
-                "補給を終えて探索の分岐へ戻る",
-                0.45,
-              );
-              if (eligible(back))
-                return choose(
-                  { ...back, relay: site, relayGuard: safe },
-                  "地下中継拠点",
-                  "探索の再開",
-                );
-            }
-          }
-        } else checks.reject("探索", "地下作業場を保留・" + reason);
-      }
-    }
+    const expeditionStorageAction = expeditionStorage(context, {
+      underground,
+      crowded,
+      shelter,
+      tight,
+      scheduled,
+      exp,
+      workshopReturn,
+      free,
+      usable,
+      prospecting: this.prospect,
+    });
+    if (expeditionStorageAction) return expeditionStorageAction;
     const workshopBreak =
       exp?.alarm &&
       this.prospect.localWork(now, c.dimension) &&
@@ -3733,71 +2345,12 @@ export class Provisioner {
       if (start) return choose(start, "食料の備蓄", "最初の小麦畑を作る");
     }
     const unavailable: string[] = [];
-    const bank = (distance: number, connected = false) => {
-      const base = surfaceBase(s);
-      if (!base || s.locks.includes("dig")) return;
-      const restricted = (p: Point) =>
-        reservedSite(s, c.dimension, p) || offLimits(p, zones);
-      const blocked = (p: Point) =>
-        restricted(p) ||
-        s.repairs.some(
-          (other) =>
-            other.dimension === c.dimension && range(p, other.position) < 4,
-        ) ||
-        this.blockedBanks.some(
-          (b) => b.dimension === c.dimension && range(p, b.p) < 4,
-        );
-      const reachable = surfaceRoutes(w, c.position, restricted);
-      for (const outer of distance > 26 ? [false, true] : [false]) {
-        const banks = soilBanks(w, base, c.position, blocked, outer);
-        for (const p of banks) {
-          if (range(c.position, p) > distance) break;
-          if (restricted(p)) continue;
-          const op = { kind: "dig", position: p } as const;
-          const phase = "段丘の縁で補修用の土を採取";
-          const eye = offset(c.position, 0, v.self.eyeHeight, 0);
-          const inReach = range(eye, offset(p, 0.5, 0.5, 0.5)) <= 4.5;
-          if (!eligible({ op, phase })) continue;
-          const expectedBlock = w.block(p) ?? "";
-          if (
-            inReach &&
-            w.visibleFloor?.(offset(p)) !== false &&
-            ((!outer && !connected) || reachable(offset(p)))
-          )
-            return { phase, op, expectedBlock, bank: p };
-          // An arrived walk is not a harvest. Prefer a fresh dig even
-          // on a visited bank, but do not shuttle back for another walk.
-          if (
-            this.soilVisits.some(
-              (b) => b.dimension === c.dimension && range(b.p, p) < 3,
-            )
-          )
-            continue;
-          // soilBanks verifies the dirt foundation under this open side.
-          // Stand beside the face, not on top of the block to be mined.
-          const sides = [
-            offset(p, 1, 0),
-            offset(p, -1, 0),
-            offset(p, 0, 0, 1),
-            offset(p, 0, 0, -1),
-          ]
-            .filter(
-              (q) =>
-                w.block(q) === "air" &&
-                w.block(offset(q)) === "air" &&
-                !restricted(q),
-            )
-            .sort((a, b) => range(c.position, a) - range(c.position, b));
-          for (const q of sides) {
-            if (key(cell(c.position)) === key(q)) continue;
-            const step = move(q, "移動・" + phase, 0.65);
-            if (workEligible(step) && ((!outer && !connected) || reachable(q)))
-              return { ...step, bank: p, expectedBlock };
-          }
-        }
-      }
-      if (distance > 26) unavailable.push("補修用の土の採取先なし");
-    };
+    const bank = soilSearch(context, {
+      workEligible,
+      unavailable,
+      blockedBanks: this.blockedBanks,
+      soilVisits: this.soilVisits,
+    });
     // A full yard may be replenished faster than we can clear it. In each
     // existing 40-action work cycle reserve the middle 20 decisions for
     // supplies when there is a large backlog of inferred ground damage.
@@ -3820,163 +2373,12 @@ export class Provisioner {
           r.evidence === "blast" &&
           now - r.at < 60000,
       );
-    const gatherSand = (): Action | undefined => {
-      const base = surfaceBase(s);
-      if (!base || !upkeep || local || s.locks.includes("dig")) return;
-      const avoid = (p: Point) =>
-        restricted(p) || reservedSite(s, c.dimension, p);
-      const blocked = (p: Point) =>
-        avoid(p) ||
-        s.repairs.some(
-          (r) => r.dimension === c.dimension && range(r.position, p) < 4,
-        ) ||
-        this.blockedBanks.some(
-          (b) => b.dimension === c.dimension && range(b.p, p) < 4,
-        );
-      const reachable = surfaceRoutes(
-        w,
-        c.position,
-        avoid,
-        36,
-        undefined,
-        (n) => n === "sand" || n === "sandstone",
-      );
-      let visible = 0;
-      const edges = sandEdges(w, c.position, base, blocked, () => visible++);
-      checks.add(
-        "修繕",
-        "採砂・見通せる砂 " +
-          String(visible) +
-          " 件のうち安全な段差 " +
-          String(edges.length) +
-          " 件",
-        !edges.length,
-      );
-      for (const p of edges) {
-        const phase = "窓の補修用に乾いた段差の砂を採取";
-        const op = { kind: "dig", position: p } as const;
-        if (!eligible({ phase, op })) continue;
-        const eye = offset(c.position, 0, v.self.eyeHeight);
-        if (
-          range(eye, offset(p, 0.5, 0.5, 0.5)) <= 4.5 &&
-          w.visibleFloor?.(offset(p))
-        )
-          return { phase, op, bank: p, expectedBlock: "sand" };
-        // Don't aim at the block we're about to remove. Walk to the
-        // closest dry neighbour with headroom, even on a short descent.
-        const sides = [
-          [1, 0],
-          [-1, 0],
-          [0, 1],
-          [0, -1],
-        ] as const;
-        const options = sides
-          .map(([x, z]) => {
-            const q = offset(p, x, 0, z);
-            return ["air", "short_grass"].includes(w.block(q) ?? "")
-              ? q
-              : offset(q);
-          })
-          .sort((a, b) => range(c.position, a) - range(c.position, b));
-        for (const q of options) {
-          const step = move(q, "移動・" + phase, 0.65);
-          if (
-            w.block(q) !== "air" ||
-            w.block(offset(q)) !== "air" ||
-            range(c.position, offset(q, 0.5, 0, 0.5)) <= 0.65 ||
-            !eligible(step) ||
-            !reachable(q)
-          )
-            continue;
-          return { ...step, bank: p, expectedBlock: "sand" };
-        }
-        checks.reject("修繕", "採砂地点への陸路なし");
-      }
-      // Survey a walkable beach, never issue a dig from terrain alone.
-      // Even a failed survey consumes its budget. Keep ordinary provisioning
-      // available between visits.
-      if (
-        now < this.nextShore ||
-        !w.visibleFloor ||
-        s.locks.includes("move_to")
-      )
-        return;
-
-      this.shores = this.shores.filter(
-        (b) => b.until > now && b.dimension === c.dimension,
-      );
-      const exit =
-        !indoors && !v.self.inWater && s.mode === "auto"
-          ? workshopExit(s, w, c)
-          : undefined;
-      if (exit && (!eligible(exit.step) || avoid(exit.outside))) return;
-      const start = exit?.outside ?? c.position;
-      const routeRadius = sandRadius + 6;
-      let scout: Action | undefined;
-      const candidates: Point[] = [];
-      let walked = 0,
-        beach = 0,
-        lips = 0;
-      surfaceRoutes(
-        w,
-        start,
-        (p) => range(p, base) > routeRadius || avoid(p),
-        sandRadius + 32,
-        (q, stand) => {
-          walked++;
-          const ground = offset(q, 0, -1);
-          if (
-            w.block(ground) !== "sand" ||
-            range(ground, base) > sandRadius ||
-            range(ground, base) < 10 ||
-            w.block(q) !== "air" ||
-            w.block(offset(q, 0, 2)) !== "air" ||
-            w.block(offset(q, 0, 3)) !== "air"
-          )
-            return;
-          beach++;
-          // A dry, supported step can be much farther on foot than in a
-          // straight line. Approach from the connected side of the bank.
-          if (!supportedLip(w, ground, blocked)) return;
-          lips++;
-          if (
-            blocked(stand) ||
-            w.block(stand) !== "air" ||
-            range(stand, start) < 2 ||
-            range(stand, start) > sandRadius ||
-            this.shores.some((b) => range(b.p, stand) < 4)
-          )
-            return;
-          candidates.push(stand);
-        },
-        (n) => n === "sand" || n === "sandstone" || n.endsWith("_stairs"),
-        // Keep room for a detour around water even on an open plain.
-        // Otherwise the larger disk crowds out reachable nearby banks.
-        Math.ceil(Math.PI * routeRadius ** 2),
-      )();
-      for (const q of candidates) {
-        const step = move(q, "ガラス用の砂浜を歩いて確認", 0.8);
-        if (!eligible(step)) continue;
-        scout = exit?.step ?? { ...step, shore: q };
-        break;
-      }
-      checks.add(
-        "修繕",
-        "採砂・陸路 " +
-          String(walked) +
-          " / 砂地 " +
-          String(beach) +
-          " / 乾いた段差 " +
-          String(lips) +
-          " / 接近候補 " +
-          String(candidates.length),
-        !scout,
-      );
-      // Periodic upkeep first previews a decision and then wakes the
-      // executor, which must re-evaluate the same site against fresh data.
-      if (!scout) this.nextShore = now + 15000;
-      return scout;
-    };
+    const gatherSand = sandSearch(context, {
+      upkeep,
+      local,
+      memory: this.memory,
+      blockedBanks: this.blockedBanks,
+    });
     // A low beach can be safe to work while the route back to a
     // higher repair is obstructed. Recheck the local job before choosing
     // a detour. Never use an earlier sighting to authorize a dig.
@@ -4007,65 +2409,15 @@ export class Provisioner {
       )
         return choose(localSand, "拠点の修繕", "到着した砂浜で材料を確保");
     }
-    const patch = () => {
-      if (upkeep && s.repairs.length) {
-        checks.add("修繕", "自由に使える土 " + String(free.dirt ?? 0) + " 個");
-        if (
-          this.blockedRepair?.dimension === c.dimension &&
-          this.blockedRepair.until > now
-        )
-          checks.add(
-            "修繕",
-            "失敗地点の周囲4ブロックを除外",
-            true,
-            this.blockedRepair.until,
-          );
-        if (!local) stores.refresh(s, w, c, restricted);
-        const avoid = (p: Point) =>
-          restricted(p) ||
-          (this.blockedRepair?.dimension === c.dimension &&
-            this.blockedRepair.until > now &&
-            range(this.blockedRepair.p, p) < 4);
-        const repair = repairStep(
-          s,
-          w,
-          c,
-          v,
-          stores,
-          free,
-          avoid,
-          workEligible,
-          local,
-          checks,
-          this.repairMisses,
-          !indoors && !v.self.inWater && s.mode === "auto"
-            ? () => workshopExit(s, w, c)
-            : undefined,
-        );
-        if (workEligible(repair)) {
-          if (
-            !local &&
-            !s.smelting &&
-            "repair" in repair &&
-            repair.repair.item === "dirt" &&
-            repair.op?.kind === "move_to" &&
-            range(c.position, repair.repair.position) > 5 &&
-            (free.dirt ?? 0) <
-              Math.min(
-                12,
-                s.repairs.filter(
-                  (r) => r.dimension === c.dimension && r.item === "dirt",
-                ).length,
-              )
-          ) {
-            const more = bank(3.6);
-            if (more)
-              return choose(more, "拠点の修繕", "近くの土をまとめて確保");
-          }
-          return choose(repair, "拠点の修繕", "欠損と足場を照合");
-        }
-      }
-    };
+    const patch = patchSearch(context, {
+      upkeep,
+      free,
+      local,
+      workEligible,
+      bank,
+      blockedRepair: this.blockedRepair,
+      repairMisses: this.repairMisses,
+    });
     if (!supplyTurn && !extend) {
       const ready = patch();
       if (ready) return ready;
@@ -4155,83 +2507,20 @@ export class Provisioner {
       const seed = drop(["wheat_seeds"]);
       if (eligible(seed)) return choose(seed, "農地の維持", "種を回収");
     }
-    // A full pantry does not remove the value of a ripe crop. Use only
-    // an already tended plot, after urgent work and before either idle exit.
-    const tendField = () => {
-      const garden = s.garden;
-      if (
-        !upkeep ||
-        garden?.dimension !== c.dimension ||
-        growing.length ||
-        s.replant ||
-        s.smelting ||
-        this.timberTrip ||
-        front ||
-        underground ||
-        miningJob ||
-        threatened ||
-        weakened ||
-        indoors ||
-        breakingOff
-      )
-        return;
-      const availablePlot = (soil: Point) =>
-        !reservedSite(s, c.dimension, soil) &&
-        !reservedSite(s, c.dimension, offset(soil)) &&
-        w.block(soil) === "farmland";
-      // The last seed may already be back in the ground while the drops
-      // are still beside the new plant.
-      const pickup = drop(
-        ["wheat", "wheat_seeds"],
-        true,
-        (d) =>
-          !!d.droppedItem &&
-          canReceive(carriedSlots, d.droppedItem.name) &&
-          !risk(d.position) &&
-          garden.plots.some(
-            (soil) =>
-              range(d.position, offset(soil)) <= 2 && availablePlot(soil),
-          ),
-      );
-      if (workEligible(pickup))
-        return choose(pickup, "農地の維持", "収穫物を回収");
-      if (
-        tight ||
-        !free.wheat_seeds ||
-        !canReceive(carriedSlots, "wheat") ||
-        s.locks.includes("dig") ||
-        s.locks.includes("place") ||
-        s.locks.includes("move_to")
-      )
-        return;
-      for (const soil of [...garden.plots].sort(
-        (a, b) => range(c.position, a) - range(c.position, b),
-      )) {
-        const p = offset(soil);
-        if (
-          range(c.position, p) > 64 ||
-          !availablePlot(soil) ||
-          w.block(p) !== "wheat" ||
-          w.cropAge?.(p) !== 7
-        )
-          continue;
-        const op = { kind: "dig" as const, position: p };
-        const phase = "手入れした畑の成熟小麦を収穫";
-        if (!eligible({ phase, op })) continue;
-        const harvest: Step = {
-          ...approach(c, p, op, phase),
-          expectedBlock: "wheat",
-        };
-        if (workEligible(harvest)) {
-          const exit =
-            harvest.op?.kind === "move_to" &&
-            workshopAccess(s, w, c, harvest.op);
-          if (exit)
-            return workEligible(exit) ? choose(exit, "農地の維持") : undefined;
-          return choose(harvest, "農地の維持", "収穫と植え直し");
-        }
-      }
-    };
+    const tendField = fieldMaintenance(context, {
+      upkeep,
+      growing,
+      underground,
+      miningJob,
+      weakened,
+      breakingOff,
+      drop,
+      carriedSlots,
+      workEligible,
+      tight,
+      free,
+      memory: this.memory,
+    });
     // A stalled first descent may have neither a saved departure nor a
     // shortage. The start-of-trip threat filter must not erase the exit.
     if (
@@ -4279,7 +2568,7 @@ export class Provisioner {
       !shearsIron &&
       !bedTimber &&
       !miningJob &&
-      !this.timberTrip &&
+      !this.memory.timberTrip &&
       !s.smelting &&
       !s.replant &&
       !threatened &&
@@ -4310,7 +2599,7 @@ export class Provisioner {
       !remainingIron &&
       !shearsIron &&
       !bedTimber &&
-      !this.timberTrip &&
+      !this.memory.timberTrip &&
       !(upkeep && s.repairs.length) &&
       !surplus &&
       !s.replant &&
@@ -4515,98 +2804,22 @@ export class Provisioner {
       !s.smelting &&
       c.food >= 10 &&
       !s.locks.includes("open_window");
-    if (
-      fieldTrip &&
-      !gathering &&
-      carried &&
-      (fuel ||
-        (!atWork &&
-          [free, liveStation.cache?.stock ?? {}].some((items) =>
-            Object.keys(items).some(
-              (k) =>
-                items[k] &&
-                /^(coal|charcoal|[a-z_]+_planks|[a-z_]+_log)$/u.test(k),
-            ),
-          ))) &&
-      foundFurnace &&
-      // Only interrupt delivery for a pickup we can actually attempt
-      // on this level. A short distance can include the floor below.
-      !eligible(drop(rawTypes, true, (d) => d.distance <= 4)) &&
-      !w
-        .ironSites?.()
-        .some(
-          (p) =>
-            /^(?:deepslate_)?iron_ore$/u.test(w.block(p) ?? "") &&
-            range(p, c.position) <= 4,
-        )
-    ) {
-      const localHeat = (kind: string, furnace: Point, ore: string) => {
-        const plank = kind.endsWith("_planks");
-        const count = Math.min(
-          free[ore] ?? 0,
-          plank ? Math.floor((free[kind] ?? 0) * 1.5) : 8,
-          8,
-        );
-        const input = {
-          ore,
-          count,
-          fuel: kind,
-          units: plank ? Math.ceil(count / 1.5) : 1,
-        };
-        return capacity(input, free[ore] ?? 0) ?? heat(c, furnace, input);
-      };
-      const action =
-        atWork && fuel
-          ? localHeat(fuel, foundFurnace, carried)
-          : {
-              ...move(liveStation.work, "前線の炉へ原料を運ぶ", 0.45),
-              deliveryFurnace: foundFurnace,
-              survey: liveStation.work,
-              gallery: true as const,
-              relayEntry: liveStation.entry,
-              returning: false,
-            };
-      if (eligible(action)) return choose(action, "地下中継拠点", "現地製錬");
-    }
-    if (
-      fieldTrip &&
-      foundFurnace &&
-      carried &&
-      !fuel &&
-      atWork &&
-      (!gathering || armourShortfall > 0)
-    ) {
-      const log = Object.keys(free).find((k) => k.endsWith("_log") && free[k]);
-      if (log) {
-        const item = log.replace(/_log$/u, "_planks");
-        const task: Action = {
-          op: { kind: "craft", item, count: 1 },
-          phase: "前線で製錬用の板材を作る",
-        };
-        if (eligible(task)) return choose(task, "地下中継拠点", "燃料を補給");
-      }
-      const stored = liveStation.cache?.stock ?? {};
-      const item = Object.keys(stored).find(
-        (k) =>
-          stored[k] && /^(coal|charcoal|[a-z_]+_planks|[a-z_]+_log)$/u.test(k),
-      );
-      if (item) {
-        const task: Action = {
-          relay: liveStation,
-          storage: { position: liveStation.chest },
-          take: { item, count: 1 },
-          op: {
-            kind: "open_window",
-            target: { kind: "block", position: liveStation.chest },
-          },
-          phase: "地下備蓄から製錬燃料を補給",
-          relayGuard: () =>
-            w.block(liveStation.chest) === "chest" &&
-            !denyBay(liveStation.chest),
-        };
-        if (eligible(task)) return choose(task, "地下中継拠点", "燃料を補給");
-      }
-    }
+    const supplyFurnaceAction = supplyFurnace(context, {
+      fieldTrip,
+      gathering,
+      carried,
+      fuel,
+      atWork,
+      free,
+      liveStation,
+      foundFurnace,
+      drop,
+      rawTypes,
+      capacity,
+      armourShortfall,
+      denyBay,
+    });
+    if (supplyFurnaceAction) return supplyFurnaceAction;
     // A return already in progress must not reverse for a distant drop.
     // Carrying ore does not by itself start a return or a furnace batch.
     const delivering =
@@ -4621,7 +2834,7 @@ export class Provisioner {
       !fuel &&
       armourShortfall > 0 &&
       !onLevel &&
-      (range(c.position, front.work) <= 8 || !!this.timberTrip) &&
+      (range(c.position, front.work) <= 8 || !!this.memory.timberTrip) &&
       ![free, front.cache?.stock ?? {}].some((items) =>
         Object.keys(items).some(
           (k) =>
@@ -4641,35 +2854,11 @@ export class Provisioner {
       !s.locks.includes("move_to") &&
       !s.locks.includes("open_window") &&
       canCarryIron;
-    const planProbe = () => {
-      const hand = v.self.equipment.hand;
-      const minimumDurability = 1;
-      const pick = ["stone_pickaxe", ...tool("pickaxe")].find(
-        (n) =>
-          free[n] &&
-          [hand, ...v.self.inventory].some(
-            (i) => i?.name === n && (i.durability ?? 0) >= minimumDurability,
-          ),
-      );
-      const readyPick =
-        hand?.name === pick && (hand?.durability ?? 0) >= minimumDurability;
-      const probe = pick
-        ? { pick, dimension: c.dimension, minimumDurability }
-        : undefined;
-      const branch =
-        pick &&
-        exp &&
-        this.prospect.branchStep(
-          w,
-          c,
-          (p) => restricted(p) || protectedWall(s, c.dimension, p),
-          exp,
-          checks,
-          (free.torch ?? 0) > 0 && !s.locks.includes("place"),
-          canBridge(s, free),
-        );
-      return { pick, readyPick, probe, branch };
-    };
+    const planProbe = probePlanner(context, {
+      free,
+      exp,
+      prospecting: this.prospect,
+    });
     const pickCount =
       (free.stone_pickaxe ?? 0) +
       tool("pickaxe").reduce((sum, k) => sum + (free[k] ?? 0), 0);
@@ -4919,92 +3108,19 @@ export class Provisioner {
     // cutting, collecting and reorienting. Only screen new optional trips.
     const fitsBreak = (p: Point, home: Point) =>
       35000 + 1000 * (range(p, c.position) + range(p, home)) <= breakLeft;
-    const tree = (spare = false, stalledSurface = false, log?: string) => {
-      // A missed return also sets homebound above ground. Allow the
-      // workshop fallback and its outbound legs, never a new mine detour.
-      const surfaceTrip =
-        !front &&
-        this.prospect.returningToBase &&
-        (stalledSurface || !!this.timberTrip);
-      if (
-        (underground && !needWood && !surfaceTrip) ||
-        this.timberTrip?.returning
-      )
-        return;
-      // An empty oak search says nothing about timber usable for tools.
-      const search = log ?? (spare ? "spare" : "any");
-      if (timberSearches.has(search)) return timberSearches.get(search);
-      const home = overworld ? surfaceBase(s) : undefined;
-      const phase = "生活用の原木を採取";
-      let skipped = 0;
-      const repeated = exp?.supply;
-      const step = timberStep(
-        w,
-        c,
-        phase,
-        (p, name) => {
-          if (log && log !== name) return false;
-          if (
-            exp &&
-            home &&
-            range(p, c.position) > 5 &&
-            beyondBank(exp, home, p, now, (q) => w.block(q))
-          ) {
-            skipped++;
-            return false;
-          }
-          if (
-            offLimits(p, zones) ||
-            restricted(p) ||
-            // While looking for food, avoid starting a trip that retreat()
-            // would immediately reverse on arrival. Local timber stays usable.
-            reversesWork(p) ||
-            (this.failedTimber.get(c.dimension + ":" + key(p)) ?? 0) > now ||
-            (spare && home && range(p, home) > 32) ||
-            (workshopBreak &&
-              !this.timberTrip &&
-              !needWood &&
-              home &&
-              !fitsBreak(p, home)) ||
-            !eligible(dig(p, name, phase))
-          )
-            return false;
-          if (home && this.timberTrip && range(p, home) > this.timberTrip.limit)
-            return false;
-          return true;
-        },
-        home,
-        [],
-        (detail, blocked, bank) => {
-          checks.add("原木", detail, blocked);
-          if (bank && exp && commit) rememberBank(exp, bank, now);
-        },
-        // Check the actual waypoint before committing to a tree. This
-        // lets timberStep try another tree if only the detour is too far.
-        (p) =>
-          !reversesWork(offset(p, 0.5, 0, 0.5)) &&
-          (!repeated ||
-            repeated.until <= now ||
-            repeated.hold !== address("timber", p) ||
-            checks.reject(
-              "原木",
-              "資材を得ずに往復した中継点を見送り",
-              repeated.until,
-            )),
-      );
-      if (skipped)
-        checks.add(
-          "原木",
-          "対岸未確認の経路を一時回避 ・ " + String(skipped) + " 本",
-        );
-      const timber = workEligible(step) ? step : undefined;
-      timberSearches.set(search, timber);
-      if (!timber) {
-        checks.reject("原木", "採取条件を通る木なし");
-        if (commit && this.timberTrip) this.timberTrip.returning = true;
-      }
-      return timber;
-    };
+    const tree = treeSearch(context, {
+      underground,
+      needWood,
+      timberSearches,
+      exp,
+      reversesWork,
+      workshopBreak,
+      fitsBreak,
+      dig,
+      workEligible,
+      memory: this.memory,
+      prospecting: this.prospect,
+    });
     if (
       missingHandle &&
       !s.smelting &&
@@ -5024,7 +3140,7 @@ export class Provisioner {
     if (
       missingFuel &&
       canProbe &&
-      !this.timberTrip &&
+      !this.memory.timberTrip &&
       !s.locks.includes("craft") &&
       !w
         .ironSites?.()
@@ -5037,386 +3153,49 @@ export class Provisioner {
       const source = drop(["coal", "charcoal", ...fallenLogs], true) ?? tree();
       if (eligible(source)) return choose(source, "前線の製錬燃料を調達");
     }
-    // A furnace can fall outside the 32-block observation radius en route.
-    // Retain the purpose, never a permission to fell a particular tree.
-    // Actionable sowing and seed retrieval were considered above. A plot
-    // still waiting for seeds or a retry must not cancel a timber leg that
-    // could be started again immediately under the very same conditions.
-    if (bedTimber) {
-      const pickup = drop(fallenLogs, true);
-      const step = eligible(pickup) ? pickup : tree();
-      if (step)
-        return choose(
-          { ...step, bedding: true },
-          "寝床の確保",
-          "板材のため原木を調達",
-        );
-    }
-    const tripFuel = this.timberTrip;
-    if (
-      tripFuel &&
-      !tripFuel.returning &&
-      !tripFuel.spareUntil &&
-      !tripFuel.fuel
-    ) {
-      const ready =
-        upkeep &&
-        !s.smelting &&
-        !s.locks.includes("move_to") &&
-        !s.locks.includes("dig") &&
-        now < tripFuel.until &&
-        tripFuel.legs < 14;
-      const repair = tripFuel.repairWood;
-      const needsLog = repair
-        ? !total(repair.log) &&
-          !free[repair.item] &&
-          !s.locks.includes("place") &&
-          s.repairs.some(
-            (r) =>
-              r.dimension === c.dimension &&
-              r.item === repair.item &&
-              !restricted(r.position),
-          )
-        : !wood.length;
-      if (ready && needsLog) {
-        const pickup = drop(repair ? [repair.log] : fallenLogs, true);
-        if (eligible(pickup)) return choose(pickup, "原木の回収");
-        const leg = tree(false, false, repair?.log);
-        if (leg) {
-          checks.add("原木", "安全な中継から採木を継続");
-          return choose(leg, "採取前の調達を継続");
-        }
-      }
-      if (commit && needsLog) this.deferTree(c.dimension, tripFuel.target, now);
-      if (commit) tripFuel.returning = true;
-      checks.reject("原木", "往路の条件が変化したため採取を中断");
-      if (range(c.position, tripFuel.home) > 12) {
-        const back = timberReturn(tripFuel);
-        if (back) return back;
-      }
-    }
-    if (tripFuel?.spareUntil && !tripFuel.returning) {
-      const until = tripFuel.spareUntil;
-      if (
-        upkeep &&
-        now < until &&
-        !s.locks.includes("dig") &&
-        !s.locks.includes("move_to") &&
-        (free.stick ?? 0) < 4 &&
-        !wood.length &&
-        !s.smelting
-      ) {
-        const pickup = drop(fallenLogs, true);
-        if (eligible(pickup)) return choose(pickup, "予備の道具の材料回収");
-        const leg = tree(true);
-        if (leg?.timber && !leg.timberWater?.length)
-          return choose(
-            { ...leg, spareUntil: until, alternativeDimension: c.dimension },
-            "予備の道具の材料調達",
-          );
-      }
-      tripFuel.returning = true;
-      return pause("材料調達を切り上げて帰路を再確認");
-    }
-    if (tripFuel?.fuel && !tripFuel.returning) {
-      const { units } = tripFuel.fuel;
-      const needed = s.repairs.some(
-        (r) =>
-          r.dimension === c.dimension &&
-          ["glass", "stone", "smooth_stone", "stone_bricks"].includes(r.item) &&
-          !free[r.item],
-      );
-      if (
-        !upkeep ||
-        !needed ||
-        now >= tripFuel.fuel.until ||
-        s.smelting ||
-        s.locks.some((lock) =>
-          ["dig", "place", "open_window", "move_to"].includes(lock),
-        ) ||
-        Object.keys(free).some(
-          (k) =>
-            free[k] &&
-            (k.endsWith("_log") ||
-              (k.endsWith("_planks") && (free[k] ?? 0) >= units) ||
-              k === "charcoal" ||
-              k === "coal"),
-        )
-      ) {
-        tripFuel.returning = true;
-      } else {
-        const pick = drop(fallenLogs, true);
-        if (eligible(pick)) return choose(pick, "拠点の修繕", "焼成燃料の回収");
-        const leg = tree();
-        if (leg) {
-          checks.add(
-            "修繕",
-            "焼成燃料の調達を継続",
-            false,
-            tripFuel.fuel.until,
-          );
-          return choose(
-            { ...leg, kilnFuel: tripFuel.fuel.units },
-            "拠点の修繕",
-            "焼成燃料の調達",
-          );
-        }
-      }
-    }
+    const gatherFuelAction = gatherFuel(context, {
+      bedTimber,
+      drop,
+      fallenLogs,
+      tree,
+      upkeep,
+      total,
+      free,
+      wood,
+      timberReturn,
+      pause,
+      memory: this.memory,
+    });
+    if (gatherFuelAction !== undefined) return gatherFuelAction ?? undefined;
     const sources = zones
       .filter((z) => z.kind === "source")
       .flatMap((z) => Array.from(box(z)))
       .filter((p) => !restricted(p));
-    let surfaceBenches: Point[] | undefined;
+
     let outcrop: Point[] | undefined;
     const naturalStone = () =>
       (outcrop ??= w.exposedStone?.() ?? []).find(
         (p) =>
           !restricted(p) && eligible(dig(p, "stone", "露出した自然石を採取")),
       );
-    // Attach only the successful recursion branch to the chosen action.
-    // Failed recipe searches cannot leave dependencies on the next candidate.
-    const materials = (
-      name: string,
-      n: number,
-      path: string[] = [],
-      repairItem?: string,
-    ): Action | undefined => {
-      const result = resolveMaterial(name, n, path, repairItem);
-      if (!result) return;
-      return {
-        ...result,
-        ...(repairItem && result.timber && name.endsWith("_log")
-          ? { repairWood: { item: repairItem, log: name } }
-          : {}),
-        trace: { route: [name, ...(result.trace?.route ?? [])] },
-      };
-    };
-    const resolveMaterial = (
-      name: string,
-      n: number,
-      path: string[] = [],
-      repairItem?: string,
-    ): Action | undefined => {
-      if (path.length >= 6 || path.includes(name)) return;
-      const found = take([name], n) ?? drop([name]);
-      if (found) return found;
-      // Use the same input chain as the construction estimate, including
-      // cobblestone -> stone -> smooth stone. Replan after each withdrawal.
-      if (["glass", "smooth_stone", "stone"].includes(name)) {
-        const ore = furnaceInputs[name];
-        if (!ore || s.smelting || s.locks.includes("open_window")) return;
-        const furnace = w
-          .ironSites?.()
-          .find(
-            (p) =>
-              w.block(p) === "furnace" &&
-              !restricted(p) &&
-              eligible(heat(c, p)),
-          );
-        const base = surfaceBase(s);
-        if (furnace && base && range(base, furnace) <= 16 && ore === "sand")
-          this.kilnSeen = {
-            position: furnace,
-            dimension: c.dimension,
-            until: now + 180000,
-          };
-        if (!furnace) {
-          const seen = this.kilnSeen;
-          if (
-            ore === "sand" &&
-            base &&
-            seen?.dimension === c.dimension &&
-            seen.until > now &&
-            range(base, seen.position) <= 16 &&
-            range(c.position, seen.position) > 32 &&
-            w.block(seen.position) === "furnace" &&
-            !restricted(seen.position)
-          ) {
-            checks.add(
-              "修繕",
-              "拠点の通常炉は観測圏外・帰着して再確認",
-              false,
-              seen.until,
-            );
-            if (!free.sand) return drop(["sand"], true) ?? gatherSand();
-            if (!restricted(base))
-              return move(base, "採砂を終えて拠点のかまどに戻る", 2.5);
-          }
-          checks.reject("修繕", "利用できる通常のかまどなし");
-          return;
-        }
-        const count = Math.min(8, n);
-        const missing = count - (free[ore] ?? 0);
-        if (missing > 0) {
-          if (ore === "sand") {
-            const sand = take([ore], missing) ?? drop([ore]) ?? gatherSand();
-            if (!sand) checks.reject("修繕", "ガラス用の砂を確保できない");
-            return sand;
-          }
-          return materials(ore, missing, [...path, name]);
-        }
-        const fuels = [
-          ...Object.keys(choices).filter((k) => k.endsWith("_planks")),
-          "charcoal",
-          "coal",
-        ];
-        const units = (item: string) =>
-          item.endsWith("_planks") ? Math.ceil(count / 1.5) : 1;
-        const fuel =
-          fuels.find((k) => (free[k] ?? 0) >= units(k)) ??
-          fuels.find((k) => total(k) >= units(k));
-        if (!fuel) {
-          checks.reject("修繕", "焼成用の燃料が不足");
-          const wood = materials("oak_planks", Math.ceil(count / 1.5), [
-            ...path,
-            name,
-          ]);
-          return wood?.timber
-            ? { ...wood, kilnFuel: Math.ceil(count / 1.5) }
-            : wood;
-        }
-        const need = units(fuel) - (free[fuel] ?? 0);
-        if (need > 0) return take([fuel], need);
-        const input = { ore, count, fuel, units: units(fuel) };
-        return (
-          capacity(input, Math.min(n, free[ore] ?? 0)) ??
-          heat(c, furnace, input)
-        );
-      }
-      const designated = sources.find(
-        (p) =>
-          w.block(p) === name ||
-          (name === "cobblestone" && w.block(p) === "stone"),
-      );
-      const source =
-        designated ?? (name === "cobblestone" ? naturalStone() : undefined);
-      if (source) {
-        const block = w.block(source);
-        if (block === "stone" || block === "cobblestone") {
-          const pick = [
-            ...tool("pickaxe"),
-            "stone_pickaxe",
-            "wooden_pickaxe",
-          ].find((t) => free[t]);
-          if (!pick) return;
-          if (v.self.equipment.hand?.name !== pick)
-            return {
-              phase: "採石の準備",
-              op: equipPick(pick),
-            };
-        }
-        if (block && block !== "wheat")
-          return dig(
-            source,
-            block,
-            designated ? "指定範囲で資材を採取" : "露出した自然石を採取",
-          );
-      }
-      // A patch must match the original block. Follow its actual recipe
-      // (including bamboo blocks), without turning generic fuel or handles
-      // into a request for the registry's default plank species.
-      if (repairItem && name.endsWith("_log")) return tree(false, false, name);
-      if (!repairItem && name.endsWith("_planks")) {
-        const log = wood[0];
-        if (log) {
-          const item = log.replace(/_log$/u, "_planks");
-          const r = w.recipe(item, free);
-          if (r?.input[log]) {
-            if (!r.missing)
-              return {
-                phase: "原木を板材に加工",
-                op: { kind: "craft", item, count: r.count },
-              };
-            return take([log], Math.ceil(n / r.count));
-          }
-        }
-        return drop(fallenLogs, true) ?? tree();
-      }
-      const recipe = w.recipe(name, choices);
-      if (!recipe || consumedGoal(recipe.input, path)) return;
-      const craft: Step = {
-        phase: "必需品を加工・" + name,
-        op: { kind: "craft", item: name, count: recipe.count },
-      };
-      if (!eligible(craft)) return;
-      const branch = [...path, name];
-      const batches = Math.ceil(n / recipe.count);
-      for (const [ingredient, qty] of Object.entries(recipe.input)) {
-        const missing = qty * batches - (free[ingredient] ?? 0);
-        if (missing > 0)
-          return materials(
-            ingredient,
-            missing,
-            branch,
-            /_(planks|log)$/u.test(ingredient) ? repairItem : undefined,
-          );
-      }
-      if (recipe.table) {
-        let table = supportTable({ ...c, stock: free }, w, zones);
-        // A short food pickup can leave a nearby bench just beyond the
-        // local scan. Recheck loaded benches once per decision, before
-        // applying the same recovery and movement rules as a local craft.
-        if (
-          table?.ask &&
-          overworld &&
-          !front &&
-          distantBase &&
-          range(c.position, distantBase) <= 16 &&
-          !s.locks.includes("move_to")
-        ) {
-          const bench = (surfaceBenches ??= w.craftingTables?.() ?? []).find(
-            (p) =>
-              range(p, c.position) <= 16 &&
-              range(p, distantBase) <= 16 &&
-              !restricted(p) &&
-              w.block(p) === "crafting_table",
-          );
-          if (bench) table = move(bench, "観測した作業台へ", 1.5);
-        }
-        // A non-food craft outside the recovery area would trigger
-        // retreat on the very next decision, before using the table.
-        if (
-          needMeal &&
-          !front &&
-          distantBase &&
-          table?.op?.kind === "move_to" &&
-          outsideRecovery(table.op.position) &&
-          branch[0] !== "bread"
-        ) {
-          checks.add("食料", "回復の帰路と競合する作業台への移動を見送り");
-          return;
-        }
-        if (table?.ask && !free.crafting_table) {
-          // Local search has a ten-block limit. When the ingredients are
-          // ready, check the workshop before leaving for more timber.
-          const base = surfaceBase(s);
-          if (
-            base &&
-            overworld &&
-            range(base, c.position) <= 48 &&
-            !s.locks.includes("move_to")
-          ) {
-            for (let x = -5; x <= 5; x++)
-              for (let z = -5; z <= 5; z++)
-                for (const y of [0, 1, -1, 2, -2]) {
-                  const p = offset(base, x, y, z);
-                  if (
-                    w.block(p) !== "crafting_table" ||
-                    reservedSite(s, c.dimension, p) ||
-                    restricted(p)
-                  )
-                    continue;
-                  const home = move(p, "拠点の作業台で加工するために戻る", 1.5);
-                  if (eligible(home)) return home;
-                }
-          }
-          return materials("crafting_table", 1, branch);
-        }
-        if (table) return table;
-      }
-      if (w.recipe(name, free)?.missing === 0) return craft;
-    };
+    const materials = recipeSearch(context, {
+      take,
+      drop,
+      free,
+      gatherSand,
+      choices,
+      total,
+      capacity,
+      sources,
+      naturalStone,
+      dig,
+      tree,
+      wood,
+      fallenLogs,
+      needMeal,
+      outsideRecovery,
+      memory: this.memory,
+    });
     // The workshop and furnace share the same long approach. When it
     // stalled, use available field supplies before targeting the next cell.
     const stall = this.stalledDelivery;
@@ -5475,66 +3254,17 @@ export class Provisioner {
     }
     const useful = drop(usefulItems, true);
     if (eligible(useful)) return choose(useful);
-    const prepareRepair = () => {
-      if (
-        upkeep &&
-        !s.smelting &&
-        s.repairs.length &&
-        !s.locks.includes("place")
-      ) {
-        const planned = new Set<string>();
-        const base = surfaceBase(s);
-        for (const r of s.repairs) {
-          if (
-            planned.has(r.item) ||
-            free[r.item] ||
-            // A glass trip may end beyond the normal repair radius. Only
-            // resume the job here after reaching the bank and acquiring sand.
-            (range(c.position, r.position) > 48 &&
-              !(r.item === "glass" && free.sand && atShore)) ||
-            restricted(r.position) ||
-            !canPatch(s, w, c, r)
-          )
-            continue;
-          planned.add(r.item);
-          // Batch only missing, supported cells. Do not wait for more
-          // material, spend reserved stock or multiply a crafted recipe.
-          let count = 1;
-          const ore = furnaceInputs[r.item];
-          if (ore && ["stone", "smooth_stone", "glass"].includes(r.item)) {
-            const fuel = Math.max(
-              total("coal") || total("charcoal") ? 8 : 0,
-              ...Object.keys(choices)
-                .filter((k) => k.endsWith("_planks"))
-                .map((k) => Math.floor(total(k) * 1.5)),
-            );
-            const limit = Math.min(8, total(ore), fuel);
-            if (limit > 1) {
-              const cells = new Set([key(r.position)]);
-              for (const other of s.repairs) {
-                if (
-                  other.item === r.item &&
-                  range(c.position, other.position) <= 48 &&
-                  !restricted(other.position) &&
-                  canPatch(s, w, c, other)
-                )
-                  cells.add(key(other.position));
-                if (cells.size >= limit) break;
-              }
-              count = cells.size;
-            }
-          }
-          const found = materials(r.item, count, [], r.item);
-          if (workEligible(found))
-            return choose(found, "拠点の修繕", "資材を用意");
-          if (r.item !== "dirt" || !base || s.locks.includes("dig")) continue;
-          const step = bank(40);
-          if (step) return choose(step, "拠点の修繕", "土を用意");
-        }
-        if (!planned.size)
-          unavailable.push("補修箇所の足場・経路・手持ちを再確認");
-      }
-    };
+    const prepareRepair = repairSearch(context, {
+      upkeep,
+      free,
+      atShore,
+      total,
+      choices,
+      materials,
+      workEligible,
+      bank,
+      unavailable,
+    });
     // A quarry visible from the iron face can disappear behind the lip
     // of the hill on arrival. Do not abandon an ore approach to repeat
     // that detour before getting a chance to mine and pick up the ore.
@@ -5610,132 +3340,28 @@ export class Provisioner {
       (forage || upkeep) &&
       !s.locks.includes("dig") &&
       !s.locks.includes("place");
-    if (
-      (!packedForFood || seedDemand || recoverSeed) &&
-      (hungry || provisionMeals || seedDemand || recoverSeed) &&
-      (!s.replant || recoverSeed) &&
-      !growing.length
-    ) {
-      const pickup = drop(["wheat", "hay_block"]);
-      if (eligible(pickup)) return choose(pickup, "食料の補充", "収穫物の回収");
-      const plots = (w.foodCrops?.() ?? []).filter(
-        (p) =>
-          !restricted(p) &&
-          !offLimits(offset(p, 0, -1), zones) &&
-          w.block(p) === "wheat" &&
-          w.block({ ...p, y: p.y - 1 }) === "farmland",
-      );
-      checks.add(
-        "食料",
-        "接近条件を通過した小麦 " + String(plots.length) + " 株",
-        !plots.length,
-      );
-      if (!plots.length && this.fieldCheck > now)
-        checks.reject("食料", "畑の再訪間隔", this.fieldCheck);
-      for (const p of plots) {
-        if (w.cropAge?.(p) !== 7) {
-          checks.reject("食料", "成熟を確認できない小麦");
-          continue;
-        }
-        const harvest = dig(
-          p,
-          "wheat",
-          seedDemand
-            ? "種を増やすため成熟した小麦を収穫"
-            : "食料用に成熟した小麦を収穫",
-        );
-        if (eligible(harvest))
-          return seedDemand
-            ? choose(harvest, "農地の拡張", "植え直しと採種")
-            : choose(harvest, "食料の補充", "パンの材料");
-      }
-      // Once no more ripe plants are available, the departure supply
-      // takes precedence over waiting to fill the larger reserve.
-      if (fieldMeals && !s.replant && !seedDemand) {
-        const bread = materials("bread", 1);
-        if (eligible(bread) && bread.op?.kind === "craft")
-          return choose(bread, "食料の補充", "生育待ちの間に遠征分を加工");
-        if (
-          front &&
-          w.block(front.crafting_table) === "crafting_table" &&
-          range(c.position, front.work) > 3 &&
-          !restricted(front.work)
-        ) {
-          const back = move(
-            front.work,
-            "前線の作業台で遠征用のパンを補充",
-            0.45,
-          );
-          if (eligible(back))
-            return choose(back, "食料の補充", "収穫済みの小麦を前線へ");
-        }
-        if (eligible(bread))
-          return choose(bread, "食料の補充", "生育待ちの間に遠征分を加工");
-      }
-      const plot = plots.find((p) => (w.cropAge?.(p) ?? 7) < 7);
-      if (plot && !s.locks.includes("use")) {
-        const boost = free.bone_meal
-          ? feedCrop(plot)
-          : (take(["bone_meal"], 3) ??
-            (total("bone") ? materials("bone_meal", 1) : undefined));
-        if (eligible(boost)) return choose(boost, "食料の補充", "小麦を育てる");
-      }
-      // Remember a plot the companion actually tended. Its current yield
-      // and maturity can only be used after observing the plant on site.
-      if (
-        !plots.length &&
-        // Leaving sight of the field is expected on the way back to a
-        // crafting table. Count only unreserved ingredients in the bag.
-        !(forage && ((free.wheat ?? 0) >= 3 || free.hay_block)) &&
-        now >= this.fieldCheck &&
-        !s.locks.includes("dig") &&
-        !s.locks.includes("place")
-      ) {
-        const known = s.jobs.flatMap((j) =>
-          j.status === "done" &&
-          j.dimension === c.dimension &&
-          j.intent.kind === "farm" &&
-          j.intent.crop === "wheat"
-            ? (j.field?.plots ?? [])
-            : [],
-        );
-        if (s.garden?.dimension === c.dimension) known.push(s.garden.anchor);
-        if (known.length) fieldWait = "畑までの安全な経路を再確認";
-        for (const soil of known.sort(
-          (a, b) => range(c.position, a) - range(c.position, b),
-        )) {
-          const plant = { ...soil, y: soil.y + 1 };
-          const d = range(c.position, plant);
-          if (
-            d < 5 ||
-            // A remembered field can outlive the home landmark. When
-            // hungry and injured, bound each walk, not the whole return.
-            (d > 56 && !forage) ||
-            restricted(plant) ||
-            offLimits(soil, zones) ||
-            offLimits(plant, zones)
-          )
-            continue;
-          const leg = forage && d > 24;
-          if (leg) fieldWait = "畑までの安全な中継地点を再確認";
-          const dest = leg
-            ? shelterLeg(w, c.position, plant, (q) => restricted(q), "supply")
-            : plant;
-          if (!dest) continue;
-          fieldWait = "畑への移動を再試行するまで待機";
-          const visit = {
-            ...move(dest, "栽培した畑へ戻って生育を確認", 2),
-            visitField: !leg,
-          };
-          if (eligible(visit))
-            return choose(
-              { ...visit, visitField: !leg },
-              "食料の補充",
-              "畑の確認",
-            );
-        }
-      }
-    }
+    const fieldRouteAction = fieldRoute(context, {
+      packedForFood,
+      seedDemand,
+      recoverSeed,
+      hungry,
+      provisionMeals,
+      growing,
+      drop,
+      dig,
+      fieldMeals,
+      materials,
+      free,
+      feedCrop,
+      take,
+      total,
+      forage,
+      deferField: (reason) => {
+        fieldWait = reason;
+      },
+      fieldCheck: this.fieldCheck,
+    });
+    if (fieldRouteAction) return fieldRouteAction;
     if (forage) {
       const back = chooseRetreat();
       if (back) return back;
@@ -5750,7 +3376,7 @@ export class Provisioner {
       upkeep &&
       !atBase &&
       distantBase &&
-      !this.timberTrip &&
+      !this.memory.timberTrip &&
       !s.replant &&
       !restricted(distantBase)
     ) {
@@ -5771,230 +3397,31 @@ export class Provisioner {
     // Reaching regeneration hunger does not mean the injury has healed.
     // A blind trip now spends the meal and immediately triggers a return.
     const noFoodLead = overworld && weakened && !front && !forage;
-    const replan = (iron: boolean) => {
-      const home = front?.work ?? distantBase;
-      if (!home || !upkeep || s.smelting || s.replant || this.timberTrip)
-        return;
-      if (range(c.position, home) > 40) {
-        const leg = fieldExit(
-          s,
-          w,
-          c,
-          home,
-          (p) => restricted(p) || reservedSite(s, c.dimension, p),
-        );
-        if (leg) {
-          const back = move(leg, "畑の副作業を終えて陸路で拠点へ戻る", 1);
-          if (eligible(back))
-            return choose(
-              { ...back, alternativeDimension: c.dimension },
-              "探索の再開準備",
-              "畑から帰宅",
-            );
-        }
-        return;
-      }
-      const held = free.dirt ?? 0;
-      const target = Math.min(
-        12,
-        s.repairs.filter(
-          (r) =>
-            r.dimension === c.dimension &&
-            r.item === "dirt" &&
-            range(r.position, home) <= 40 &&
-            !reservedSite(s, c.dimension, r.position) &&
-            !restricted(r.position) &&
-            w.block(r.position) === "air",
-        ).length,
-      );
-      const cooling = this.prospect.localWork(now, c.dimension);
-      const substitute = (step: Action, reason: string) =>
-        choose(
-          { ...step, alternativeDimension: c.dimension },
-          "生活作業を再計画",
-          reason,
-        );
-      if (
-        (held > 0 || cooling) &&
-        held < target &&
-        !s.locks.includes("place")
-      ) {
-        checks.add(
-          "再計画",
-          "補修用の土 " + String(held) + " / " + String(target) + " 個",
-        );
-        const loose = drop(["dirt"], true);
-        if (eligible(loose)) return substitute(loose, "補修材の回収");
-        if (!s.locks.includes("open_window")) {
-          const stock = take(["dirt"], target - held);
-          if (workEligible(stock))
-            return substitute(stock, "不足分を収納から補充");
-        }
-        if (!available.dirt) {
-          const soil = bank(40, true);
-          if (soil) return substitute(soil, "補修材の不足分を先に確保");
-        }
-      }
-      // Switching direction does not make a blind trip a meal. A visible
-      // crop, a remembered food source or a return leg is handled separately.
-      if (!cooling || s.locks.includes("move_to")) return;
-      const localSearch = noFoodLead ? workEligible : eligible;
-      const light =
-        (free.torch ?? 0) > 4 &&
-        !s.locks.includes("place") &&
-        !!w.blockLight &&
-        !!w.visibleFloor;
-      const blocked = (q: Point) =>
-        restricted(q) || reservedSite(s, c.dimension, q);
-      if (light && s.repairs.length) {
-        const step = lightStep(
-          s,
-          w,
-          c,
-          (q) =>
-            blocked(q) || this.recentTorches.some((t) => torchReaches(w, t, q)),
-          localSearch,
-          false,
-        );
-        if (
-          step &&
-          step.op?.kind === "move_to" &&
-          surfaceRoutes(w, c.position, blocked, 12)(step.lighting)
-        )
-          return substitute(step, "修繕待ちに暗所へ接近");
-      }
-      if (
-        restock &&
-        iron &&
-        !hungry &&
-        (free.stick ?? 0) < 4 &&
-        (free.stone_pickaxe ?? 0) < 2 &&
-        !s.locks.includes("dig") &&
-        this.prospect.resumeAt - now > 85000
-      ) {
-        const planks = Object.keys(choices).find(
-          (k) => k.endsWith("_planks") && total(k) >= 2,
-        );
-        const prep = planks
-          ? materials("stick", 4)
-          : wood.length
-            ? materials("oak_planks", 2)
-            : (drop(fallenLogs, true) ?? tree(true));
-        if (eligible(prep) && !prep.timberWater?.length)
-          return substitute(
-            prep.timber
-              ? { ...prep, spareUntil: this.prospect.resumeAt - 35000 }
-              : prep,
-            "採掘具の予備に必要な木材を確保",
-          );
-      }
-      if (exp?.alarm && iron && !hungry && exp.until <= now) {
-        const retry = this.prospect.reconsider(
-          w,
-          c,
-          home,
-          blocked,
-          s.prospect,
-          localSearch,
-          true,
-          checks,
-          true,
-          exp,
-          landing,
-        );
-        if (retry && "stairStart" in retry)
-          return substitute(retry, "空振り後に別の岩面へ");
-      }
-      if (restock && this.prospect.resumeAt - now > 18000) {
-        for (const [item, count] of [
-          ["stick", 8],
-          ["stone_pickaxe", 2],
-          ["bread", 8],
-        ] as const) {
-          if (
-            (needMeal && item !== "bread") ||
-            (free[item] ?? 0) >= count ||
-            (item === "bread" && (free.wheat ?? 0) < 3)
-          )
-            continue;
-          const r = w.recipe(item, free);
-          if (
-            !r ||
-            r.missing ||
-            !Object.entries(r.input).every(([k, n]) => (free[k] ?? 0) >= n)
-          )
-            continue;
-          const prep = materials(item, 1);
-          if (
-            eligible(prep) &&
-            (prep.op?.kind === "craft" ||
-              (prep.op?.kind === "move_to" &&
-                range(c.position, prep.op.position) <= 6 &&
-                this.prospect.resumeAt - now > 45000))
-          )
-            return substitute(prep, "遠征再開までに予備を準備");
-        }
-      }
-      const site = this.prospect.inspect(
-        w,
-        c,
-        home,
-        blocked,
-        s.prospect,
-        iron,
-        light,
-        localSearch,
-        exp,
-      );
-      if (site) {
-        checks.add("再計画", "遠征の休止中に未調査の作業候補を確認");
-        return substitute(site, "拠点周辺を現地調査");
-      }
-      if (!noFoodLead && (iron || hungry)) {
-        const restart = (from: Context) =>
-          this.prospect.reconsider(
-            w,
-            from,
-            home,
-            blocked,
-            s.prospect,
-            localSearch,
-            iron && !hungry,
-            checks,
-            false,
-            exp,
-          );
-        const fresh = restart(c);
-        if (fresh) return substitute(fresh, "経路を再確認して探索再開");
-        // The surface flood cannot operate an iron door. Probe from the
-        // verified threshold, then replan on the real side after crossing.
-        if (
-          !front &&
-          !indoors &&
-          !threatened &&
-          !v.self.inWater &&
-          fedForWork &&
-          !hungry &&
-          s.mode === "auto"
-        ) {
-          const exit = workshopExit(s, w, c);
-          if (
-            exit &&
-            !blocked(exit.outside) &&
-            !risk(exit.outside) &&
-            w.block(exit.outside) !== "dirt" &&
-            workEligible(exit.step) &&
-            restart({ ...c, position: exit.outside })
-          )
-            return substitute(exit.step, "別方面を確認して作業場から出発");
-        }
-      }
-      if (range(c.position, home) > workshopRecheckRadius && !blocked(home)) {
-        const back = move(home, "拠点に戻り補給と修繕を再確認", 2.8);
-        if (eligible(back)) return substitute(back, "拠点で次の作業を再確認");
-      }
-      checks.reject("再計画", "安全に追加調査できる地点なし");
-    };
+    const replan = fallbackSearch(context, {
+      upkeep,
+      free,
+      drop,
+      take,
+      workEligible,
+      available,
+      bank,
+      noFoodLead,
+      restock,
+      hungry,
+      choices,
+      total,
+      materials,
+      wood,
+      fallenLogs,
+      tree,
+      exp,
+      landing,
+      needMeal,
+      fedForWork,
+      memory: this.memory,
+      prospecting: this.prospect,
+      recentTorches: this.recentTorches,
+    });
     if (!needs.length && !remainingIron && !shearsIron)
       return (
         tendField() ??
@@ -6005,7 +3432,7 @@ export class Provisioner {
     const packed =
       (large ? kit.ready : supplies(free, true).ready) &&
       !!exp?.alarm &&
-      !this.timberTrip &&
+      !this.memory.timberTrip &&
       !!free.stone_pickaxe &&
       (!!free.stone_sword || tool("sword").some((name) => free[name])) &&
       !s.locks.includes("dig");
@@ -6091,37 +3518,19 @@ export class Provisioner {
         (u) =>
           total("iron_ingot") < u.n && total("iron_ingot") + smeltable >= u.n,
       );
-    // Torch stockpiling can spend the last furnace fuel or start a logging trip.
-    if (
-      !packed &&
-      !finishingArmour &&
-      needs.some((n) => n.items[0] === "torch") &&
-      (total("charcoal") || total("coal"))
-    ) {
-      const a = materials("torch", 1);
-      if (eligible(a)) return choose(a, "照明を補充");
-    }
-    for (const { item, n } of upgrades) {
-      if (reserveArmour && /_(pickaxe|shovel|axe|hoe)$/u.test(item)) continue;
-      if (
-        (finishingArmour || (shortBatch && total("iron_ingot") < 4)) &&
-        (item === "iron_pickaxe" ||
-          item === "shield" ||
-          /_(axe|shovel|hoe)$/u.test(item))
-      )
-        continue;
-      if (n > total("iron_ingot")) continue;
-      if (
-        pickFirst &&
-        item !== "iron_pickaxe" &&
-        total("iron_ingot") < pickFirst.n &&
-        wantIron > 0
-      )
-        continue;
-      const a = materials(item, 1);
-      if (eligible(a))
-        return choose({ ...a, phase: "鉄装備・" + item + " / " + a.phase });
-    }
+    const ironEquipmentAction = ironEquipment(context, {
+      packed,
+      finishingArmour,
+      needs,
+      total,
+      materials,
+      upgrades,
+      reserveArmour,
+      shortBatch,
+      pickFirst,
+      wantIron,
+    });
+    if (ironEquipmentAction) return ironEquipmentAction;
     if (wantIron > 0 && !s.smelting) {
       if (
         (tripIron || upgrades.length || shearsIron) &&
@@ -6222,253 +3631,24 @@ export class Provisioner {
           if (eligible(mine)) return iron(mine, "鉱石の採掘");
         }
       }
-      // A visible ore or an available batch always wins. Sample only at
-      // an actual marked stop. One cut only needs one remaining use.
-      if (!ore && canProbe) {
-        const { pick, readyPick, probe, branch } = continuation ?? planProbe();
-        if (
-          ((atWork && front) || resumeFromCamp) &&
-          exp &&
-          distantBase &&
-          probe
-        ) {
-          // A usable refill leg already won above. An unreachable or
-          // stale leg must not veto every other confirmed landing.
-          for (const p of ironLandings(c, distantBase, exp, now)) {
-            if (restricted(p) || protectedWall(s, c.dimension, p)) continue;
-            const resume: Walk = {
-              ...move(p, "前線から既知の採鉄高度へ復帰", 0.45),
-              survey: p,
-              returning: false,
-              gallery: true,
-              alternativeLanding: true,
-              resumeFace: true,
-              restartFrom: distantBase,
-            };
-            if (eligible(resume)) return iron(resume, "歩行済みの坑道を再開");
-          }
-        }
-        if (branch && probe) {
-          const step: Action =
-            branch.kind === "inspect"
-              ? {
-                  ...move(
-                    branch.p,
-                    "鉄の探索・見えている岩壁の前で足場を再確認",
-                    0.45,
-                  ),
-                  survey: branch.p,
-                  returning: false,
-                  inspectFace: true,
-                  alternativeLanding: true,
-                  stairSteps: branch.steps,
-                }
-              : branch.kind === "dig"
-                ? !readyPick
-                  ? {
-                      phase: "水平掘進の準備",
-                      probe,
-                      op: equipPick(probe.pick),
-                    }
-                  : {
-                      phase:
-                        "lateral" in branch
-                          ? "水平坑道の側壁を試掘"
-                          : branch.rock === "torch"
-                            ? "坑道の床を補うため松明を外す"
-                            : branch.rock === "cobblestone"
-                              ? "頭上の丸石を取り除く"
-                              : "鉄の探索・通路を確保しながら岩壁を試掘",
-                      branch: branch.branch,
-                      probe,
-                      expectedBlock: branch.rock,
-                      op: { kind: "dig", position: branch.p },
-                    }
-                : branch.kind === "walk" || branch.kind === "bridge"
-                  ? {
-                      ...move(
-                        branch.p,
-                        branch.kind === "bridge"
-                          ? "水平坑道の床を補い前進"
-                          : "水平坑道の新しい面へ前進",
-                        0.6,
-                      ),
-                      branch: branch.branch,
-                    }
-                  : {
-                      phase: "水平坑道の退路を照らす",
-                      op: {
-                        kind: "place",
-                        position: branch.p,
-                        item: "torch",
-                        face: "up",
-                      },
-                      branch: branch.branch,
-                    };
-          if (
-            branch.kind === "light" &&
-            step.op &&
-            this.failures.has(JSON.stringify(step.op))
-          ) {
-            const walk = {
-              ...move(branch.p, "照明の設置を見送り坑道を前進", 0.6),
-              branch: branch.branch,
-            };
-            if (eligible(walk))
-              return iron(walk, "設置に失敗した足場で移動を再確認");
-          }
-          if (eligible(step)) {
-            if (branch.kind === "walk") checks.add("照明", branch.evidence);
-            if (branch.kind === "inspect")
-              return iron(step, "既設階段の別の岩面を確認");
-            checks.add("掘進", "水平坑道の岩面と足場を調査");
-            return iron(step, "水平に試掘");
-          }
-        }
-        if (onLevel && probe) {
-          const tip = nearbyTip(
-            w,
-            c,
-            exp,
-            (q) => restricted(q) || protectedWall(s, c.dimension, q),
-          );
-          if (
-            tip &&
-            !exp.sites.some(
-              (site) =>
-                site.key === address("gallery", tip) && site.retry > now,
-            )
-          ) {
-            const rejoin: Walk = {
-              ...move(tip, "鉱物回収後に直前の掘進位置へ戻る", 0.45),
-              survey: tip,
-              returning: false,
-              gallery: true,
-              resumeFace: true,
-              restartFrom: distantBase,
-            };
-            if (eligible(rejoin)) return iron(rejoin, "掘進位置を復元");
-          }
-          const p = nearbyWorkface(
-            w,
-            c,
-            exp,
-            (q) => restricted(q) || protectedWall(s, c.dimension, q),
-            now,
-          );
-          if (p) {
-            const reposition: Walk = {
-              ...move(p, "同じ採鉄高度の岩面へ移る", 0.45),
-              survey: p,
-              returning: false,
-              gallery: true,
-              resumeFace: true,
-              restartFrom: distantBase,
-            };
-            if (eligible(reposition))
-              return iron(reposition, "現在の坑道で掘進を継続");
-          }
-        }
-        const home = surfaceBase(s);
-        if (exp?.alarm && home && home.y - c.position.y >= 14)
-          checks.reject(
-            "掘進",
-            !pick
-              ? "耐久のある採掘具なし"
-              : !branch
-                ? "足場・退路・岩面または出発条件を満たさず"
-                : "掘進操作または照明の余裕なし",
-          );
-        const sample =
-          pick &&
-          !exp?.alarm &&
-          this.prospect.sampleWall(
-            w,
-            c,
-            (p) => restricted(p) || protectedWall(s, c.dimension, p),
-            checks,
-          );
-        if (sample && probe) {
-          const ready: Action = {
-            phase: "鉄の探索・見えている岩壁を試掘",
-            probe,
-            expectedBlock: sample.rock,
-            op: { kind: "dig", position: sample.position },
-          };
-          const step: Action = readyPick
-            ? ready
-            : {
-                phase: "試掘の準備",
-                probe,
-                op: equipPick(probe.pick),
-              };
-          if (eligible(ready) && eligible(step))
-            return iron(step, "新しい岩肌を観測");
-        }
-        if (
-          probe &&
-          remainingIron &&
-          !exp?.galleries?.length &&
-          !front &&
-          !threatened &&
-          !weakened
-        ) {
-          const cut = this.prospect.grassStep(
-            w,
-            c,
-            (p) => restricted(p) || protectedWall(s, c.dimension, p),
-          );
-          const hand = v.self.equipment.hand;
-          const stairTool =
-            cut?.kind === "dig" && oreTier(cut.rock)
-              ? fitsOre(cut.rock) &&
-                !supportsPlayer(w, c, s, cut.p, treadOverlap) &&
-                stairPick(
-                  cut.rock,
-                  probe.pick,
-                  hand?.name,
-                  (name) =>
-                    !!free[name] &&
-                    [hand, ...v.self.inventory].some(
-                      (i) =>
-                        i?.name === name &&
-                        (i.durability ?? 0) >= probe.minimumDurability,
-                    ),
-                )
-              : probe.pick;
-          if (cut && stairTool) {
-            const openingProbe = { ...probe, pick: stairTool };
-            const step: Action =
-              cut.kind === "walk"
-                ? {
-                    ...move(
-                      cut.p,
-                      cut.rejoin
-                        ? "拾得前の段に戻り試掘を再開"
-                        : "新しい坑道の階段を下りる",
-                      0.45,
-                    ),
-                    opening: cut.axis,
-                  }
-                : hand?.name !== stairTool ||
-                    (hand.durability ?? 0) < probe.minimumDurability
-                  ? {
-                      probe: openingProbe,
-                      phase: "坑道の開設準備",
-                      op: equipPick(stairTool),
-                    }
-                  : {
-                      probe: openingProbe,
-                      opening: cut.axis,
-                      phase: "地表から階段状に試掘",
-                      expectedBlock: cut.rock,
-                      op: { kind: "dig", position: cut.p },
-                    };
-            if (eligible(step))
-              return iron(step, "露頭のない地表から掘り下げる");
-          }
-        }
-      }
+      const exploreRockAction = exploreRock(context, {
+        ore,
+        canProbe,
+        continuation,
+        planProbe,
+        atWork,
+        resumeFromCamp,
+        exp,
+        iron,
+        onLevel,
+        remainingIron,
+        weakened,
+        fitsOre,
+        free,
+        failures: this.failures,
+        prospecting: this.prospect,
+      });
+      if (exploreRockAction) return exploreRockAction;
       if (remoteDrop && eligible(rawDrop)) return iron(rawDrop, "原料を回収");
       // Walking through a fresh cut collects nearby stone naturally.
       // A separate pickup can step off the tunnel axis and end the trip.
@@ -6503,104 +3683,26 @@ export class Provisioner {
         )
           return iron(pickUp, "試掘の落下物を足元で回収");
       }
-      const base = surfaceBase(s);
-      if (
-        !front &&
-        (raw || delivering) &&
-        !ore &&
-        base &&
-        base.y - c.position.y >= 8 &&
-        !s.locks.includes("move_to")
-      ) {
-        const mouth = retrace(
-          w,
-          c,
-          exp,
-          (q) => restricted(q) || protectedWall(s, c.dimension, q),
-        );
-        if (mouth) {
-          const via: Walk = {
-            ...move(mouth, "鉄を持ち水平坑道から階段の踊り場へ戻る", 0.55),
-            survey: mouth,
-            via: true,
-            returning: true,
-            retrace: true,
-          };
-          if (eligible(via)) return iron(via, "取得した鉄を持ち帰る");
-        }
-        if (range(base, c.position) > 32) {
-          const back = this.prospect.returnLeg(
-            w,
-            c,
-            base,
-            restricted,
-            eligible,
-          );
-          if (back) return iron(back, "取得した鉄を持ち帰る");
-          return pause("製錬の帰路が制限対象または直近に失敗");
-        }
-      }
-      if (raw && !s.locks.includes("open_window")) {
-        const count = Math.min(wantIron, free[raw] ?? 0, 8);
-        const a = take([raw], count - (free[raw] ?? 0));
-        if ((free[raw] ?? 0) < count && eligible(a))
-          return iron(a, "製錬の原料");
-        if (
-          !nearby.some((p) =>
-            ["furnace", "blast_furnace"].includes(w.block(p) ?? ""),
-          )
-        ) {
-          const home = returnForWorkshop();
-          if (home) return iron(home, "製錬のため帰宅");
-        }
-        const fuel = [
-          "coal",
-          "charcoal",
-          ...Object.keys(choices).filter((i) => i.endsWith("_planks")),
-        ].find((i) => total(i) > 0);
-        if (!fuel) {
-          const prep = materials("oak_planks", 1);
-          if (eligible(prep)) return iron(prep, "製錬の燃料");
-        } else {
-          const coal = fuel === "coal" || fuel === "charcoal";
-          const n = coal
-            ? count
-            : Math.min(count, Math.floor(total(fuel) * 1.5));
-          const units = coal ? 1 : Math.ceil(n / 1.5);
-          const missing = units - (free[fuel] ?? 0);
-          if (missing > 0) {
-            const next = take([fuel], missing);
-            if (eligible(next)) return iron(next, "製錬の燃料");
-          }
-          const furnace = nearby.find(
-            (p) =>
-              ["furnace", "blast_furnace"].includes(w.block(p) ?? "") &&
-              eligible(heat(c, p)),
-          );
-          if ((free[raw] ?? 0) >= n && missing <= 0) {
-            const next = capacity(
-              { ore: raw, count: n, fuel, units },
-              Math.min(wantIron, smeltable),
-            );
-            if (next) return iron(next, "製錬", "加工能力を確保");
-          }
-          if (furnace && (free[raw] ?? 0) >= n && missing <= 0)
-            return iron(
-              heat(c, furnace, { ore: raw, count: n, fuel, units }),
-              "製錬",
-            );
-          if (
-            !nearby.some((p) =>
-              ["furnace", "blast_furnace"].includes(w.block(p) ?? ""),
-            )
-          ) {
-            const next = free.furnace
-              ? placeStation(c, w, zones, "furnace")
-              : materials("furnace", 1);
-            if (eligible(next)) return iron(next, "製錬の設備");
-          }
-        }
-      }
+      const deliverOreAction = deliverOre(context, {
+        raw,
+        delivering,
+        ore,
+        exp,
+        iron,
+        pause,
+        wantIron,
+        free,
+        take,
+        nearby,
+        returnForWorkshop,
+        choices,
+        total,
+        materials,
+        capacity,
+        smeltable,
+        prospecting: this.prospect,
+      });
+      if (deliverOreAction !== undefined) return deliverOreAction ?? undefined;
     }
     // Once the essential kit is present, start looking for armour
     // materials before embarking on a separate trip for a spare tool.
@@ -6627,50 +3729,24 @@ export class Provisioner {
     const firstStore = table
       ? w.baseChests?.().find((p) => !closed(p))
       : undefined;
-    const prospect = (): Walk | undefined => {
-      const leg = this.prospect.plan(
-        w,
-        c,
-        front
-          ? distantBase
-          : (stores.base() ?? distantBase ?? firstStore ?? table),
-        (p) => restricted(p),
-        s.prospect,
-        checks,
-        wantIron > 0 &&
-          (!shortOnFood || fedForWork) &&
-          !smeltable &&
-          [...tool("pickaxe"), "stone_pickaxe"].some((name) => free[name]),
-        exp,
-        landing,
-        front ? undefined : eligible,
-      );
-      if (leg && !leg.returning && noFoodLead && !workEligible(leg)) return;
-      if (front && leg?.returning && !leg.retrace) {
-        if (atWork) return;
-        const stay: Walk = {
-          ...move(front.work, "前線で次の採掘を準備", 0.45),
-          survey: front.work,
-          gallery: true,
-          relayEntry: front.entry,
-          returning: false,
-        };
-        if (eligible(stay)) return stay;
-        return;
-      }
-      if (
-        !shelter ||
-        !leg?.returning ||
-        leg.retrace ||
-        wantIron <= 0 ||
-        smeltable ||
-        !canProbe ||
-        (free.torch ?? 0) <= 4 ||
-        ![...tool("pickaxe"), "stone_pickaxe"].some((k) => free[k])
-      )
-        return leg;
-      return workshopReturn() ?? leg;
-    };
+    const prospect = prospectSearch(context, {
+      firstStore,
+      table,
+      wantIron,
+      shortOnFood,
+      fedForWork,
+      smeltable,
+      free,
+      exp,
+      landing,
+      noFoodLead,
+      workEligible,
+      atWork,
+      shelter,
+      canProbe,
+      workshopReturn,
+      prospecting: this.prospect,
+    });
     if (
       (geared || packed || (shearsIron > 0 && hasPick)) &&
       (armourMissing || remainingIron > 0 || shearsIron > 0) &&
@@ -6746,201 +3822,43 @@ export class Provisioner {
         }
       }
     }
-    let missingFurnace = false;
-    for (const { items } of needs) {
-      let craft: string[] = [];
-      if (items === food) {
-        if (
-          total("wheat") >= 3 ||
-          total("hay_block") ||
-          sources.some((p) => w.block(p) === "hay_block")
-        )
-          craft = ["bread"];
-        else {
-          const wheat = drop(["wheat", "hay_block"]);
-          if (eligible(wheat)) return choose(wheat, "食料の補充", "パンの材料");
-          const berries = gatherBerries();
-          if (berries) return choose(berries, "食料の補充");
-        }
-      } else if (s.smelting) {
-        continue;
-      } else if (items[0] === "torch") {
-        if (!total("charcoal") && !total("coal")) {
-          const log = wood[0];
-          const planks = Object.keys(choices).find(
-            (k) => k.endsWith("_planks") && total(k) > 0,
-          );
-          const units = Math.min(batchWork ? 6 : 2, log ? total(log) : 0);
-          const a =
-            log && !free[log]
-              ? take([log], units)
-              : planks && !free[planks]
-                ? take([planks], 2)
-                : !planks && log
-                  ? materials(log.replace(/_log$/u, "_planks"), 1)
-                  : !log
-                    ? tree()
-                    : undefined;
-          if (eligible(a)) return choose(a, "照明を補充", "木炭の材料");
-          if (
-            log &&
-            planks &&
-            free[log] &&
-            free[planks] &&
-            (free[log] >= processingMinimum || (free.torch ?? 0) < 8)
-          ) {
-            const count = Math.min(
-              batchWork ? 6 : 2,
-              free[log],
-              Math.floor(free[planks] * 1.5),
-            );
-            const site = w
-              .ironSites?.()
-              .find(
-                (p) =>
-                  w.block(p) === "furnace" &&
-                  !restricted(p) &&
-                  eligible(heat(c, p)),
-              );
-            const fire = site
-              ? heat(c, site, {
-                  ore: log,
-                  count,
-                  fuel: planks,
-                  units: Math.ceil(count / 1.5),
-                })
-              : free.furnace
-                ? placeStation(c, w, zones, "furnace")
-                : materials("furnace", 1);
-            if (eligible(fire)) return choose(fire, "照明を補充", "木炭の準備");
-            missingFurnace = !site && !free.furnace;
-          }
-        }
-      } else {
-        const tier = items.find((i) => i.startsWith("iron_"));
-        if (!tier) continue;
-        const part = tier.slice(5);
-        if (!["pickaxe", "sword", "axe", "shovel", "hoe"].includes(part))
-          continue;
-        const stone = "stone_" + part,
-          wooden = "wooden_" + part;
-        if (free[stone] || free[wooden]) continue;
-        const starter = take([stone, wooden], 1) ?? drop([stone, wooden]);
-        if (eligible(starter)) return choose(starter, "道具の準備");
-        if (cobble || stoneSource || naturalStone()) {
-          const recipe = w.recipe(stone, {
-            ...choices,
-            cobblestone: Math.max(1, total("cobblestone")),
-          });
-          if (
-            recipe &&
-            Object.entries(recipe.input).every(
-              ([k, n]) =>
-                k === "stick" ||
-                total(k) >= n ||
-                stoneSource ||
-                !!naturalStone(),
-            )
-          ) {
-            if (!cobble) choices.cobblestone = 1;
-            craft.push(stone);
-          }
-        }
-        craft.push(wooden);
-      }
-      for (const name of craft) {
-        const a = materials(name, 1);
-        if (eligible(a))
-          return choose(
-            { ...a, phase: "準備・" + name + " / " + a.phase },
-            items === food ? "食料の補充" : "必需品の準備",
-          );
-      }
-    }
-    // Chained gathering trips can move beyond the furnace and storage
-    // searches. A bed is a landmark, never proof that a furnace exists.
-    if (missingFurnace && !s.smelting && !s.locks.includes("open_window")) {
-      const home = returnForWorkshop();
-      if (home) return choose(home, "照明を補充", "木炭の準備");
-    }
-    // A failed return does not start the ordinary exploration cooldown.
-    // Try an accessible entrance or local materials before another leg
-    // towards a position under the workshop. Preserve pending repairs.
-    if (
-      overworld &&
-      !front &&
-      !indoors &&
-      !threatened &&
-      fedForWork &&
-      !v.self.inWater &&
-      !s.smelting &&
-      !s.replant &&
-      distantBase &&
-      range(c.position, distantBase) <= workshopRecheckRadius &&
-      c.position.y >= distantBase.y - 7 &&
-      exp?.alarm
-    ) {
-      const direct = move(distantBase, "拠点への帰路").op;
-      if (
-        direct &&
-        (this.prospect.returningToBase || workRetry(s, w, c, direct, now))
-      ) {
-        const entry = workshopAccess(s, w, c, direct);
-        if (eligible(entry)) return choose(entry, "帰路の再選択");
-        if (supplyTurn || atOre) {
-          const ready = patch() ?? prepareRepair();
-          if (ready) return ready;
-        }
-        if (
-          !s.locks.includes("dig") &&
-          !Object.keys(free).some((k) => free[k] && /_(log|planks)$/u.test(k))
-        ) {
-          const log = drop(fallenLogs, true) ?? tree(false, true);
-          if (
-            eligible(log) &&
-            (!log.timber || !reservedSite(s, c.dimension, log.timber))
-          )
-            return choose(
-              log,
-              "生活作業を再計画",
-              "帰路の停滞中に現地の原木を確保",
-            );
-        }
-      }
-    }
-    if (
-      !s.smelting &&
-      !s.locks.includes("move_to") &&
-      (wantIron > 0 || needs.some((n) => n.items === food))
-    ) {
-      const walk = prospect();
-      if (
-        walk?.returning &&
-        !walk.via &&
-        !eligible(walk) &&
-        c.position.y > walk.survey.y - 8
-      ) {
-        const via = closerLeg(w, c.position, walk.survey, (q) => restricted(q));
-        if (via) {
-          const retry = {
-            ...walk,
-            ...move(via, "帰宅に失敗したため近い中継点から再接近", 1),
-            survey: via,
-            via: true as const,
-          };
-          if (eligible(retry)) return choose(retry, "帰路を再選択");
-        }
-      }
-      if (eligible(walk))
-        return wantIron > 0
-          ? iron(
-              walk,
-              needs.some((n) => n.items === food)
-                ? "食料と鉄の探索"
-                : "資源の探索",
-            )
-          : choose(walk, "食料の探索");
-    }
+    const essentialSuppliesAction = essentialSupplies(context, {
+      needs,
+      total,
+      sources,
+      drop,
+      gatherBerries,
+      wood,
+      choices,
+      batchWork,
+      free,
+      take,
+      materials,
+      tree,
+      cobble,
+      stoneSource,
+      naturalStone,
+      returnForWorkshop,
+    });
+    if (essentialSuppliesAction) return essentialSuppliesAction;
+    const alternateRouteAction = alternateRoute(context, {
+      fedForWork,
+      exp,
+      supplyTurn,
+      atOre,
+      patch,
+      prepareRepair,
+      free,
+      drop,
+      fallenLogs,
+      tree,
+      wantIron,
+      needs,
+      prospect,
+      iron,
+      prospecting: this.prospect,
+    });
+    if (alternateRouteAction) return alternateRouteAction;
     if (supplyTurn || atOre) {
       const ready = patch() ?? prepareRepair();
       if (ready) return ready;
@@ -7724,8 +4642,8 @@ export class Provisioner {
         for (const position of stem.logs)
           this.failures.delete(JSON.stringify({ kind: "dig", position }));
       if (op.kind === "dig" && w.block(op.position) === "air") {
-        this.trunk = stem;
-        this.lastLog =
+        this.memory.trunk = stem;
+        this.memory.lastLog =
           !stem.logs.length &&
           a.expectedBlock === stem.log &&
           op.position.x === stem.root.x &&
@@ -7847,12 +4765,12 @@ export class Provisioner {
           until: Date.now() + 15000,
         };
       else delete this.shoreArrival;
-      this.shores.push({
+      this.memory.shores.push({
         p: a.shore,
         dimension: before.dimension,
         until: Date.now() + 240000,
       });
-      this.nextShore = Date.now() + 60000;
+      this.memory.nextShore = Date.now() + 60000;
     }
     if (("survey" in a || a.inspection) && op.kind === "move_to") {
       const after = w.context();
@@ -7989,11 +4907,11 @@ export class Provisioner {
         outside ||
         ((a.bedding || a.repairWood) && op.kind === "move_to") ||
         distance > 24 ||
-        this.timberTrip ||
+        this.memory.timberTrip ||
         a.kilnFuel ||
         a.spareUntil
       ) {
-        this.timberTrip ??= {
+        this.memory.timberTrip ??= {
           home: base,
           dimension: before.dimension,
           limit: distance + 4,
@@ -8002,20 +4920,21 @@ export class Provisioner {
           legs: 0,
           returning: false,
         };
-        this.timberTrip.legs++;
-        this.timberTrip.target = a.timber;
-        if (a.spareUntil) this.timberTrip.spareUntil ??= a.spareUntil;
-        if (a.repairWood) this.timberTrip.repairWood = a.repairWood;
+        this.memory.timberTrip.legs++;
+        this.memory.timberTrip.target = a.timber;
+        if (a.spareUntil) this.memory.timberTrip.spareUntil ??= a.spareUntil;
+        if (a.repairWood) this.memory.timberTrip.repairWood = a.repairWood;
         if (a.kilnFuel)
-          this.timberTrip.fuel ??= {
+          this.memory.timberTrip.fuel ??= {
             until: Date.now() + 120000,
             units: a.kilnFuel,
           };
         if (!ok && op.kind === "dig") {
           // Replan on site using the remaining trip budget. The next
           // decision still checks threats, supplies and the return route.
-          this.deferTree(before.dimension, a.timber, Date.now());
-        } else if (!ok || op.kind === "dig") this.timberTrip.returning = true;
+          this.memory.deferTree(before.dimension, a.timber, Date.now());
+        } else if (!ok || op.kind === "dig")
+          this.memory.timberTrip.returning = true;
       }
     }
     if (a.workshop && op.kind === "place")

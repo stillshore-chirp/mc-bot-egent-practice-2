@@ -1,0 +1,695 @@
+import { canReceive } from "../minecraft/pickup-space.js";
+import type { BodyItemStack } from "../minecraft/player-body-observation.js";
+import { key, type Point } from "../minecraft/survey.js";
+import { galleryFloor, standingCell } from "./gallery.js";
+import type { Garden } from "./garden.js";
+import { offset, reservedSite } from "./homestead.js";
+import { type RoomState } from "./model.js";
+import {
+  allowed,
+  approach,
+  availableStock,
+  move,
+  offLimits,
+  supportTable,
+  type Context,
+  type Step,
+} from "./planning.js";
+import { shelterLeg } from "./prospect.js";
+import type { Action } from "./provision-action.js";
+import type {
+  Eligible,
+  FindDrop,
+  FindMaterial,
+  PlanDig,
+  SupplyMemory,
+  TotalStock,
+  Withdraw,
+} from "./provision-context.js";
+import { type SupplyContext } from "./provision-context.js";
+import { food } from "./provision-needs.js";
+import { range } from "./provision-policy.js";
+import type { leavingContestedLoss } from "./recovery.js";
+import { surfaceBase } from "./relay.js";
+import { workshopAccess } from "./workshop-access.js";
+
+export function wheatSearch({
+  s,
+  c,
+  w,
+  restricted,
+  eligible,
+}: SupplyContext): (free: Context["stock"]) => Action | undefined {
+  const replantWheat = (free: Context["stock"]) => {
+    const replant = s.replant;
+    if (replant?.dimension === c.dimension) {
+      const p = replant.position;
+      const cell = w.block(p),
+        soil = w.block({ ...p, y: p.y - 1 });
+      if ((cell && cell !== "air") || (soil && soil !== "farmland")) {
+        s.replant = s.seedPlot;
+        delete s.seedPlot;
+      } else if (
+        cell === "air" &&
+        soil === "farmland" &&
+        free.wheat_seeds &&
+        !restricted(p)
+      ) {
+        const phase = "収穫した小麦を植え直す";
+        const plant = {
+          phase,
+          op: { kind: "place", position: p, item: "wheat_seeds", face: "up" },
+          expectedBlock: "air",
+        } as const;
+        // Check the interaction even when the first action will be a walk.
+        // Leaving the field must not bypass a failed sow or a placement lock.
+        if (restricted(offset(p, 0, -1)) || !eligible(plant)) return;
+        const here = standingCell(w, c.position);
+        if (
+          range(c.position, offset(p, 0.5, 0, 0.5)) <= 3.2 &&
+          here.y >= p.y - 1 &&
+          w.visibleFloor?.(p) !== false
+        )
+          return plant;
+        // A broad radius can end two blocks below the tilled surface.
+        // Prefer walking onto the bank, not jumping onto the crop.
+        const bank = [
+          offset(p, 1, 0),
+          offset(p, -1, 0),
+          offset(p, 0, 0, 1),
+          offset(p, 0, 0, -1),
+        ]
+          .filter((q) => {
+            const floor = w.block(offset(q, 0, -1));
+            return (
+              (floor === "grass_block" ||
+                floor === "dirt_path" ||
+                galleryFloor(floor ?? "")) &&
+              w.block(q) === "air" &&
+              w.block(offset(q)) === "air" &&
+              !restricted(q)
+            );
+          })
+          .sort((a, b) => range(c.position, a) - range(c.position, b));
+        // If the bank still has no sight line, finish on the plot.
+        // Never alternate between banks that hide the same soil.
+        if (key(here) === key(p)) return;
+        const onBank = bank.some((q) => key(here) === key(q));
+        for (const q of onBank ? [p] : [...bank, p]) {
+          const leg = move(q, "移動・" + phase, 0.65);
+          if (eligible(leg)) return leg;
+        }
+      }
+    }
+  };
+  return replantWheat;
+}
+
+export function berrySearch(
+  { s, w, restricted, threatened, risk, c, eligible }: SupplyContext,
+  {
+    needMeal,
+    breakingOff,
+    weakened,
+  }: {
+    needMeal: boolean;
+    breakingOff: ReturnType<typeof leavingContestedLoss>;
+    weakened: boolean;
+  },
+): () => Action | undefined {
+  // A workshop return cannot restore health without food. Check nearby
+  // food before starting another trip, even without a remembered field.
+  const gatherBerries = () => {
+    if (s.locks.includes("use")) return;
+    for (const bush of w.ripeBerries?.() ?? []) {
+      if (
+        restricted(bush) ||
+        (needMeal && (breakingOff || threatened)) ||
+        (weakened && risk(bush))
+      )
+        continue;
+      const use = {
+        kind: "use",
+        target: { kind: "block", position: bush },
+      } as const;
+      const phase = "熟した実を摘む";
+      const step = {
+        ...approach(c, bush, use, phase),
+        expectedBlock: "sweet_berry_bush",
+      };
+      if (eligible({ op: use, phase }) && eligible(step)) return step;
+    }
+  };
+  return gatherBerries;
+}
+
+export function nearbyFood(
+  { threatened, front, s, c, risk, v, eligible, choose }: SupplyContext,
+  {
+    needMeal,
+    breakingOff,
+    drop,
+    gatherBerries,
+  }: {
+    needMeal: boolean;
+    breakingOff: ReturnType<typeof leavingContestedLoss>;
+    drop: FindDrop;
+    gatherBerries: () => Action | undefined;
+  },
+): Action | undefined {
+  if (
+    needMeal &&
+    !breakingOff &&
+    !threatened &&
+    !front &&
+    allowed({ kind: "consume" }, s, c.dimension)
+  ) {
+    const ready = drop(
+      food,
+      false,
+      (d) =>
+        !risk(d.position) &&
+        !!d.droppedItem &&
+        canReceive(v.self.inventory, d.droppedItem.name),
+    );
+    if (eligible(ready))
+      return choose(ready, "食料の補充", "回復用の食料を回収");
+    if (canReceive(v.self.inventory, "sweet_berries")) {
+      const berries = gatherBerries();
+      if (berries) return choose(berries, "食料の補充", "回復用の実を採取");
+    }
+  }
+}
+
+export function recoveryCrops(
+  {
+    front,
+    threatened,
+    s,
+    c,
+    w,
+    choose,
+    eligible,
+    zones,
+    restricted,
+    risk,
+    now,
+    stores,
+  }: SupplyContext,
+  {
+    recoveryField,
+    needMeal,
+    breakingOff,
+    growing,
+    replantWheat,
+    drop,
+    packedForFood,
+    feedCrop,
+    forage,
+    recoveryBase,
+    outsideRecovery,
+    fieldCheck,
+  }: {
+    recoveryField: Point | undefined;
+    needMeal: boolean;
+    breakingOff: ReturnType<typeof leavingContestedLoss>;
+    growing: RoomState["jobs"];
+    replantWheat: (free: Context["stock"]) => Action | undefined;
+    drop: FindDrop;
+    packedForFood: boolean;
+    feedCrop: (plot: Point) => Step | undefined;
+    forage: boolean;
+    recoveryBase: Point | undefined;
+    outsideRecovery: (p: Point) => boolean | undefined;
+    fieldCheck: number;
+  },
+): Action | undefined {
+  if (
+    (recoveryField || (needMeal && !front && !threatened)) &&
+    !breakingOff &&
+    !growing.length
+  ) {
+    const bag = availableStock(s, c, w);
+    const sow = replantWheat(bag);
+    if (sow) return choose(sow, "畑を維持");
+    const fallen = drop(["wheat", "wheat_seeds", "hay_block"], true);
+    if (eligible(fallen))
+      return choose(fallen, "食料の補充", "足元の収穫物を回収");
+    if ((bag.wheat ?? 0) >= 3 || bag.hay_block) {
+      const item = (bag.wheat ?? 0) >= 3 ? "bread" : "wheat";
+      const recipe = w.recipe(item, bag);
+      if (recipe && !recipe.missing) {
+        const craft: Step = {
+          phase: "食料の補充・" + item,
+          op: { kind: "craft", item, count: recipe.count },
+        };
+        const task =
+          (recipe.table
+            ? supportTable({ ...c, stock: bag }, w, zones)
+            : undefined) ?? craft;
+        if (eligible(craft) && eligible(task))
+          return choose(task, "食料の補充", "手持ちの材料を加工");
+      }
+    } else if (
+      !packedForFood &&
+      (!s.replant || (!bag.wheat_seeds && !s.seedPlot))
+    ) {
+      const immature: Point[] = [];
+      for (const p of w.foodCrops?.() ?? []) {
+        const soil = offset(p, 0, -1);
+        if (
+          restricted(p) ||
+          restricted(soil) ||
+          (!recoveryField && risk(p)) ||
+          w.block(p) !== "wheat" ||
+          w.block(soil) !== "farmland"
+        )
+          continue;
+        const age = w.cropAge?.(p);
+        if (age !== 7) {
+          if ((age ?? 7) < 7) immature.push(p);
+          continue;
+        }
+        const op = { kind: "dig", position: p } as const;
+        const phase = "食料用に成熟した小麦を収穫";
+        const harvest = {
+          ...approach(c, p, op, phase),
+          expectedBlock: "wheat",
+        };
+        if (eligible({ phase, op }) && eligible(harvest))
+          return choose(harvest, "食料の補充", "成熟した小麦");
+      }
+      // A return trip can preempt ordinary farming. Check every ripe
+      // plant first, then use local supplies before leaving the field.
+      if (
+        !s.replant &&
+        !s.locks.includes("dig") &&
+        !s.locks.includes("place")
+      ) {
+        for (const p of immature) {
+          const boost = feedCrop(p);
+          if (eligible(boost))
+            return choose(boost, "食料の補充", "小麦を育てる");
+        }
+      }
+      // Surface-only waypoints cannot lead up a buried staircase. Let
+      // navigation find the ascent to the actual field, not its projection.
+      if (
+        recoveryField &&
+        now >= fieldCheck &&
+        recoveryField.y - c.position.y >= 8 &&
+        !restricted(recoveryField)
+      ) {
+        const plant = offset(recoveryField);
+        const visit = {
+          ...move(plant, "地下から食料のある畑へ戻る", 2),
+          visitField: true,
+        };
+        if (!restricted(plant) && eligible(visit))
+          return choose(visit, "食料の補充", "畑へ復帰");
+      }
+    }
+  }
+  // Without a known food source, check an uninspected box on the
+  // way home before spending a turn on lighting or repairs.
+  if (
+    needMeal &&
+    !forage &&
+    !front &&
+    !threatened &&
+    !breakingOff &&
+    recoveryBase &&
+    !outsideRecovery(c.position) &&
+    !s.locks.includes("open_window")
+  ) {
+    const box = stores.inspect(c);
+    if (eligible(box) && !outsideRecovery(box.storage.position))
+      return choose(box, "食料の補充", "拠点内の未確認の収納を調べる");
+  }
+}
+
+export function firstFieldSearch(
+  {
+    overworld,
+    front,
+    s,
+    threatened,
+    indoors,
+    v,
+    w,
+    c,
+    restricted,
+    risk,
+    eligible,
+  }: SupplyContext,
+  {
+    growing,
+    miningJob,
+    breakingOff,
+    tight,
+    free,
+    drop,
+    memory,
+    garden,
+  }: {
+    growing: RoomState["jobs"];
+    miningJob: RoomState["jobs"][number] | undefined;
+    breakingOff: ReturnType<typeof leavingContestedLoss>;
+    tight: boolean;
+    free: Context["stock"];
+    drop: FindDrop;
+    memory: Pick<SupplyMemory, "timberTrip">;
+    garden: Garden;
+  },
+): () => Action | undefined {
+  const firstField = () => {
+    if (
+      overworld &&
+      !front &&
+      !s.replant &&
+      !growing.length &&
+      !s.smelting &&
+      !memory.timberTrip &&
+      !miningJob &&
+      !threatened &&
+      !breakingOff &&
+      !indoors &&
+      !v.self.inWater &&
+      !v.self.onFire &&
+      !v.self.inLava &&
+      !tight &&
+      !food.some((item) => free[item]) &&
+      !free.hay_block &&
+      (free.wheat ?? 0) < 3
+    ) {
+      const home = surfaceBase(s);
+      if (home) {
+        return garden.start(
+          s,
+          w,
+          c,
+          v,
+          free,
+          home,
+          (p) => restricted(p) || risk(p),
+          eligible,
+          drop(["wheat_seeds"], false, (d) => !risk(d.position)),
+        );
+      }
+    }
+  };
+  return firstField;
+}
+
+export function fieldMaintenance(
+  {
+    s,
+    c,
+    front,
+    threatened,
+    indoors,
+    w,
+    risk,
+    choose,
+    eligible,
+  }: SupplyContext,
+  {
+    upkeep,
+    growing,
+    underground,
+    miningJob,
+    weakened,
+    breakingOff,
+    drop,
+    carriedSlots,
+    workEligible,
+    tight,
+    free,
+    memory,
+  }: {
+    upkeep: boolean;
+    growing: RoomState["jobs"];
+    underground: boolean;
+    miningJob: RoomState["jobs"][number] | undefined;
+    weakened: boolean;
+    breakingOff: ReturnType<typeof leavingContestedLoss>;
+    drop: FindDrop;
+    carriedSlots: BodyItemStack[];
+    workEligible: Eligible;
+    tight: boolean;
+    free: Context["stock"];
+    memory: Pick<SupplyMemory, "timberTrip">;
+  },
+): () => Action | undefined {
+  // A full pantry does not remove the value of a ripe crop. Use only
+  // an already tended plot, after urgent work and before either idle exit.
+  const tendField = () => {
+    const garden = s.garden;
+    if (
+      !upkeep ||
+      garden?.dimension !== c.dimension ||
+      growing.length ||
+      s.replant ||
+      s.smelting ||
+      memory.timberTrip ||
+      front ||
+      underground ||
+      miningJob ||
+      threatened ||
+      weakened ||
+      indoors ||
+      breakingOff
+    )
+      return;
+    const availablePlot = (soil: Point) =>
+      !reservedSite(s, c.dimension, soil) &&
+      !reservedSite(s, c.dimension, offset(soil)) &&
+      w.block(soil) === "farmland";
+    // The last seed may already be back in the ground while the drops
+    // are still beside the new plant.
+    const pickup = drop(
+      ["wheat", "wheat_seeds"],
+      true,
+      (d) =>
+        !!d.droppedItem &&
+        canReceive(carriedSlots, d.droppedItem.name) &&
+        !risk(d.position) &&
+        garden.plots.some(
+          (soil) => range(d.position, offset(soil)) <= 2 && availablePlot(soil),
+        ),
+    );
+    if (workEligible(pickup))
+      return choose(pickup, "農地の維持", "収穫物を回収");
+    if (
+      tight ||
+      !free.wheat_seeds ||
+      !canReceive(carriedSlots, "wheat") ||
+      s.locks.includes("dig") ||
+      s.locks.includes("place") ||
+      s.locks.includes("move_to")
+    )
+      return;
+    for (const soil of [...garden.plots].sort(
+      (a, b) => range(c.position, a) - range(c.position, b),
+    )) {
+      const p = offset(soil);
+      if (
+        range(c.position, p) > 64 ||
+        !availablePlot(soil) ||
+        w.block(p) !== "wheat" ||
+        w.cropAge?.(p) !== 7
+      )
+        continue;
+      const op = { kind: "dig" as const, position: p };
+      const phase = "手入れした畑の成熟小麦を収穫";
+      if (!eligible({ phase, op })) continue;
+      const harvest: Step = {
+        ...approach(c, p, op, phase),
+        expectedBlock: "wheat",
+      };
+      if (workEligible(harvest)) {
+        const exit =
+          harvest.op?.kind === "move_to" && workshopAccess(s, w, c, harvest.op);
+        if (exit)
+          return workEligible(exit) ? choose(exit, "農地の維持") : undefined;
+        return choose(harvest, "農地の維持", "収穫と植え直し");
+      }
+    }
+  };
+  return tendField;
+}
+
+export function fieldRoute(
+  {
+    s,
+    eligible,
+    choose,
+    w,
+    restricted,
+    zones,
+    checks,
+    now,
+    front,
+    c,
+  }: SupplyContext,
+  {
+    packedForFood,
+    seedDemand,
+    recoverSeed,
+    hungry,
+    provisionMeals,
+    growing,
+    drop,
+    dig,
+    fieldMeals,
+    materials,
+    free,
+    feedCrop,
+    take,
+    total,
+    forage,
+    deferField,
+    fieldCheck,
+  }: {
+    packedForFood: boolean;
+    seedDemand: boolean | undefined;
+    recoverSeed: boolean;
+    hungry: boolean;
+    provisionMeals: boolean;
+    growing: RoomState["jobs"];
+    drop: FindDrop;
+    dig: PlanDig;
+    fieldMeals: boolean;
+    materials: FindMaterial;
+    free: Context["stock"];
+    feedCrop: (plot: Point) => Step | undefined;
+    take: Withdraw;
+    total: TotalStock;
+    forage: boolean;
+    deferField: (reason: string) => void;
+    fieldCheck: number;
+  },
+): Action | undefined {
+  if (
+    (!packedForFood || seedDemand || recoverSeed) &&
+    (hungry || provisionMeals || seedDemand || recoverSeed) &&
+    (!s.replant || recoverSeed) &&
+    !growing.length
+  ) {
+    const pickup = drop(["wheat", "hay_block"]);
+    if (eligible(pickup)) return choose(pickup, "食料の補充", "収穫物の回収");
+    const plots = (w.foodCrops?.() ?? []).filter(
+      (p) =>
+        !restricted(p) &&
+        !offLimits(offset(p, 0, -1), zones) &&
+        w.block(p) === "wheat" &&
+        w.block({ ...p, y: p.y - 1 }) === "farmland",
+    );
+    checks.add(
+      "食料",
+      "接近条件を通過した小麦 " + String(plots.length) + " 株",
+      !plots.length,
+    );
+    if (!plots.length && fieldCheck > now)
+      checks.reject("食料", "畑の再訪間隔", fieldCheck);
+    for (const p of plots) {
+      if (w.cropAge?.(p) !== 7) {
+        checks.reject("食料", "成熟を確認できない小麦");
+        continue;
+      }
+      const harvest = dig(
+        p,
+        "wheat",
+        seedDemand
+          ? "種を増やすため成熟した小麦を収穫"
+          : "食料用に成熟した小麦を収穫",
+      );
+      if (eligible(harvest))
+        return seedDemand
+          ? choose(harvest, "農地の拡張", "植え直しと採種")
+          : choose(harvest, "食料の補充", "パンの材料");
+    }
+    // Once no more ripe plants are available, the departure supply
+    // takes precedence over waiting to fill the larger reserve.
+    if (fieldMeals && !s.replant && !seedDemand) {
+      const bread = materials("bread", 1);
+      if (eligible(bread) && bread.op?.kind === "craft")
+        return choose(bread, "食料の補充", "生育待ちの間に遠征分を加工");
+      if (
+        front &&
+        w.block(front.crafting_table) === "crafting_table" &&
+        range(c.position, front.work) > 3 &&
+        !restricted(front.work)
+      ) {
+        const back = move(front.work, "前線の作業台で遠征用のパンを補充", 0.45);
+        if (eligible(back))
+          return choose(back, "食料の補充", "収穫済みの小麦を前線へ");
+      }
+      if (eligible(bread))
+        return choose(bread, "食料の補充", "生育待ちの間に遠征分を加工");
+    }
+    const plot = plots.find((p) => (w.cropAge?.(p) ?? 7) < 7);
+    if (plot && !s.locks.includes("use")) {
+      const boost = free.bone_meal
+        ? feedCrop(plot)
+        : (take(["bone_meal"], 3) ??
+          (total("bone") ? materials("bone_meal", 1) : undefined));
+      if (eligible(boost)) return choose(boost, "食料の補充", "小麦を育てる");
+    }
+    // Remember a plot the companion actually tended. Its current yield
+    // and maturity can only be used after observing the plant on site.
+    if (
+      !plots.length &&
+      // Leaving sight of the field is expected on the way back to a
+      // crafting table. Count only unreserved ingredients in the bag.
+      !(forage && ((free.wheat ?? 0) >= 3 || free.hay_block)) &&
+      now >= fieldCheck &&
+      !s.locks.includes("dig") &&
+      !s.locks.includes("place")
+    ) {
+      const known = s.jobs.flatMap((j) =>
+        j.status === "done" &&
+        j.dimension === c.dimension &&
+        j.intent.kind === "farm" &&
+        j.intent.crop === "wheat"
+          ? (j.field?.plots ?? [])
+          : [],
+      );
+      if (s.garden?.dimension === c.dimension) known.push(s.garden.anchor);
+      if (known.length) deferField("畑までの安全な経路を再確認");
+      for (const soil of known.sort(
+        (a, b) => range(c.position, a) - range(c.position, b),
+      )) {
+        const plant = { ...soil, y: soil.y + 1 };
+        const d = range(c.position, plant);
+        if (
+          d < 5 ||
+          // A remembered field can outlive the home landmark. When
+          // hungry and injured, bound each walk, not the whole return.
+          (d > 56 && !forage) ||
+          restricted(plant) ||
+          offLimits(soil, zones) ||
+          offLimits(plant, zones)
+        )
+          continue;
+        const leg = forage && d > 24;
+        if (leg) deferField("畑までの安全な中継地点を再確認");
+        const dest = leg
+          ? shelterLeg(w, c.position, plant, (q) => restricted(q), "supply")
+          : plant;
+        if (!dest) continue;
+        deferField("畑への移動を再試行するまで待機");
+        const visit = {
+          ...move(dest, "栽培した畑へ戻って生育を確認", 2),
+          visitField: !leg,
+        };
+        if (eligible(visit))
+          return choose(
+            { ...visit, visitField: !leg },
+            "食料の補充",
+            "畑の確認",
+          );
+      }
+    }
+  }
+}

@@ -1,0 +1,451 @@
+import { key, type Point } from "../minecraft/survey.js";
+import { cell } from "./gallery.js";
+import { offset, reservedSite } from "./homestead.js";
+import { furnaceInputs, move, offLimits, type Context } from "./planning.js";
+import { surfaceRoutes } from "./prospect.js";
+import type { Action } from "./provision-action.js";
+import type {
+  Eligible,
+  FindMaterial,
+  FindSoil,
+  SupplyMemory,
+  TotalStock,
+} from "./provision-context.js";
+import { type SupplyContext } from "./provision-context.js";
+import { range } from "./provision-policy.js";
+import { surfaceBase } from "./relay.js";
+import { canPatch, repairStep } from "./repair.js";
+import { workshopExit } from "./workshop-access.js";
+import { sandEdges, sandRadius, soilBanks, supportedLip } from "./yard.js";
+
+export function soilSearch(
+  { s, c, zones, w, v, eligible }: SupplyContext,
+  {
+    workEligible,
+    unavailable,
+    blockedBanks,
+    soilVisits,
+  }: {
+    workEligible: Eligible;
+    unavailable: string[];
+    blockedBanks: { p: Point; dimension: string; until: number }[];
+    soilVisits: { p: Point; dimension: string; until: number }[];
+  },
+): FindSoil {
+  const bank = (distance: number, connected = false) => {
+    const base = surfaceBase(s);
+    if (!base || s.locks.includes("dig")) return;
+    const restricted = (p: Point) =>
+      reservedSite(s, c.dimension, p) || offLimits(p, zones);
+    const blocked = (p: Point) =>
+      restricted(p) ||
+      s.repairs.some(
+        (other) =>
+          other.dimension === c.dimension && range(p, other.position) < 4,
+      ) ||
+      blockedBanks.some(
+        (b) => b.dimension === c.dimension && range(p, b.p) < 4,
+      );
+    const reachable = surfaceRoutes(w, c.position, restricted);
+    for (const outer of distance > 26 ? [false, true] : [false]) {
+      const banks = soilBanks(w, base, c.position, blocked, outer);
+      for (const p of banks) {
+        if (range(c.position, p) > distance) break;
+        if (restricted(p)) continue;
+        const op = { kind: "dig", position: p } as const;
+        const phase = "段丘の縁で補修用の土を採取";
+        const eye = offset(c.position, 0, v.self.eyeHeight, 0);
+        const inReach = range(eye, offset(p, 0.5, 0.5, 0.5)) <= 4.5;
+        if (!eligible({ op, phase })) continue;
+        const expectedBlock = w.block(p) ?? "";
+        if (
+          inReach &&
+          w.visibleFloor?.(offset(p)) !== false &&
+          ((!outer && !connected) || reachable(offset(p)))
+        )
+          return { phase, op, expectedBlock, bank: p };
+        // An arrived walk is not a harvest. Prefer a fresh dig even
+        // on a visited bank, but do not shuttle back for another walk.
+        if (
+          soilVisits.some(
+            (b) => b.dimension === c.dimension && range(b.p, p) < 3,
+          )
+        )
+          continue;
+        // soilBanks verifies the dirt foundation under this open side.
+        // Stand beside the face, not on top of the block to be mined.
+        const sides = [
+          offset(p, 1, 0),
+          offset(p, -1, 0),
+          offset(p, 0, 0, 1),
+          offset(p, 0, 0, -1),
+        ]
+          .filter(
+            (q) =>
+              w.block(q) === "air" &&
+              w.block(offset(q)) === "air" &&
+              !restricted(q),
+          )
+          .sort((a, b) => range(c.position, a) - range(c.position, b));
+        for (const q of sides) {
+          if (key(cell(c.position)) === key(q)) continue;
+          const step = move(q, "移動・" + phase, 0.65);
+          if (workEligible(step) && ((!outer && !connected) || reachable(q)))
+            return { ...step, bank: p, expectedBlock };
+        }
+      }
+    }
+    if (distance > 26) unavailable.push("補修用の土の採取先なし");
+  };
+  return bank;
+}
+
+export function sandSearch(
+  { s, restricted, c, w, checks, eligible, v, now, indoors }: SupplyContext,
+  {
+    upkeep,
+    local,
+    memory,
+    blockedBanks,
+  }: {
+    upkeep: boolean;
+    local: boolean;
+    memory: Pick<SupplyMemory, "nextShore" | "shores">;
+    blockedBanks: { p: Point; dimension: string; until: number }[];
+  },
+): () => Action | undefined {
+  const gatherSand = (): Action | undefined => {
+    const base = surfaceBase(s);
+    if (!base || !upkeep || local || s.locks.includes("dig")) return;
+    const avoid = (p: Point) =>
+      restricted(p) || reservedSite(s, c.dimension, p);
+    const blocked = (p: Point) =>
+      avoid(p) ||
+      s.repairs.some(
+        (r) => r.dimension === c.dimension && range(r.position, p) < 4,
+      ) ||
+      blockedBanks.some(
+        (b) => b.dimension === c.dimension && range(b.p, p) < 4,
+      );
+    const reachable = surfaceRoutes(
+      w,
+      c.position,
+      avoid,
+      36,
+      undefined,
+      (n) => n === "sand" || n === "sandstone",
+    );
+    let visible = 0;
+    const edges = sandEdges(w, c.position, base, blocked, () => visible++);
+    checks.add(
+      "修繕",
+      "採砂・見通せる砂 " +
+        String(visible) +
+        " 件のうち安全な段差 " +
+        String(edges.length) +
+        " 件",
+      !edges.length,
+    );
+    for (const p of edges) {
+      const phase = "窓の補修用に乾いた段差の砂を採取";
+      const op = { kind: "dig", position: p } as const;
+      if (!eligible({ phase, op })) continue;
+      const eye = offset(c.position, 0, v.self.eyeHeight);
+      if (
+        range(eye, offset(p, 0.5, 0.5, 0.5)) <= 4.5 &&
+        w.visibleFloor?.(offset(p))
+      )
+        return { phase, op, bank: p, expectedBlock: "sand" };
+      // Don't aim at the block we're about to remove. Walk to the
+      // closest dry neighbour with headroom, even on a short descent.
+      const sides = [
+        [1, 0],
+        [-1, 0],
+        [0, 1],
+        [0, -1],
+      ] as const;
+      const options = sides
+        .map(([x, z]) => {
+          const q = offset(p, x, 0, z);
+          return ["air", "short_grass"].includes(w.block(q) ?? "")
+            ? q
+            : offset(q);
+        })
+        .sort((a, b) => range(c.position, a) - range(c.position, b));
+      for (const q of options) {
+        const step = move(q, "移動・" + phase, 0.65);
+        if (
+          w.block(q) !== "air" ||
+          w.block(offset(q)) !== "air" ||
+          range(c.position, offset(q, 0.5, 0, 0.5)) <= 0.65 ||
+          !eligible(step) ||
+          !reachable(q)
+        )
+          continue;
+        return { ...step, bank: p, expectedBlock: "sand" };
+      }
+      checks.reject("修繕", "採砂地点への陸路なし");
+    }
+    // Survey a walkable beach, never issue a dig from terrain alone.
+    // Even a failed survey consumes its budget. Keep ordinary provisioning
+    // available between visits.
+    if (
+      now < memory.nextShore ||
+      !w.visibleFloor ||
+      s.locks.includes("move_to")
+    )
+      return;
+
+    memory.shores = memory.shores.filter(
+      (b) => b.until > now && b.dimension === c.dimension,
+    );
+    const exit =
+      !indoors && !v.self.inWater && s.mode === "auto"
+        ? workshopExit(s, w, c)
+        : undefined;
+    if (exit && (!eligible(exit.step) || avoid(exit.outside))) return;
+    const start = exit?.outside ?? c.position;
+    const routeRadius = sandRadius + 6;
+    let scout: Action | undefined;
+    const candidates: Point[] = [];
+    let walked = 0,
+      beach = 0,
+      lips = 0;
+    surfaceRoutes(
+      w,
+      start,
+      (p) => range(p, base) > routeRadius || avoid(p),
+      sandRadius + 32,
+      (q, stand) => {
+        walked++;
+        const ground = offset(q, 0, -1);
+        if (
+          w.block(ground) !== "sand" ||
+          range(ground, base) > sandRadius ||
+          range(ground, base) < 10 ||
+          w.block(q) !== "air" ||
+          w.block(offset(q, 0, 2)) !== "air" ||
+          w.block(offset(q, 0, 3)) !== "air"
+        )
+          return;
+        beach++;
+        // A dry, supported step can be much farther on foot than in a
+        // straight line. Approach from the connected side of the bank.
+        if (!supportedLip(w, ground, blocked)) return;
+        lips++;
+        if (
+          blocked(stand) ||
+          w.block(stand) !== "air" ||
+          range(stand, start) < 2 ||
+          range(stand, start) > sandRadius ||
+          memory.shores.some((b) => range(b.p, stand) < 4)
+        )
+          return;
+        candidates.push(stand);
+      },
+      (n) => n === "sand" || n === "sandstone" || n.endsWith("_stairs"),
+      // Keep room for a detour around water even on an open plain.
+      // Otherwise the larger disk crowds out reachable nearby banks.
+      Math.ceil(Math.PI * routeRadius ** 2),
+    )();
+    for (const q of candidates) {
+      const step = move(q, "ガラス用の砂浜を歩いて確認", 0.8);
+      if (!eligible(step)) continue;
+      scout = exit?.step ?? { ...step, shore: q };
+      break;
+    }
+    checks.add(
+      "修繕",
+      "採砂・陸路 " +
+        String(walked) +
+        " / 砂地 " +
+        String(beach) +
+        " / 乾いた段差 " +
+        String(lips) +
+        " / 接近候補 " +
+        String(candidates.length),
+      !scout,
+    );
+    // Periodic upkeep first previews a decision and then wakes the
+    // executor, which must re-evaluate the same site against fresh data.
+    if (!scout) memory.nextShore = now + 15000;
+    return scout;
+  };
+  return gatherSand;
+}
+
+export function patchSearch(
+  {
+    s,
+    checks,
+    c,
+    now,
+    stores,
+    w,
+    restricted,
+    v,
+    indoors,
+    choose,
+  }: SupplyContext,
+  {
+    upkeep,
+    free,
+    local,
+    workEligible,
+    bank,
+    blockedRepair,
+    repairMisses,
+  }: {
+    upkeep: boolean;
+    free: Context["stock"];
+    local: boolean;
+    workEligible: Eligible;
+    bank: FindSoil;
+    blockedRepair: { p: Point; dimension: string; until: number } | undefined;
+    repairMisses: Map<string, Map<string, number>>;
+  },
+): () => Action | undefined {
+  const patch = () => {
+    if (upkeep && s.repairs.length) {
+      checks.add("修繕", "自由に使える土 " + String(free.dirt ?? 0) + " 個");
+      if (blockedRepair?.dimension === c.dimension && blockedRepair.until > now)
+        checks.add(
+          "修繕",
+          "失敗地点の周囲4ブロックを除外",
+          true,
+          blockedRepair.until,
+        );
+      if (!local) stores.refresh(s, w, c, restricted);
+      const avoid = (p: Point) =>
+        restricted(p) ||
+        (blockedRepair?.dimension === c.dimension &&
+          blockedRepair.until > now &&
+          range(blockedRepair.p, p) < 4);
+      const repair = repairStep(
+        s,
+        w,
+        c,
+        v,
+        stores,
+        free,
+        avoid,
+        workEligible,
+        local,
+        checks,
+        repairMisses,
+        !indoors && !v.self.inWater && s.mode === "auto"
+          ? () => workshopExit(s, w, c)
+          : undefined,
+      );
+      if (workEligible(repair)) {
+        if (
+          !local &&
+          !s.smelting &&
+          "repair" in repair &&
+          repair.repair.item === "dirt" &&
+          repair.op?.kind === "move_to" &&
+          range(c.position, repair.repair.position) > 5 &&
+          (free.dirt ?? 0) <
+            Math.min(
+              12,
+              s.repairs.filter(
+                (r) => r.dimension === c.dimension && r.item === "dirt",
+              ).length,
+            )
+        ) {
+          const more = bank(3.6);
+          if (more) return choose(more, "拠点の修繕", "近くの土をまとめて確保");
+        }
+        return choose(repair, "拠点の修繕", "欠損と足場を照合");
+      }
+    }
+  };
+  return patch;
+}
+
+export function repairSearch(
+  { s, c, restricted, w, choose }: SupplyContext,
+  {
+    upkeep,
+    free,
+    atShore,
+    total,
+    choices,
+    materials,
+    workEligible,
+    bank,
+    unavailable,
+  }: {
+    upkeep: boolean;
+    free: Context["stock"];
+    atShore: boolean;
+    total: TotalStock;
+    choices: Context["stock"];
+    materials: FindMaterial;
+    workEligible: Eligible;
+    bank: FindSoil;
+    unavailable: string[];
+  },
+): () => Action | undefined {
+  const prepareRepair = () => {
+    if (
+      upkeep &&
+      !s.smelting &&
+      s.repairs.length &&
+      !s.locks.includes("place")
+    ) {
+      const planned = new Set<string>();
+      const base = surfaceBase(s);
+      for (const r of s.repairs) {
+        if (
+          planned.has(r.item) ||
+          free[r.item] ||
+          // A glass trip may end beyond the normal repair radius. Only
+          // resume the job here after reaching the bank and acquiring sand.
+          (range(c.position, r.position) > 48 &&
+            !(r.item === "glass" && free.sand && atShore)) ||
+          restricted(r.position) ||
+          !canPatch(s, w, c, r)
+        )
+          continue;
+        planned.add(r.item);
+        // Batch only missing, supported cells. Do not wait for more
+        // material, spend reserved stock or multiply a crafted recipe.
+        let count = 1;
+        const ore = furnaceInputs[r.item];
+        if (ore && ["stone", "smooth_stone", "glass"].includes(r.item)) {
+          const fuel = Math.max(
+            total("coal") || total("charcoal") ? 8 : 0,
+            ...Object.keys(choices)
+              .filter((k) => k.endsWith("_planks"))
+              .map((k) => Math.floor(total(k) * 1.5)),
+          );
+          const limit = Math.min(8, total(ore), fuel);
+          if (limit > 1) {
+            const cells = new Set([key(r.position)]);
+            for (const other of s.repairs) {
+              if (
+                other.item === r.item &&
+                range(c.position, other.position) <= 48 &&
+                !restricted(other.position) &&
+                canPatch(s, w, c, other)
+              )
+                cells.add(key(other.position));
+              if (cells.size >= limit) break;
+            }
+            count = cells.size;
+          }
+        }
+        const found = materials(r.item, count, [], r.item);
+        if (workEligible(found))
+          return choose(found, "拠点の修繕", "資材を用意");
+        if (r.item !== "dirt" || !base || s.locks.includes("dig")) continue;
+        const step = bank(40);
+        if (step) return choose(step, "拠点の修繕", "土を用意");
+      }
+      if (!planned.size)
+        unavailable.push("補修箇所の足場・経路・手持ちを再確認");
+    }
+  };
+  return prepareRepair;
+}

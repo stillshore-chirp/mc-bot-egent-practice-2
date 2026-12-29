@@ -1,0 +1,183 @@
+import { type Point } from "../minecraft/survey.js";
+import { type RoomState } from "./model.js";
+import {
+  availableStock,
+  fieldPlanks,
+  move,
+  type Context,
+  type Step,
+} from "./planning.js";
+import type { Prospect } from "./prospect.js";
+import type { Action } from "./provision-action.js";
+import { type SupplyContext } from "./provision-context.js";
+import { range } from "./provision-policy.js";
+import type { RelayWork } from "./relay.js";
+import { fitFurnace, prepareHandles } from "./relay.js";
+import { heat, type Heat } from "./smelting.js";
+
+export function relaySupplies(
+  {
+    front,
+    c,
+    s,
+    stores,
+    w,
+    restricted,
+    eligible,
+    choose,
+    distantBase,
+  }: SupplyContext,
+  {
+    siteKey,
+    atWork,
+    tight,
+    sorting,
+    clearSpace,
+    cargo,
+    free,
+    liveStation,
+    foundFurnace,
+    denyBay,
+    prospecting,
+  }: {
+    siteKey: string | undefined;
+    atWork: boolean | undefined;
+    tight: boolean;
+    sorting: boolean;
+    clearSpace: boolean;
+    cargo: (
+      site: NonNullable<RoomState["relay"]>,
+      ctx: Context,
+    ) => RelayWork | undefined;
+    free: Context["stock"];
+    liveStation: RoomState["relay"];
+    foundFurnace: Point | undefined;
+    denyBay: (p: Point) => boolean;
+    prospecting: Prospect;
+  },
+): Action | undefined {
+  if (
+    front &&
+    siteKey &&
+    (atWork || ((tight || sorting) && range(c.position, front.work) <= 16)) &&
+    !s.smelting &&
+    !s.replant &&
+    !s.locks.includes("open_window")
+  ) {
+    if (clearSpace && (!atWork || !cargo(front, c))) {
+      stores.refresh(s, w, c, restricted);
+      const deposit = stores.unload(c, free, true, front.work);
+      if (eligible(deposit))
+        return choose(
+          { ...deposit, sortingAt: siteKey },
+          "地下中継拠点",
+          "周辺の箱にまとめて収納",
+        );
+    }
+    if (sorting && !atWork) {
+      const back = {
+        ...move(front.work, "整理後に作業場から掘進を再開", 0.45),
+        survey: front.work,
+        gallery: true as const,
+        returning: false,
+        relayEntry: front.entry,
+      };
+      if (eligible(back)) return choose(back, "地下中継拠点");
+    }
+  }
+  // The approach to the furnace can end one block off the work cell.
+  // Only use carried stock here. Never start a fuel trip from the gallery.
+  if (
+    front &&
+    range(c.position, front.work) <= 2 &&
+    !tight &&
+    !s.smelting &&
+    !s.replant &&
+    (free.torch ?? 0) < 8
+  ) {
+    const furnace = front.furnace;
+    const light = (): Step | Heat | undefined => {
+      const fuel = (free.coal ?? 0) + (free.charcoal ?? 0) > 0;
+      if (
+        !fuel &&
+        (!furnace ||
+          w.block(furnace) !== "furnace" ||
+          restricted(furnace) ||
+          s.locks.includes("open_window"))
+      )
+        return;
+      const prep = free.stick ? undefined : prepareHandles(w, free);
+      const stock = prep?.stock ?? free;
+      const log = Object.keys(stock).find(
+        (k) => k.endsWith("_log") && stock[k],
+      );
+      if (!fuel && !log) return;
+      if (!free.stick)
+        return (
+          prep && {
+            phase: "前線で松明の棒を準備",
+            op: { kind: "craft", item: prep.first, count: 1 },
+          }
+        );
+      if (fuel) {
+        const recipe = w.recipe("torch", free);
+        if (recipe && !recipe.missing && !recipe.table)
+          return {
+            phase: "前線で松明を製作",
+            op: { kind: "craft", item: "torch", count: recipe.count },
+          };
+        return;
+      }
+      if (!log || !furnace) return;
+      const planks = Object.keys(free).find(
+        (k) => k.endsWith("_planks") && free[k],
+      );
+      if (!planks)
+        return (free[log] ?? 0) > 1 ? fieldPlanks(w, free) : undefined;
+      const count = Math.min(
+        2,
+        free[log] ?? 0,
+        Math.floor((free[planks] ?? 0) * 1.5),
+      );
+      return heat(c, furnace, {
+        ore: log,
+        count,
+        fuel: planks,
+        units: Math.ceil(count / 1.5),
+      });
+    };
+    const action = light();
+    if (eligible(action)) return choose(action, "地下中継拠点", "照明を補充");
+  }
+  if (liveStation && atWork && !s.smelting && !s.replant) {
+    if (
+      distantBase &&
+      (front || (foundFurnace && !prospecting.returningToBase))
+    )
+      prospecting.resumeWorkshop(c, distantBase, liveStation.entry);
+    const install = () =>
+      (clearSpace ? cargo(liveStation, w.context()) : undefined) ??
+      fitFurnace(
+        w,
+        w.context(),
+        liveStation,
+        availableStock(s, w.context(), w),
+        denyBay,
+      );
+    const task = install();
+    if (eligible(task)) {
+      stores.refresh(s, w, c, restricted);
+      const guard = () =>
+        JSON.stringify(install()?.op) === JSON.stringify(task.op);
+      return choose(
+        {
+          ...task,
+          relayGuard: guard,
+          ...(task.deposit && siteKey ? { sortingAt: siteKey } : {}),
+        },
+        "地下中継拠点",
+        task.deposit ? "採掘用の空きを確保" : "製錬設備を整備",
+      );
+    }
+  }
+}

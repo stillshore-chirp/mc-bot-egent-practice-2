@@ -41,6 +41,31 @@ flowchart TD
 
 補給の事前確認（`preview`）でも警報などの観測は保存され得ます。選択（`selection`）や実行の証拠とは区別します。[補給の領域別索引](../evaluation/README.md#補給と行動判断の調査) から候補と実行前の再確認をたどり、[検証手順](testing.md) で競合を含む試験範囲を決めます。
 
+### 補給判断の優先順位
+
+[Provisioner.evaluate](../src/control/provision.ts) は下図の順に候補を探す。同じ種類の作業が複数の段階に現れる。例えば空腹時にすぐ摘める実と、後で種から育てる食料では順番が違う。選べた時点で後続の候補探索を打ち切る。関数を組み立てた時点では探索しない。
+
+```mermaid
+flowchart TD
+    A[停止・次元・操作中の窓と現在の危険を確認] --> B[脱出と進行中の移動]
+    B --> C[休息・回復・手近な食料・退避]
+    C --> D[伐採や炉の続き・空き確保・露出鉱物]
+    D --> E[中継拠点と入出庫・待ち時間の修繕や栽培]
+    E --> F[手持ちと予約を照合し材料を調達]
+    F --> G[装備・試掘・製錬と帰路の再計画]
+    G --> H[見送りの理由と再評価時刻]
+```
+
+| 変更したい判断           | 候補を組み立てる場所                                                                                                                                                          | 操作・結果との照合                                             |
+| ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
+| 脱出・回復時の寄り道     | [脱出](../src/control/provision-escape.ts)・[回復](../src/control/provision-recovery.ts)・[拾得](../src/control/provision-pickup.ts)                                          | 近くの敵、足場、操作の許可を確認。拾得は持ち物の変化を照合     |
+| 食料と畑、木材の調達     | [食料と農作業](../src/control/provision-food.ts)・[伐採](../src/control/provision-timber.ts)                                                                                  | 実や作物の状態と予約済みの数量、伐採中の幹と中断位置を照合     |
+| 空き確保・中継拠点・装備 | [収納](../src/control/provision-storage.ts)・[中継](../src/control/provision-workshop.ts)・[装備](../src/control/provision-equipment.ts)                                      | 移動後にもう一度窓を開けるか確認。移送量や製作前後の数を照合   |
+| 補修と材料の不足         | [修繕](../src/control/provision-repair.ts)・[材料](../src/control/provision-materials.ts)                                                                                     | 設置場所と足場を再確認し、実際の設置と残件を照合               |
+| 採掘と拠点への帰路       | [露出鉱物](../src/control/provision-ore.ts)・[試掘](../src/control/provision-probe.ts)・[炉](../src/control/provision-furnace.ts)・[帰路](../src/control/provision-return.ts) | 道具・次元・保護と岩面を再確認し、到着・投入・回収を分けて記録 |
+
+[共通の入力と一時状態](../src/control/provision-context.ts) を使い、候補がなければ次へ進む。待機を確定する場合は `pause` で理由と次の時刻を設定する。伐採と製錬の帰路での `null` は待機、`undefined` は次の候補へ進む合図。操作の直前と結果の反映は [Provisioner.run](../src/control/provision.ts) で照合する。[競合試験](../tests/unit/control-room-priority.test.ts) は同じ保存状態から事前確認と選択を別々に始める。
+
 ### 補給の候補と確定
 
 [候補の型](../src/control/provision-action.ts) は既存のフィールドで通常の作業、試掘、探索・帰路、収納を区別する。候補自体は保存しない。選択してから結果を確かめるまで同じオブジェクトを使い、再開時には [保存状態](../src/control/model.ts) と現在の観測から作り直す。
