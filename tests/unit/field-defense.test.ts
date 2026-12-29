@@ -265,6 +265,26 @@ describe("escape direction under sustained pursuit", () => {
     ).toBe(false);
     expect(circlingPack(v, pair, { ...home, z: 26 }, trail, 11000)).toBe(false);
   });
+  it.each([5, 8])(
+    "keeps away from a creeper standing at home (%i)",
+    (distance) => {
+      const mob = enemy("creeper", distance);
+      const home = { x: mob.position.x, z: mob.position.z };
+      const op = escapeRoute(
+        view([mob]),
+        floor,
+        [mob.position],
+        allowed,
+        [],
+        home,
+      );
+      if (op?.kind !== "move_to") throw Error("No retreat");
+      expect(
+        Math.hypot(op.position.x - home.x, op.position.z - home.z),
+      ).toBeGreaterThan(distance);
+    },
+  );
+
   it("breaks sideways when the creeper is between the retreat and home", () => {
     const mob = enemy("creeper", 8);
     const op = escapeRoute(view([mob]), floor, [mob.position], allowed, [], {

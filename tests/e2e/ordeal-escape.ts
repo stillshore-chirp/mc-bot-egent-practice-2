@@ -14,14 +14,12 @@ import type { LocalRcon } from "./local-rcon.js";
 import {
   expectRconSuccess,
   readInventoryCount,
+  readServerPosition,
   readScore,
   SmokeError,
 } from "./server-checks.js";
 import { type Create, checkpoint, makeRoom } from "./ordeal-shared.js";
 
-// Reproduce the competing directions of travel. The two stationary threats
-// are visible throughout the first move. They must not drag the second move
-// east as well when a safe southern exit gets closer to home.
 // A two-high sealed lane in the disposable Paper world. Read the live
 // position and server result before removing the fixture.
 export async function sealedTrial(
@@ -471,6 +469,26 @@ export async function cornerContactTrial(
   }
 }
 
+// The stationary creeper and the husk share the first move. Only the
+// creeper needs the full open leg before turning back toward the ore.
+export function blastExitConfirmed(second: Point, server: Point) {
+  const gap = (p: Point) => Math.hypot(p.x - 10.5, p.z + 15.5);
+  return (
+    gap(second) >= 19 &&
+    gap(server) >= 19 &&
+    Math.hypot(server.x - second.x, server.y - second.y, server.z - second.z) <=
+      3
+  );
+}
+
+export function returnedAfterBlast(exit: Point, current: Point, home: Point) {
+  const distance = (p: Point) => Math.hypot(p.x - home.x, p.z - home.z);
+  return (
+    Math.hypot(current.x - 10.5, current.z + 15.5) > 8 &&
+    distance(current) < distance(exit) - 1
+  );
+}
+
 export async function chaseTrial(
   client: MineflayerClient,
   body: PlayerBody,
@@ -880,21 +898,25 @@ export async function chaseTrial(
           throw new SmokeError("SERVER_READBACK_MISMATCH");
         return true;
       }
-      if (
-        a.x < 21 ||
-        gap(a) < 10 ||
-        distance(b) >= distance(a) - 1 ||
-        gap(b) <= gap(a)
-      )
+      if (a.x < 21 || gap(a) < 10 || gap(b) <= gap(a))
         throw new SmokeError("SERVER_READBACK_MISMATCH");
-      await r.command("scoreboard players set #turn fixture 0");
-      await r.command(
-        "execute positioned 22.5 70 -8.5 if entity @a[name=" +
-          bot +
-          ",distance=..3] run scoreboard players set #turn fixture 1",
-      );
-      if ((await readScore(r, "#turn", "fixture")) !== 1)
-        throw new SmokeError("SERVER_READBACK_MISMATCH");
+      const blastExit = single === true && species === "creeper";
+      if (blastExit) {
+        if (!blastExitConfirmed(b, await readServerPosition(r, bot)))
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
+        checkpoint("blast-clear");
+      } else {
+        if (distance(b) >= distance(a) - 1)
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
+        await r.command("scoreboard players set #turn fixture 0");
+        await r.command(
+          "execute positioned 22.5 70 -8.5 if entity @a[name=" +
+            bot +
+            ",distance=..3] run scoreboard players set #turn fixture 1",
+        );
+        if ((await readScore(r, "#turn", "fixture")) !== 1)
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
+      }
       if (single) {
         checkpoint("chase-resume-" + species);
         for (let j = 0; j < 84; j++) {
@@ -937,6 +959,11 @@ export async function chaseTrial(
             client.survey.context().health < (exposed.self.health ?? 20)
           )
             throw new SmokeError("SERVER_READBACK_MISMATCH");
+          if (blastExit) {
+            if (!returnedAfterBlast(b, await readServerPosition(r, bot), home))
+              throw new SmokeError("SERVER_READBACK_MISMATCH");
+            checkpoint("blast-return");
+          }
           checkpoint(shieldOnly ? "shield-miner-ore" : "chase-ore-" + species);
           return true;
         }
