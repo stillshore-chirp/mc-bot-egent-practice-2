@@ -656,6 +656,8 @@ export async function verifyOrdeal(
         interruptedMealTrial(client, body, r, bot, owner, create, true),
       "meal-hit": () =>
         interruptedMealTrial(client, body, r, bot, owner, create),
+      "armored-meal": () =>
+        mealContactTrial(client, body, r, bot, owner, create, true),
       "meal-contact": () =>
         mealContactTrial(client, body, r, bot, owner, create),
       "blind-resupply": () =>

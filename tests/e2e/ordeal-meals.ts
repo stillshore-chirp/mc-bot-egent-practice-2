@@ -666,6 +666,7 @@ export async function mealContactTrial(
   bot: string,
   owner: string,
   create: Create,
+  armored = false,
 ) {
   const store = CompanionStore.open(":memory:", { ownerUsername: owner });
   const runtime = create(body, owner, store, makeRoom(client, store));
@@ -684,21 +685,98 @@ export async function mealContactTrial(
   };
   try {
     for (const cmd of [
-      "fill -4 230 -1 1 233 4 stone",
-      "fill -2 231 0 0 232 0 air",
-      "fill 0 231 1 0 232 1 air",
-      "fill -2 231 3 -2 232 3 air",
+      ...(armored
+        ? ["fill -26 230 -26 26 230 26 stone"]
+        : [
+            "fill -4 230 -1 1 233 4 stone",
+            "fill -2 231 0 0 232 0 air",
+            "fill 0 231 1 0 232 1 air",
+            "fill -2 231 3 -2 232 3 air",
+          ]),
       "clear " + bot,
       "tp " + bot + " 0.5 231 0.5",
       "effect give " + bot + " instant_health 1 4 true",
+      ...(armored
+        ? [
+            `item replace entity ${bot} armor.head with iron_helmet`,
+            `item replace entity ${bot} armor.chest with iron_chestplate`,
+            `item replace entity ${bot} armor.legs with iron_leggings`,
+            `item replace entity ${bot} armor.feet with iron_boots`,
+            `item replace entity ${bot} weapon.mainhand with iron_sword`,
+            'summon husk -3.5 231 0.5 {NoAI:1b,IsBaby:0b,PersistenceRequired:1b,Tags:["meal_contact_fixture"]}',
+          ]
+        : []),
       "give " + bot + " bread 5",
       "effect give " + bot + " hunger 2 180 true",
     ])
       await r.command(cmd);
     await delay(2600);
     const hungry = await food();
-    if (hungry <= 6 || hungry >= 18 || (await bread()) !== 5)
+    if (hungry <= 6 || hungry >= (armored ? 20 : 18) || (await bread()) !== 5)
       throw new SmokeError("WORLD_FIXTURE_FAILED");
+    if (armored) {
+      // Isolate the first meal decision from damage and pursuit. Neither
+      // the contact nor the player is relocated once the runtime starts.
+      const view = await body.observe();
+      const [mob, other] = visibleThreats(view, owner);
+      const armor = client.survey.wornArmor();
+      if (
+        mob?.name !== "husk" ||
+        other ||
+        Math.abs(mob.distance - 4) > 0.2 ||
+        view.self.food !== hungry ||
+        (view.self.health ?? 0) < 16 ||
+        view.self.equipment.hand?.name !== "iron_sword" ||
+        !armor.includes("iron_chestplate") ||
+        !armor.includes("iron_leggings") ||
+        armor.length !== 4
+      )
+        throw new SmokeError("WORLD_FIXTURE_FAILED");
+      const selector = "@e[tag=meal_contact_fixture,limit=1]";
+      const origin = await readServerPosition(r, selector);
+      const gap = (p: Point) => Math.hypot(p.x - origin.x, p.z - origin.z);
+      checkpoint(`armored-start-${hungry}-gap-${mob.distance.toFixed(2)}`);
+      await runtime.start();
+      let walking = 0;
+      let eating = Infinity;
+      for (let i = 0; i < 180; i++) {
+        await delay(80);
+        const kind = store.snapshot().activeOperation?.operation.kind;
+        if (kind === "move_to" || kind === "consume") {
+          const distance = gap(await readServerPosition(r, bot));
+          if (kind === "move_to") walking = Math.max(walking, distance);
+          else {
+            if (eating === Infinity)
+              checkpoint(
+                `armored-walk-${walking.toFixed(2)}-eat-${distance.toFixed(2)}`,
+              );
+            eating = Math.min(eating, distance);
+            if (eating < 5) return false;
+          }
+        }
+        const ops = history();
+        const meal = ops.find((a) => a.operation.kind === "consume");
+        if (!meal) continue;
+        const start = meal.bodyEvidence.before.position;
+        const fed = await food();
+        checkpoint(`armored-min-eating-${eating.toFixed(2)}-fed-${fed}`);
+        return (
+          meal.status === "successful" &&
+          !!start &&
+          gap(start) >= 5 &&
+          Number.isFinite(eating) &&
+          walking > mob.distance &&
+          ops.some(
+            (a) => a.operation.kind === "move_to" && a.status === "successful",
+          ) &&
+          ops.every((a) => a.bodyEvidence.sameLife) &&
+          gap(await readServerPosition(r, selector)) < 0.1 &&
+          (await bread()) === 4 &&
+          fed > hungry
+        );
+      }
+      return false;
+    }
     await runtime.start();
     for (
       let i = 0;
@@ -770,7 +848,9 @@ export async function mealContactTrial(
     await r.command("kill @e[tag=meal_contact_fixture]");
     await r.command("tp " + bot + " 0.5 70 0.5");
     await r.command("clear " + bot);
-    await r.command("fill -4 230 -1 1 233 4 air");
+    await r.command(
+      armored ? "fill -26 230 -26 26 230 26 air" : "fill -4 230 -1 1 233 4 air",
+    );
   }
 }
 
