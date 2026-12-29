@@ -1,6 +1,7 @@
 import {
   workshopAccess,
   workshopButton,
+  workshopExit,
 } from "../../src/control/workshop-access.js";
 import type { Bot } from "mineflayer";
 import minecraftData from "minecraft-data";
@@ -167,6 +168,54 @@ it("uses shears for missing bed wool and requires an actual pickup", async () =>
   blocks.set(key(target), "crafting_table");
   expect(next(seen).op).toMatchObject({ kind: "craft", item: "white_bed" });
 });
+
+it.each([
+  ["oak_wall_sign", "air", true],
+  ["air", "spruce_wall_sign", true],
+  ["pale_oak_wall_sign", "dark_oak_wall_sign", true],
+  ["stone", "oak_wall_sign", false],
+  ["oak_wall_sign", "chest", false],
+  ["air", "oak_wall_hanging_sign", false],
+] as const)(
+  "checks a labelled store approach in both directions (%s, %s)",
+  (feet, head, passable) => {
+    const { world, blocks, state } = setup();
+    const s = state();
+    const home = { x: 0, y: 70, z: 4 };
+    s.landmarks = { home };
+    const put = (x: number, y: number, z: number, name: string) =>
+      blocks.set(key({ x, y, z }), name);
+    for (let z = -1; z <= 4; z++) put(0, 69, z, "iron_block");
+    for (const y of [70, 71]) {
+      put(0, y, 4, "chest");
+      put(0, y, 0, "iron_door");
+    }
+    put(0, 70, 3, feet);
+    put(0, 71, 3, head);
+    put(-1, 71, -1, "stone_button");
+    put(1, 71, 1, "stone_button");
+    const exit = () =>
+      workshopExit(s, world, {
+        ...world.context(),
+        position: { x: 0, y: 70, z: 2 },
+      });
+    const enter = () =>
+      workshopAccess(
+        s,
+        world,
+        { ...world.context(), position: { x: 0, y: 70, z: -1 } },
+        { kind: "open_window", target: { kind: "block", position: home } },
+      );
+    expect(!!exit()).toBe(passable);
+    expect(!!enter()).toBe(passable);
+    s.locks = ["use"];
+    expect(exit()).toBeUndefined();
+    expect(enter()).toBeUndefined();
+    s.locks = [];
+    put(0, 69, 3, "air");
+    expect(exit()).toBeUndefined();
+  },
+);
 
 it("continues a survey return across the entrance even if the outside wall is within range", async () => {
   const { world, blocks, state, agent, store } = setup();

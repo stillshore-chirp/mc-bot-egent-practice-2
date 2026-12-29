@@ -23,7 +23,10 @@ const sides = [
   [0, -1],
   [-1, 0],
 ] as const;
-const air = /^(?:air|cave_air|torch|wall_torch|[a-z_]+_button)$/u;
+// A chest label occupies a block but leaves the walking space clear.
+// Placement and excavation still require their own exact block checks.
+const walkThrough =
+  /^(?:air|cave_air|torch|wall_torch|[a-z_]+_(?:button|wall_sign))$/u;
 const floor =
   /^(?:[a-z_]+_planks|iron_block|stone|stone_bricks|cobblestone|grass_block|dirt|bricks|polished_andesite)$/u;
 function cell(p: Point) {
@@ -58,8 +61,8 @@ function workshopGate(
   if (!target) return;
   const zones = s.zones.filter((z) => z.dimension === c.dimension);
   const clear = (p: Point) =>
-    air.test(w.block(p) ?? "") &&
-    air.test(w.block(offset(p)) ?? "") &&
+    walkThrough.test(w.block(p) ?? "") &&
+    walkThrough.test(w.block(offset(p)) ?? "") &&
     floor.test(w.block(offset(p, 0, -1)) ?? "");
   const allowed = (p: Point) =>
     !offLimits(p, zones) && !offLimits(offset(p), zones);
@@ -144,7 +147,7 @@ function workshopGate(
       cells.has(key(here)) ||
       (w.block(here)?.endsWith("_bed") === true &&
         allowed(here) &&
-        air.test(w.block(offset(here)) ?? "") &&
+        walkThrough.test(w.block(offset(here)) ?? "") &&
         sides.some(([x, z]) => cells.has(key(offset(here, x, 0, z))))),
     ready: !!button(inner),
     local: cells.has(key(target)) || distance(target, home) < 10,
