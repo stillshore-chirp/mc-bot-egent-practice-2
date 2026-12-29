@@ -321,9 +321,10 @@ export async function resumeOutsideTrial(
   body: PlayerBody,
   r: LocalRcon,
   bot: string,
-  mode: "mine" | "signed" | "pause" | "interrupted" = "pause",
+  mode: "mine" | "signed" | "pause" | "interrupted" | "relay" = "pause",
 ) {
   const mine = mode !== "pause";
+  const relay = mode === "relay";
   const interrupted = mode === "interrupted";
   const signed = mode === "signed" || interrupted;
   // Leave a fresh working face beyond the visited treads.
@@ -340,8 +341,20 @@ export async function resumeOutsideTrial(
     checkpoint("signed-exit-intact");
   };
   const store = CompanionStore.open(":memory:");
-  const home = { x: 0, y: 208, z: 5 };
+  const home = { x: 0, y: 208, z: relay ? 7 : 5 };
   const dimension = "overworld";
+  const entry = { x: 0, y: bottom, z: -depth };
+  const work = { ...entry, x: 4 };
+  const chest = { ...work, z: work.z - 1 };
+  const table = { ...work, z: work.z + 1 };
+  const repair = { x: 4, y: 208, z: 5 };
+  const memory = (position: typeof home) => ({
+    dimension,
+    position,
+    at: Date.now(),
+    stock: {},
+    space: {},
+  });
   store.writeRoom(
     roomSchema.parse({
       // Isolate route selection from the independent lighting survey.
@@ -358,9 +371,30 @@ export async function resumeOutsideTrial(
         ? Array.from({ length: 12 }, (_, i) => ({ x: 21 + i, y: 208, z: -8 }))
         : [],
       landmarks: { home },
-      storageMemory: [
-        { dimension, position: home, at: Date.now(), stock: {}, space: {} },
-      ],
+      storageMemory: relay ? [memory(home), memory(chest)] : [memory(home)],
+      ...(relay
+        ? {
+            relay: {
+              dimension,
+              work,
+              entry,
+              chest,
+              crafting_table: table,
+              placed: ["chest", "crafting_table"],
+              visits: 1,
+              cache: { at: Date.now(), stock: {} },
+            },
+            repairs: [
+              {
+                dimension,
+                position: repair,
+                item: "cobblestone",
+                evidence: "blast",
+                at: Date.now() - 30000,
+              },
+            ],
+          }
+        : {}),
     }),
   );
   try {
@@ -368,13 +402,13 @@ export async function resumeOutsideTrial(
       "time set 3000",
       "difficulty peaceful",
       ...(mine ? [] : ["fill -34 207 -35 34 207 -2 grass_block"]),
-      "fill -3 207 -1 3 207 6 iron_block",
-      "fill -3 207 0 3 211 6 iron_block hollow",
+      `fill -3 207 -1 3 207 ${home.z + 1} iron_block`,
+      `fill -3 207 0 3 211 ${home.z + 1} iron_block hollow`,
       "setblock 0 208 0 iron_door[half=lower,facing=south,hinge=left]",
       "setblock 0 209 0 iron_door[half=upper,facing=south,hinge=left]",
       "setblock -1 209 -1 stone_button[face=wall,facing=north]",
       "setblock 1 209 1 stone_button[face=wall,facing=south]",
-      "setblock 0 208 5 chest",
+      `setblock 0 208 ${home.z} chest`,
       "tp " + bot + " 0.5 208 -6.5 0 0",
       "clear " + bot,
       ...[
@@ -411,7 +445,22 @@ export async function resumeOutsideTrial(
       await r.command(
         `fill -2 ${bottom - 5} ${-depth - 6} 2 ${bottom + 4} ${-depth - 1} stone`,
       );
-      await r.command("tp " + bot + " 0.5 208 3.5 180 0");
+      if (relay) {
+        // The old workshop is still usable but has no furnace or supplies.
+        // Its two alcoves flank a short, level branch off the lowest tread.
+        for (const cmd of [
+          `fill 2 ${bottom - 3} ${entry.z} 4 ${bottom - 1} ${entry.z} stone`,
+          `fill 4 ${bottom - 1} ${chest.z} 4 ${bottom - 1} ${table.z} stone`,
+          `fill 5 ${bottom - 4} ${entry.z - 2} 9 ${bottom + 4} ${entry.z + 2} stone`,
+          `setblock 4 ${bottom} ${chest.z} chest`,
+          `setblock 4 ${bottom} ${table.z} crafting_table`,
+          `setblock 3 ${bottom} ${entry.z} torch`,
+          "setblock 2 208 5 crafting_table",
+          "setblock 4 207 5 stone",
+        ])
+          await r.command(cmd);
+      }
+      await r.command(`tp ${bot} 0.5 208 ${relay ? 1.5 : 3.5} 180 0`);
       await r.command(
         "item replace entity " + bot + " weapon.mainhand with iron_pickaxe",
       );
@@ -551,8 +600,28 @@ export async function resumeOutsideTrial(
         checkpoint("interrupted-workshop");
         await labels();
       }
+      if (relay) {
+        const c = client.survey.context();
+        await r.command(
+          `execute store success score #relay fixture run execute if block 4 ${bottom} ${chest.z} chest unless data block 4 ${bottom} ${chest.z} Items[0] if block 4 ${bottom} ${table.z} crafting_table if block 0 208 0 iron_door[open=false] if block 4 208 5 air`,
+        );
+        if (
+          (await readScore(r, "#relay", "fixture")) !== 1 ||
+          key(cell(await readServerPosition(r, bot))) !== "0,208,1" ||
+          c.health !== 20 ||
+          c.food !== 20 ||
+          !c.stock.iron_pickaxe ||
+          (c.stock.bread ?? 0) < 8 ||
+          (c.stock.torch ?? 0) < 24 ||
+          c.stock.raw_iron ||
+          c.stock.iron_ingot ||
+          c.stock.cobblestone
+        )
+          throw new SmokeError("WORLD_FIXTURE_FAILED");
+        checkpoint("relay-departure-ready");
+      }
       const before = visits().length;
-      for (const cross of [false, true]) {
+      for (const cross of relay ? [true] : [false, true]) {
         const step = await next();
         checkpoint(
           "mine-exit-" +
@@ -588,8 +657,9 @@ export async function resumeOutsideTrial(
           (down?.survey ? String(down.survey.y) : (down?.op?.kind ?? "none")),
       );
       if (
-        !down ||
-        !("stairSteps" in down) ||
+        !down?.survey ||
+        (!("stairSteps" in down) &&
+          !(relay && key(down.survey) === key(work))) ||
         down.returning ||
         down.survey.y !== bottom
       )
@@ -599,6 +669,7 @@ export async function resumeOutsideTrial(
       if (
         at.y !== bottom ||
         at.z !== -depth ||
+        (relay && (at.x !== down.survey.x || at.x < 0 || at.x > work.x)) ||
         visits().length !== before + 1 ||
         visits().at(-1)?.y !== bottom
       )
@@ -627,7 +698,11 @@ export async function resumeOutsideTrial(
         return false;
       }
       const p = cut.op.position;
-      if (p.z !== -depth - 1 || client.survey.block(p) !== "stone")
+      const sideFace = relay && p.x === work.x + 1 && p.z === work.z;
+      if (
+        (!sideFace && p.z !== -depth - 1) ||
+        client.survey.block(p) !== "stone"
+      )
         return false;
       const evidence = { dug: false };
       await room.supply(
@@ -661,6 +736,19 @@ export async function resumeOutsideTrial(
           (follow?.op?.kind ?? "none"),
       );
       if (signed) await labels();
+      if (relay) {
+        const state = roomSchema.parse(store.readRoom());
+        await r.command(
+          `execute store success score #relay fixture run execute if block 4 ${bottom} ${chest.z} chest if block 4 ${bottom} ${table.z} crafting_table if block 0 208 ${home.z} chest if block 4 208 5 air`,
+        );
+        if (
+          (await readScore(r, "#relay", "fixture")) !== 1 ||
+          !state.relay ||
+          key(state.relay.work) !== key(work) ||
+          !state.repairs.some((job) => key(job.position) === key(repair))
+        )
+          return false;
+      }
       return evidence.dug && intact === 1 && !!follow?.op && !follow.returning;
     }
     // Initialize a real prospect, then exercise a completed return through
@@ -781,7 +869,11 @@ export async function resumeOutsideTrial(
     await r.command("tp " + bot + " 0.5 70 0.5");
     if (mine)
       await r.command(`fill -2 ${bottom - 5} ${-depth - 6} 2 208 -2 air`);
-    await r.command("fill -34 207 -35 34 211 6 air");
+    if (relay)
+      await r.command(
+        `fill 3 ${bottom - 4} ${entry.z - 2} 9 ${bottom + 4} ${entry.z + 2} air`,
+      );
+    await r.command(`fill -34 207 -35 34 211 ${home.z + 1} air`);
   }
 }
 

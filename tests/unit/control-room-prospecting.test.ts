@@ -1083,6 +1083,128 @@ it.each([
   },
 );
 
+it.each([
+  "inside",
+  "at button",
+  "near landing",
+  "missing button",
+  "use locked",
+])(
+  "leaves the surface workshop for the lit mine after death with a surviving relay (%s)",
+  async (mode) => {
+    const { world, blocks, state, agent, store } = setup();
+    const home = { x: 0, y: 80, z: 6 };
+    const work = { x: 0, y: 26, z: -55 };
+    const chest = { ...work, x: 1 };
+    const table = { ...work, x: -1 };
+    blocks.set(key(chest), "chest");
+    blocks.set(key(table), "crafting_table");
+    const put = (z: number, y: number, name: string, x = 0) =>
+      blocks.set(key({ x, y, z }), name);
+    for (let z = -1; z <= 7; z++)
+      for (let x = -2; x <= 2; x++) {
+        put(z, 79, "oak_planks", x);
+        if (z >= 0 && (z === 0 || z === 7 || Math.abs(x) === 2))
+          for (const y of [80, 81]) put(z, y, "oak_planks", x);
+      }
+    put(6, 80, "chest");
+    put(0, 80, "iron_door");
+    put(0, 81, "iron_door");
+    put(-1, 81, "stone_button", -1);
+    if (mode !== "missing button") put(1, 81, "stone_button", 1);
+    // A short first leg still ends inside the 24-block home restriction.
+    const steps = mode === "near landing" ? 10 : 18;
+    const landing = { x: 0, y: home.y - steps, z: -1 - steps };
+    for (let z = -2; z >= landing.z; z--) put(z, home.y + z, "stone");
+    blocks.set(key(landing), "torch");
+    const history = Array.from({ length: 12 }, (_, x) => ({
+      ...home,
+      x: 20 + x,
+    }));
+    const c = {
+      ...world.context(),
+      position: work,
+      stock: {
+        stone_pickaxe: 2,
+        stone_sword: 1,
+        bread: 8,
+        torch: 128,
+        stick: 8,
+      },
+    };
+    store.writeRoom({
+      ...state(),
+      landmarks: { home, respawn: home },
+      prospect: history,
+      experience: initialExperience(c.dimension, Date.now()),
+      locks: mode === "use locked" ? ["use"] : [],
+      relay: {
+        dimension: c.dimension,
+        work,
+        entry: { ...work, z: -54 },
+        chest,
+        crafting_table: table,
+        placed: ["chest", "crafting_table"],
+        visits: 1,
+      },
+    });
+    const room = new ControlRoom(
+      store,
+      {
+        ...world,
+        context: () => c,
+        safeApproach: () => true,
+        blockLight: () => 10,
+      },
+      agent,
+    );
+    room.life("死亡", true);
+    const next = () => room.provision(view, () => false);
+    const walk = (a: Parameters<ControlRoom["supply"]>[0]) =>
+      room.supply(
+        a,
+        async (op) => {
+          if (op.kind !== "move_to") throw Error("expected a walk");
+          c.position = op.position;
+          return view;
+        },
+        () => true,
+      );
+    // The inside button is five blocks from home, beyond the local supply radius.
+    c.position = { x: 0.5, y: 80, z: 1.5 };
+    if (mode === "inside") {
+      c.position = { ...c.position, z: 4.5 };
+      const approach = next();
+      expect(approach).toMatchObject({ workshopDoor: { cross: false } });
+      if (!approach) throw Error("missing approach");
+      await walk(approach);
+      expect(c.position).toEqual({ x: 0.5, y: 80, z: 1.5 });
+    }
+    const gate = next();
+    if (mode === "missing button" || mode === "use locked") {
+      expect(gate?.workshopDoor).toBeUndefined();
+      expect(gate && "stairSteps" in gate).toBeFalsy();
+      expect(state().prospect).toEqual(history);
+      return;
+    }
+    expect(gate).toMatchObject({ workshopDoor: { cross: true } });
+    if (!gate) throw Error("missing crossing");
+    await walk(gate);
+    expect(c.position).toEqual({ x: 0.5, y: 80, z: -0.5 });
+    expect(state().prospect).toEqual(history);
+    const descent = next();
+    expect(descent).toMatchObject({
+      survey: landing,
+      returning: false,
+      stairSteps: steps,
+    });
+    if (!descent) throw Error("missing descent");
+    await walk(descent);
+    expect(state().prospect).toEqual([...history, landing]);
+    expect(state().relay?.work).toEqual(work);
+  },
+);
+
 function interruptedDescent() {
   const { world, blocks, state } = setup();
   const trip = new Prospect();
