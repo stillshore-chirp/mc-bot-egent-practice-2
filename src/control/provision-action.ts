@@ -133,6 +133,7 @@ interface Resources {
   timber?: Point;
   harvest?: Harvest;
   kilnFuel?: number;
+  surfaceFuel?: true;
   repairWood?: { item: string; log: string };
   spareUntil?: number;
   reopen?: boolean;

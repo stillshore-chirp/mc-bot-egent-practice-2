@@ -176,6 +176,7 @@ import { box, type RoomState } from "./model.js";
 import {
   move,
   afterTreeStep,
+  fieldPlanks,
   continueTree,
   allocate,
   availableStock,
@@ -1044,6 +1045,9 @@ export class Provisioner {
       if (
         "repair" in a ||
         "loss" in a ||
+        (a.surfaceFuel &&
+          c.position.y > front.work.y + 5 &&
+          (homeArea(c.position) || this.memory.timberTrip?.surfaceFuel)) ||
         (a.timber &&
           ((c.stock.torch ?? 0) < 5 ||
             !Object.keys(c.stock).some(
@@ -1614,6 +1618,15 @@ export class Provisioner {
     if (resumeTreeAction) return resumeTreeAction;
     const trip = this.memory.timberTrip;
     if (trip && reversesWork(trip.target)) trip.returning = true;
+    if (
+      trip?.surfaceFuel &&
+      trip.returning &&
+      trip.dimension === c.dimension &&
+      !pauseHarvest
+    ) {
+      const boards = fieldPlanks(w, free);
+      if (eligible(boards)) return choose(boards, "地上の製錬燃料を用意");
+    }
     if (
       trip &&
       (trip.dimension !== c.dimension ||
@@ -3151,7 +3164,44 @@ export class Provisioner {
         (k) => k.endsWith("_planks") && (free[k] ?? 0) >= 2,
       ) &&
       !canResupplyPick(w, front, free);
-    const needWood = !!missingHandle || !!missingFuel;
+    // A functioning pick does not make an unfuelled furnace usable.
+    // Start this trip only at an existing surface workshop. A relay
+    // underground must never be a reason to leave the mine for timber.
+    const surfaceFuel = !!(
+      front &&
+      !front.furnace &&
+      raw &&
+      !s.smelting &&
+      !s.replant &&
+      !hungry &&
+      !tight &&
+      fedForWork &&
+      !wood.length &&
+      !s.locks.includes("open_window") &&
+      !s.locks.includes("craft") &&
+      !s.locks.includes("dig") &&
+      !s.locks.includes("move_to") &&
+      !Object.keys(choices).some(
+        (k) =>
+          total(k) > 0 &&
+          (k === "coal" || k === "charcoal" || k.endsWith("_planks")),
+      ) &&
+      upgrades.reduce((n, u) => n + u.n, 0) > total("iron_ingot") &&
+      (this.memory.timberTrip?.surfaceFuel ??
+        (!this.memory.timberTrip &&
+          distantBase &&
+          range(c.position, distantBase) <= 24 &&
+          c.position.y > front.work.y + 5 &&
+          w
+            .ironSites?.()
+            .some(
+              (p) =>
+                range(p, distantBase) <= 24 &&
+                !restricted(p) &&
+                ["furnace", "blast_furnace"].includes(w.block(p) ?? ""),
+            )))
+    );
+    const needWood = !!missingHandle || !!missingFuel || surfaceFuel;
     // Budget the approach and return at one second per block, plus
     // cutting, collecting and reorienting. Only screen new optional trips.
     const fitsBreak = (p: Point, home: Point) =>
@@ -3159,8 +3209,11 @@ export class Provisioner {
     const tree = treeSearch(context, {
       underground,
       needWood,
+      surfaceFuel,
       departure: () =>
-        missingHandle && !this.memory.timberTrip && !s.locks.includes("craft")
+        (missingHandle || surfaceFuel) &&
+        !this.memory.timberTrip &&
+        !s.locks.includes("craft")
           ? supplyExit(context, fedForWork, restricted, workEligible)?.step
           : undefined,
       timberSearches,
@@ -3188,6 +3241,10 @@ export class Provisioner {
       }
       const source = drop(fallenLogs, true) ?? tree();
       if (eligible(source)) return choose(source, "採掘具の木材調達");
+    }
+    if (surfaceFuel && !this.memory.timberTrip) {
+      const source = drop(["coal", "charcoal", ...fallenLogs], true) ?? tree();
+      if (eligible(source)) return choose(source, "地上の製錬燃料を調達");
     }
     if (
       missingFuel &&
@@ -4951,7 +5008,9 @@ export class Provisioner {
         (op.kind === "move_to" && !a.expectedBlock))
     )
       this.oreArrival = undefined;
-    const base = residence(s, w, before)?.work ?? surfaceBase(s);
+    const base = a.surfaceFuel
+      ? surfaceBase(s)
+      : (residence(s, w, before)?.work ?? surfaceBase(s));
     if (
       ok &&
       stem &&
@@ -4981,11 +5040,13 @@ export class Provisioner {
         ((a.bedding || a.repairWood) && op.kind === "move_to") ||
         distance > 24 ||
         this.memory.timberTrip ||
+        a.surfaceFuel ||
         a.kilnFuel ||
         a.spareUntil
       ) {
         this.memory.timberTrip ??= {
           home: base,
+          ...(a.surfaceFuel ? { surfaceFuel: true as const } : {}),
           dimension: before.dimension,
           limit: distance + 4,
           target: a.timber,
