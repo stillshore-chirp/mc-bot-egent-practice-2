@@ -47,7 +47,17 @@ const drops = [
 const stackLimit = (item: string) =>
   /^(?:(?:brown|blue)_)?egg$/u.test(item) ? 16 : 64;
 
-export function passingCargo(stock: Stock, free: Stock, v: View) {
+const treeSeed = (item: string) =>
+  item.endsWith("_sapling") || item === "mangrove_propagule";
+
+export function passingCargo(
+  s: RoomState,
+  c: Context,
+  free: Stock,
+  v: View,
+  cutting = false,
+) {
+  const { stock } = c;
   const requests: Request[] = [];
   // Keep half a stack of dirt for access, in addition to reservations.
   // Small drops must be entirely free. Move a full stack or the last pile.
@@ -71,6 +81,23 @@ export function passingCargo(stock: Stock, free: Stock, v: View) {
     const n = stock[item];
     if (n && n === free[item])
       requests.push({ item, count: Math.min(n, stackLimit(item)) });
+  }
+  // A stump can be outside planting range. Its seed must still travel
+  // with us. While cutting, the next stump may not have been recorded yet.
+  if (
+    !cutting &&
+    !(s.woodcut?.dimension === c.dimension && s.woodcut.until > Date.now())
+  ) {
+    for (const [item, n] of Object.entries(stock)) {
+      if (
+        !treeSeed(item) ||
+        !n ||
+        free[item] !== n ||
+        s.stumps?.some((t) => t.sapling === item)
+      )
+        continue;
+      requests.push({ item, count: Math.min(n, 64) });
+    }
   }
   return requests;
 }
@@ -608,6 +635,7 @@ export class Stores {
         ...new Set([
           ...Object.keys(mineReserve),
           ...drops,
+          ...Object.keys(stock).filter(treeSeed),
           ...workshopCargo,
           ...relaySupplies.map(([item]) => item),
         ]),
@@ -798,13 +826,13 @@ export class Stores {
         distance(this.home, p) <= expansionRadius)
     );
   }
-  stowPassing(c: Context, free: Stock, v: View): Trip | undefined {
+  stowPassing(c: Context, cargo: readonly Request[]): Trip | undefined {
     // An incidental deposit cannot justify entering a building. Check the
     // chest itself (the survey reads the block one below the supplied point).
     const inReach = (p: Point) =>
       distance(c.position, p) <= storageReach &&
       this.world?.visibleFloor?.({ ...p, y: p.y + 1 }) !== false;
-    for (const request of passingCargo(c.stock, free, v)) {
+    for (const request of cargo) {
       let best: Stockroom | undefined,
         rank = Infinity;
       for (const box of this.accessible) {
@@ -1137,7 +1165,7 @@ export class Stores {
         if (
           (t.passingStore
             ? count !== deposit.count ||
-              !passingCargo(ctx.stock, free, after).some(
+              !passingCargo(s, ctx, free, after).some(
                 (r) => r.item === item && r.count === count,
               ) ||
               after.self.inventory.filter((i) => i.slot >= 9 && i.slot < 45)
@@ -1182,7 +1210,7 @@ export class Stores {
       }
       const remaining = contents(moved.window);
       update(moved.window);
-      if (t.passingStore && item === "raw_copper") {
+      if (t.passingStore && (item === "raw_copper" || treeSeed(item))) {
         const used = (v: View) =>
           v.self.inventory.filter((i) => i.slot >= 9 && i.slot < 45).length;
         if (used(moved) >= used(after)) return false;

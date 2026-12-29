@@ -2374,10 +2374,18 @@ it.each([
   },
 );
 
-const passingItems = ["dirt", "egg", "string", "raw_copper"] as const;
+const passingItems = [
+  "dirt",
+  "egg",
+  "string",
+  "raw_copper",
+  "birch_sapling",
+  "spruce_sapling",
+] as const;
 describe.each(passingItems)("nearby cargo %s", (item) => {
   const dirt = item === "dirt";
   const copper = item === "raw_copper";
+  const sapling = item.endsWith("_sapling");
   // Transfers drain the first matching slot before touching the second.
   const stacks = [
     { mode: "stack", piles: [64, 62], reserved: 0, count: 64 },
@@ -2399,6 +2407,15 @@ describe.each(passingItems)("nearby cargo %s", (item) => {
     "stale",
     "freed",
     ...(copper ? stacks.map((s) => s.mode) : []),
+    ...(sapling
+      ? ([
+          "full bag",
+          "stump",
+          "other stump",
+          "cutting",
+          "partial fit",
+        ] as const)
+      : []),
   ] as const)(
     "puts away surplus only at a known nearby chest under pressure (%s)",
     async (mode) => {
@@ -2407,7 +2424,15 @@ describe.each(passingItems)("nearby cargo %s", (item) => {
       blocks.set(key(p), "chest");
       const stack = stacks.find((s) => s.mode === mode);
       const count =
-        stack?.count ?? { dirt: 64, egg: 2, string: 7, raw_copper: 24 }[item];
+        stack?.count ??
+        {
+          dirt: 64,
+          egg: 2,
+          string: 7,
+          raw_copper: 24,
+          birch_sapling: 3,
+          spruce_sapling: 2,
+        }[item];
       const reserved = stack?.reserved ?? Number(mode === "reserved");
       if (reserved)
         await add(
@@ -2416,6 +2441,13 @@ describe.each(passingItems)("nearby cargo %s", (item) => {
         );
       const state = roomSchema.parse(store.readRoom());
       if (mode === "locked") state.locks.push("open_window");
+      if (mode === "cutting")
+        state.woodcut = {
+          dimension: "overworld",
+          root: { ...origin, x: 6 },
+          repeated: true,
+          until: Date.now() + 120000,
+        };
       state.storageMemory = [
         {
           dimension: "overworld",
@@ -2426,7 +2458,7 @@ describe.each(passingItems)("nearby cargo %s", (item) => {
         },
       ];
       store.writeRoom(state);
-      const used = mode === "roomy" ? 33 : 34;
+      const used = mode === "roomy" ? 33 : mode === "full bag" ? 36 : 34;
       const less = mode === "less";
       const amount = stack
         ? 126
@@ -2458,6 +2490,13 @@ describe.each(passingItems)("nearby cargo %s", (item) => {
         },
         agent,
       );
+      // A saved stump outside planting reach still needs its own species.
+      if (mode === "stump" || mode === "other stump")
+        room.rememberCut(
+          "overworld",
+          { ...origin, x: 6 },
+          mode === "stump" ? item.replace("_sapling", "_log") : "oak_log",
+        );
       const observe = () =>
         ({
           ...view,
@@ -2465,8 +2504,15 @@ describe.each(passingItems)("nearby cargo %s", (item) => {
         }) as unknown as PlayerBodyObservation;
       const step = room.provision(observe(), () => false);
       if (mode === "occluded") expect(visibleFloor).toHaveBeenCalledWith(above);
-      const transfer = mode === "near" || !!stack?.count;
-      if (!transfer && !["changed", "stale", "freed"].includes(mode)) {
+      const transfer =
+        mode === "near" ||
+        mode === "full bag" ||
+        mode === "other stump" ||
+        !!stack?.count;
+      if (
+        !transfer &&
+        !["changed", "stale", "freed", "partial fit"].includes(mode)
+      ) {
         expect(step?.deposit).toBeUndefined();
         return;
       }
@@ -2477,7 +2523,12 @@ describe.each(passingItems)("nearby cargo %s", (item) => {
         step,
         async (op) => {
           if (op.kind === "window_transfer") transfers.push(op);
-          if (op.kind !== "open_window") return null;
+          const moved = sapling && op.kind === "window_transfer";
+          if (op.kind !== "open_window" && !moved) return null;
+          if (moved) {
+            stock[item] = amount - op.count;
+            bag = bag.filter((slot) => slot.name !== item);
+          }
           if (mode === "reordered")
             bag = bag.map((slot, i) =>
               i < 2 ? { ...slot, count: i === 0 ? 64 : 62 } : slot,
@@ -2490,13 +2541,18 @@ describe.each(passingItems)("nearby cargo %s", (item) => {
               id: 1,
               type: "minecraft:generic_9x3",
               title: "",
-              slots: Array.from({ length: 63 }, (_, n) =>
-                mode === "stale" && n < 27
-                  ? item === "egg" && n === 0
-                    ? { slot: n, name: "egg", count: 15 }
-                    : { slot: n, name: "stone", count: 64 }
-                  : null,
-              ),
+              slots: Array.from({ length: 63 }, (_, n) => {
+                if (n >= 27) return null;
+                if (moved && n === 0)
+                  return { slot: n, name: item, count: op.count };
+                if (mode === "partial fit" && n === 0)
+                  return { slot: n, name: item, count: 63 };
+                if (mode === "stale" && item === "egg" && n === 0)
+                  return { slot: n, name: "egg", count: 15 };
+                return mode === "stale" || mode === "partial fit"
+                  ? { slot: n, name: "stone", count: 64 }
+                  : null;
+              }),
               selectedItem: null,
               inventoryStart: 27,
               inventoryEnd: 63,
@@ -2517,6 +2573,10 @@ describe.each(passingItems)("nearby cargo %s", (item) => {
             ]
           : [],
       );
+      if (sapling && transfer)
+        expect(
+          roomSchema.parse(store.readRoom()).storageMemory?.[0]?.stock[item],
+        ).toBe(count);
     },
   );
 });
