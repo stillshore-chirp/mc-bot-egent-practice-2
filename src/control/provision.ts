@@ -2554,16 +2554,16 @@ export class Provisioner {
         }
       }
     }
-    // With a complete kit, the first trip has neither an equipment
-    // shortage nor a previous landing to resume. Do not invent either.
+    // Walking a level passage records a gallery, not a supply station.
+    // Keep the surface reserve goal until a relay can take it over.
     let remainingIron = tripIron;
     if (
       !tripIron &&
       upkeep &&
       distantBase &&
       s.landmarks?.home &&
-      !exp?.galleries?.length &&
       !front &&
+      (!exp?.galleries?.length || !mineAnchor(s, c)) &&
       !needs.length &&
       !shearsIron &&
       !bedTimber &&
