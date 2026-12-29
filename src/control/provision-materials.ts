@@ -1,3 +1,4 @@
+import { cell } from "./gallery.js";
 import { type Point } from "../minecraft/survey.js";
 import { offset, reservedSite } from "./homestead.js";
 import {
@@ -83,6 +84,12 @@ export function recipeSearch(
   repairItem?: string,
 ) => Action | undefined {
   let surfaceBenches: Point[] | undefined;
+  // Fields beside water may be well below the workshop on a hill.
+  const atSurface = (p: Point, base: Point) =>
+    p.y > base.y - 8 ||
+    (s.garden?.dimension === c.dimension &&
+      range(p, s.garden.anchor) < 12 &&
+      w.block(s.garden.anchor) === "farmland");
   // Attach only the successful recursion branch to the chosen action.
   // Failed recipe searches cannot leave dependencies on the next candidate.
   const materials = (
@@ -270,6 +277,53 @@ export function recipeSearch(
     }
     if (recipe.table) {
       let table = supportTable({ ...c, stock: free }, w, zones);
+      // A carried bench is not a usable bench on crops, paving or water.
+      // When the last pick breaks on the surface, prefer local placement,
+      // then the closest observed workshop, including one near home. Don't
+      // pull a miner away from a closer underground relay for this.
+      if (
+        name === "iron_pickaxe" &&
+        (table?.ask ||
+          table?.op?.kind === "move_to" ||
+          (table?.op?.kind === "place" && !eligible(table))) &&
+        ![...tool("pickaxe"), "stone_pickaxe"].some((item) => free[item]) &&
+        overworld &&
+        !needMeal &&
+        !s.locks.includes("move_to") &&
+        distantBase &&
+        range(c.position, distantBase) <= 48 &&
+        atSurface(c.position, distantBase) &&
+        (!front ||
+          (c.position.y > front.work.y + 5 &&
+            range(c.position, distantBase) <
+              range(c.position, front.crafting_table)))
+      ) {
+        const benches =
+          table.op?.kind === "move_to"
+            ? [cell(table.op.position)]
+            : (surfaceBenches ??= w.craftingTables?.() ?? []);
+        for (const bench of benches.toSorted(
+          (a, b) => range(a, c.position) - range(b, c.position),
+        )) {
+          if (
+            range(bench, c.position) > 48 ||
+            !atSurface(bench, distantBase) ||
+            (front &&
+              (bench.y <= front.work.y + 5 ||
+                range(bench, c.position) >=
+                  range(c.position, front.crafting_table))) ||
+            restricted(bench) ||
+            reservedSite(s, c.dimension, bench) ||
+            w.block(bench) !== "crafting_table"
+          )
+            continue;
+          const visit: Action = {
+            ...move(bench, "採掘具を補うため既設の作業台へ", 1.5),
+            replacePickAtBench: true,
+          };
+          if (eligible(visit)) return visit;
+        }
+      }
       // A short food pickup can leave a nearby bench just beyond the
       // local scan. Recheck loaded benches once per decision, before
       // applying the same recovery and movement rules as a local craft.

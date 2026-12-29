@@ -770,6 +770,163 @@ it("reserves iron for successive armour pieces while a serviceable pick remains"
   expect(next()).toMatchObject({ kind: "craft", item: "iron_pickaxe" });
 });
 
+it.each([
+  "carried",
+  "not carried",
+  "closer relay",
+  "low field",
+  "below home",
+  "place locked",
+  "closer surface bench",
+  "local placement",
+  "protected",
+  "move_to",
+  "craft",
+  "gone",
+] as const)(
+  "selects a surface pickaxe bench near a farm (%s)",
+  async (mode) => {
+    const { store, world, blocks, state, agent } = setup();
+    const survey = new Survey(
+      () => ({ registry: minecraftData("26.1") }) as unknown as Bot,
+      "test",
+    );
+    const home = { x: 0, y: 80, z: 0 };
+    const table = { ...home, x: 2 };
+    const other = { ...home, x: 16 };
+    const inMine = mode === "closer relay";
+    const work = inMine ? { x: 0, y: 43, z: -1 } : { x: 0, y: 26, z: -55 };
+    let position = inMine
+      ? { x: 6.5, y: work.y, z: 0.5 }
+      : { ...home, x: 30.5, z: 0.5 };
+    const s = state();
+    s.landmarks = { home };
+    s.relay = {
+      dimension: "overworld",
+      entry: { ...work, x: -1 },
+      work,
+      chest: { ...work, z: work.z - 1 },
+      crafting_table: { ...work, z: work.z + 1 },
+      placed: ["chest", "crafting_table"],
+      visits: 1,
+    };
+    const underground = s.relay.crafting_table;
+    if (mode === "low field" || mode === "below home") {
+      position = { x: 19.5, y: 63, z: 0.5 };
+      if (mode === "low field") {
+        const anchor = { x: 19, y: 62, z: 1 };
+        const plots = [0, 1, 2, 3].map((i) => ({ ...anchor, x: anchor.x + i }));
+        s.garden = { dimension: "overworld", anchor, plots };
+        for (const plot of plots) blocks.set(key(plot), "farmland");
+      }
+    }
+    const benches = inMine ? [table, underground] : [underground, table];
+    // Keep the closer surface bench outside the local scan and list it last.
+    if (mode === "closer surface bench") {
+      blocks.set(key(other), "crafting_table");
+      benches.push(other);
+    }
+    blocks.set(key(s.relay.chest), "chest");
+    blocks.set(key(underground), "crafting_table");
+    blocks.set(key(home), "chest");
+    if (mode !== "gone") blocks.set(key(table), "crafting_table");
+    s.repairs = [
+      {
+        position: { ...home, x: -60 },
+        dimension: "overworld",
+        item: "cobblestone",
+        evidence: "blast",
+        at: Date.now() - 30000,
+      },
+    ];
+    if (mode === "protected")
+      s.zones.push({
+        kind: "protect",
+        dimension: "overworld",
+        id: 1,
+        a: table,
+        b: table,
+      });
+    if (mode === "move_to" || mode === "craft") s.locks = [mode];
+    if (mode === "place locked") s.locks = ["place"];
+    store.writeRoom(s);
+    // The crop beds cannot support a station. Only one variant has a safe pad.
+    for (let x = 28; x <= 32; x++)
+      for (let z = -2; z <= 2; z++)
+        blocks.set(key({ x, y: 79, z }), "farmland");
+    const pad = { ...home, x: 32 };
+    if (mode === "local placement" || mode === "place locked")
+      blocks.set(key({ ...pad, y: 79 }), "grass_block");
+    const stock = {
+      iron_ingot: 32,
+      stick: 5,
+      raw_iron: 51,
+      crafting_table: mode === "not carried" ? 0 : 1,
+      iron_sword: 1,
+      iron_shovel: 1,
+      iron_axe: 1,
+      iron_hoe: 1,
+      bread: 12,
+      torch: 128,
+    };
+    const room = new ControlRoom(
+      store,
+      {
+        ...world,
+        context: () => ({ ...world.context(), position, stock }),
+        recipe: survey.recipe.bind(survey),
+        craftingTables: () => benches,
+        safeApproach: () => true,
+      },
+      agent,
+    );
+    const observe = () => {
+      const v = wearingIron(position);
+      return {
+        ...v,
+        self: { ...v.self, equipment: { ...v.self.equipment, hand: null } },
+      };
+    };
+    const next = () => room.provision(observe(), () => false);
+    const action = next();
+    if (mode === "local placement") {
+      expect(action?.op).toMatchObject({
+        kind: "place",
+        item: "crafting_table",
+        position: pad,
+      });
+      return;
+    }
+    if (
+      ["protected", "move_to", "craft", "gone", "below home"].includes(mode)
+    ) {
+      expect(action?.op?.kind).not.toBe("move_to");
+      expect(action?.op?.kind).not.toBe("craft");
+      return;
+    }
+    const target = inMine
+      ? underground
+      : mode === "closer surface bench"
+        ? other
+        : table;
+    expect(action?.op).toMatchObject({
+      kind: "move_to",
+      position: { ...target, x: target.x + 0.5, z: target.z + 0.5 },
+    });
+    if (!action) throw Error("missing workshop approach");
+    await room.supply(
+      action,
+      async (op) => {
+        if (op.kind !== "move_to") throw Error("expected workshop approach");
+        position = { ...target, x: target.x + 1.5, z: target.z + 0.5 };
+        return observe();
+      },
+      () => true,
+    );
+    expect(next()?.op).toMatchObject({ kind: "craft", item: "iron_pickaxe" });
+  },
+);
+
 it("rechecks the existing surface bench after stepping past the local scan to eat", () => {
   const { store, world, blocks, state, agent } = setup();
   const survey = new Survey(

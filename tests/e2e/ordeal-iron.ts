@@ -994,6 +994,180 @@ export async function firstIronTrial(
   }
 }
 
+export async function workshopPickTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+) {
+  const store = CompanionStore.open(":memory:");
+  const dimension = "overworld";
+  const home = { x: 0, y: 208, z: -2 };
+  const bench = { x: 1, y: 208, z: 0 };
+  const ore = { x: 0, y: 209, z: 0 };
+  const work = { x: 0, y: 154, z: 0 };
+  const chest = { ...work, z: -1 };
+  const held = (item: string) =>
+    readInventoryCount(r, bot, item, "#pick", "fixture");
+  try {
+    for (const cmd of [
+      // Finished paving is walkable but not a site for a portable bench.
+      "fill -3 207 -4 35 207 4 stone_bricks",
+      "setblock 0 208 -2 chest",
+      "setblock 1 208 0 crafting_table",
+      "setblock -1 208 -1 red_bed[facing=north,part=foot] strict",
+      "setblock -1 208 -2 red_bed[facing=north,part=head] strict",
+      // The visible face is within four blocks of the arrival. The camera
+      // can select it even when the carried ore covers a smelting batch.
+      "setblock 0 208 0 stone",
+      "setblock 0 209 0 iron_ore",
+      "fill -1 153 -1 1 153 1 stone",
+      "setblock 0 154 -1 chest",
+      "setblock 0 154 1 crafting_table",
+      "clear " + bot,
+      "tp " + bot + " 31.5 208 0.5 90 0",
+      ...[
+        "armor.head with iron_helmet",
+        "armor.chest with iron_chestplate",
+        "armor.legs with iron_leggings",
+        "armor.feet with iron_boots",
+        "weapon.offhand with shield",
+      ].map((slot) => "item replace entity " + bot + " " + slot),
+      ...[
+        "crafting_table",
+        "iron_ingot 32",
+        "stick 5",
+        "raw_iron 51",
+        "iron_axe",
+        "iron_hoe",
+        "iron_shovel",
+        "iron_sword",
+        "bread 12",
+        "torch 152",
+      ].map((item) => "give " + bot + " " + item),
+    ])
+      await r.command(cmd);
+    await delay(1100);
+    const now = Date.now();
+    store.writeRoom(
+      roomSchema.parse({
+        landmarks: { home, bed: { x: -1, y: 208, z: -2 } },
+        experience: initial(dimension, now),
+        repairs: [
+          {
+            dimension,
+            position: { x: 31, y: 209, z: 2 },
+            item: "bamboo_fence",
+            evidence: "blast",
+            at: now - 30000,
+          },
+        ],
+        storageMemory: [home, chest].map((position) => ({
+          position,
+          dimension,
+          at: now,
+          stock: {},
+          space: {},
+        })),
+        relay: {
+          dimension,
+          work,
+          entry: { ...work, x: -1 },
+          chest,
+          crafting_table: { ...work, z: 1 },
+          placed: ["chest", "crafting_table"],
+          visits: 1,
+          stay: { depart: now - 60000, probes: 0 },
+          cache: { at: now, stock: {} },
+        },
+      }),
+    );
+    const room = makeRoom(client, store);
+    const w = client.survey;
+    const c = w.context();
+    if (
+      c.health !== 20 ||
+      c.food !== 20 ||
+      c.position.x < 31 ||
+      w.wornArmor().length !== 4 ||
+      Object.keys(c.stock).some((item) => item.endsWith("_pickaxe")) ||
+      !w.craftingTables().some((p) => key(p) === key(bench)) ||
+      w.block(ore) !== "iron_ore" ||
+      w.block({ x: 31, y: 208, z: 2 }) !== "air" ||
+      (await held("crafting_table")) !== 1 ||
+      (await held("iron_ingot")) !== 32 ||
+      (await held("stick")) !== 5 ||
+      (await held("raw_iron")) !== 51
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    for (let i = 0; i < 7; i++) {
+      const step = room.provision(await body.observe(), () => false);
+      const op = step?.op;
+      checkpoint("workshop-pick-" + (op?.kind ?? "idle"));
+      if (!step || !op) return false;
+      if (i === 0) {
+        if (op.kind !== "move_to" || key(cell(op.position)) !== key(bench)) {
+          checkpoint("workshop-pick-missed-bench");
+          return false;
+        }
+      } else if (i === 1) {
+        if (op.kind !== "craft" || op.item !== "iron_pickaxe") return false;
+      } else if (
+        op.kind !== "equip" &&
+        op.kind !== "look" &&
+        !(op.kind === "move_to" && key(cell(op.position)) === key(ore)) &&
+        !(op.kind === "dig" && key(op.position) === key(ore))
+      )
+        return false;
+      const execution = { done: false };
+      await room.supply(
+        step,
+        async (action, _phase, _expected, confirmDig) => {
+          const result = await body.execute(
+            action,
+            undefined,
+            false,
+            confirmDig ? { confirmDig } : undefined,
+          );
+          checkpoint("workshop-pick-" + result.status);
+          execution.done = result.status === "successful";
+          return execution.done ? body.observe() : null;
+        },
+        () => true,
+      );
+      if (!execution.done) return false;
+      await delay(350);
+      if (i === 0) {
+        const p = await readServerPosition(r, bot);
+        if (Math.hypot(p.x - 1.5, p.y - 208, p.z - 0.5) > 3.1) return false;
+      }
+      if (
+        i === 1 &&
+        ((await held("iron_pickaxe")) !== 1 ||
+          (await held("iron_ingot")) !== 29 ||
+          (await held("stick")) !== 3 ||
+          (await held("crafting_table")) !== 1)
+      )
+        return false;
+      if (op.kind === "dig") {
+        await r.command(
+          "execute store success score #cut fixture run execute if block 0 209 0 air if block 0 208 0 stone if block 1 208 0 crafting_table if block 31 209 2 air if block 0 154 1 crafting_table if items entity " +
+            bot +
+            " weapon.mainhand iron_pickaxe[damage=1]",
+        );
+        return (
+          (await readScore(r, "#cut", "fixture")) === 1 &&
+          (await held("crafting_table")) === 1 &&
+          (await held("raw_iron")) >= 51
+        );
+      }
+    }
+    return false;
+  } finally {
+    store.close();
+  }
+}
+
 // Already resupplied at the surface, outside the home arrival radius.
 // The remembered underground workshop has storage and a table but no kiln.
 export async function surfaceFurnaceTrial(

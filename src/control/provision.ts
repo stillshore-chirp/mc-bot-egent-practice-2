@@ -1074,6 +1074,7 @@ export class Provisioner {
           return true;
       }
       if (
+        a.replacePickAtBench ||
         "repair" in a ||
         "loss" in a ||
         (a.surfaceFuel &&
