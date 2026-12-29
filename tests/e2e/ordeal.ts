@@ -651,6 +651,19 @@ export async function verifyOrdeal(
           true,
           "repeat",
         ),
+      "counter-distant": () =>
+        chaseTrial(
+          client,
+          body,
+          r,
+          bot,
+          owner,
+          create,
+          true,
+          "husk",
+          true,
+          "distant",
+        ),
       "pinned-miner": () => pinnedMiner(client, body, r, bot, owner, create),
       "meal-stairs": () =>
         interruptedMealTrial(client, body, r, bot, owner, create, true),
