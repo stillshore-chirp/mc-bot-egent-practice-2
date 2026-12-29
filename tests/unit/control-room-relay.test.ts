@@ -65,6 +65,76 @@ function relayWorkshop() {
   return { store, state, blocks, agent, stock, w, v, furnace, operator };
 }
 
+it.each(["grounded", "falling", "unknown", "move locked"] as const)(
+  "distinguishes shore contact from a fall above deep water (%s)",
+  async (mode) => {
+    const { store, world, blocks, agent, state } = setup();
+    // The centre is over water. The edge of the 0.6-wide body overlaps
+    // the stone bank at x=12 by just 0.013 blocks.
+    let position = { x: 11.713, y: 22, z: 0.5 };
+    for (const y of [20, 21]) blocks.set(key({ x: 11, y, z: 0 }), "water");
+    for (let x = 12; x <= 18; x++) blocks.set(key({ x, y: 21, z: 0 }), "stone");
+    const ore = { x: 18, y: 22, z: 0 };
+    blocks.set(key(ore), "iron_ore");
+    if (mode === "move locked") {
+      const s = state();
+      s.locks.push("move_to");
+      store.writeRoom(s);
+    }
+    const pick = { name: "iron_pickaxe", slot: 11, durability: 100 };
+    const stock = { iron_pickaxe: 1, iron_sword: 1, bread: 8, torch: 16 };
+    const observe = () =>
+      ({
+        ...view,
+        self: {
+          ...view.self,
+          inWater: false,
+          position,
+          inventory: [pick],
+          equipment: { hand: pick },
+        },
+      }) as unknown as PlayerBodyObservation;
+    const room = new ControlRoom(
+      store,
+      {
+        ...world,
+        ...(mode === "unknown" ? {} : { onGround: () => mode !== "falling" }),
+        context: () => ({ ...world.context(), position, stock }),
+        ironSites: () => [ore],
+        safeApproach: () => true,
+      },
+      agent,
+    );
+    const next = () => room.provision(observe(), () => false);
+    const step = next();
+    if (mode === "falling" || mode === "unknown") {
+      expect(step).toBeUndefined();
+      expect(room.upkeep?.reason).toBe("水面で着水を確認");
+      return;
+    }
+    expect(room.upkeep?.reason).not.toBe("水面で着水を確認");
+    if (mode === "move locked") {
+      expect(step?.op?.kind).not.toBe("move_to");
+      return;
+    }
+    expect(step?.op).toMatchObject({
+      kind: "move_to",
+      position: { ...ore, x: 18.5, z: 0.5 },
+    });
+    if (!step) throw Error("missing shore approach");
+    await room.supply(
+      step,
+      async (op) => {
+        expect(op.kind).toBe("move_to");
+        position = { x: 16.5, y: 22, z: 0.5 };
+        return observe();
+      },
+      () => true,
+    );
+    expect(next()?.op).toMatchObject({ kind: "dig", position: ore });
+  },
+);
+
 it.each([
   "stocked",
   "empty",
