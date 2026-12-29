@@ -61,6 +61,26 @@ python3.14 -m venv .venv
 
 `npm run preflight:local -- --server-dir <server-dir> --expected-mode survival --expected-difficulty normal` はloopback限定のserver設定とowner profile metadataをread-onlyで検査します。serverやworldを書き換えません。26.3の保存先と従来の保存先に対応し、サーバー既定値、利用者、Botの保存済みモードを別々に表示します。新しい保存先がある場合は、古いファイルで不明な値を補いません。現在のモードは接続後の観測で確認します。
 
+### 制御室の単体試験
+
+例えば栽培だけを確認するには `npx vitest run tests/unit/control-room-fields.test.ts`、競合を含めた全群は `npx vitest run tests/unit/control-room`。新しい事例は同じ判断を検査する群に加える。別ファイルにする場合も `control-room-<領域>.test.ts` とし、[共通準備](../tests/unit/control-room-fixture.ts) の `setup()` で毎回独立したストアと世界を作る。ストアは試験後に閉じる。時計の差し替えは各試験で解除する。
+
+| 判断の入口                               | tests/unit/ のファイル名（末尾の .test.ts を省略） |
+| ---------------------------------------- | -------------------------------------------------- |
+| HTTP・依頼・相談・停止・複数の仕事の競合 | [control-room](../tests/unit/control-room.test.ts) |
+| 栽培・伐採・収納・中継                   | control-room-fields、-timber、-inventory、-relay   |
+| 採掘・探索                               | control-room-ore、-diamond、-prospecting           |
+| 装備・修繕・作業場                       | control-room-equipment、-repairs、-workshop        |
+| 移動・復旧・休息                         | control-room-navigation、-recovery、-rest          |
+
+```mermaid
+flowchart LR
+    A[試験ファイルだけ変更] --> B[その群を実行]
+    C[共通準備を変更] --> D[利用する全群と競合試験]
+    E[control または minecraft の実装変更] --> F[依存先に制御室の全群を追加]
+    G[共有処理・削除・依存不明] --> H[開発試験全体]
+```
+
 ### 開発試験の再利用と再実行の記録
 
 ```mermaid

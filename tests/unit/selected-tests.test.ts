@@ -1,3 +1,4 @@
+import { globSync } from "node:fs";
 import { expect, it } from "vitest";
 import { selectTests } from "../../scripts/selected-tests.js";
 
@@ -22,6 +23,7 @@ it("widens even mixed changes on unknown, shared, deleted or security inputs", (
     "new.xyz",
     "package-lock.json",
     "src/dashboard/deleted.ts",
+    "tests/unit/control-room-deleted.test.ts",
   ]) {
     const result = selectTests(["src/dashboard/decisions.ts", path]);
     expect(result.full).toBe(true);
@@ -85,5 +87,23 @@ it("checks the architecture guide even alongside an unrelated local edit", () =>
     expect(plan.full).toBe(false);
     expect(plan.tests).toContain(guide);
     if (doc === "docs/architecture.md") expect(plan.tests).toContain(matrix);
+  }
+});
+
+it("keeps split room regressions for production edits and isolates individual tests", () => {
+  const room = globSync("tests/unit/control-room{,-*}.test.ts").sort();
+  const fixture = "tests/unit/control-room-fixture.ts";
+  expect(room).toContain("tests/unit/control-room.test.ts");
+  expect(room.length).toBeGreaterThan(1);
+  const sharedPlan = selectTests([fixture]);
+  expect(sharedPlan.full).toBe(false);
+  expect(sharedPlan.tests).toEqual(expect.arrayContaining(room));
+  const local = room.find((f) => f.startsWith("tests/unit/control-room-"));
+  if (!local) throw new Error("Missing room regression");
+  expect(selectTests([local]).tests).toEqual([local]);
+  for (const source of ["src/control/quarry.ts", "src/minecraft/timber.ts"]) {
+    const plan = selectTests([source]);
+    expect(plan.full).toBe(false);
+    expect(plan.tests).toEqual(expect.arrayContaining(room));
   }
 });

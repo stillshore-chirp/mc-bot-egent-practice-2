@@ -112,7 +112,7 @@ export function selectTests(paths: string[], all = false) {
       (sources.some((p) => p.startsWith("src/dashboard/")) &&
         f.includes("dashboard")) ||
       (sources.some((p) => /^src\/(control|minecraft)\//u.test(p)) &&
-        /\/(?:control-room|homestead|player-body|continuous-play)\.test/u.test(
+        /\/(?:control-room(?:-[^/]+)?|homestead|player-body|continuous-play)\.test/u.test(
           f,
         )),
   );
