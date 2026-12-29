@@ -422,6 +422,7 @@ export async function verifyOrdeal(
       cover: () => coverTrial(client, body, r, bot),
       "vanished-chest": () => vanishedChestTrial(body, r, bot, owner, create),
       "ready-pick": () => readyPickTrial(client, body, r, bot),
+      "torch-materials": () => readyPickTrial(client, body, r, bot, "torches"),
       "spare-pick": () => sparePickTrial(client, body, r, bot),
       "iron-depth": () => reserveFaceTrial(client, body, r, bot, true),
       "reserve-face": () => reserveFaceTrial(client, body, r, bot),

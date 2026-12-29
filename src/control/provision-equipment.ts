@@ -6,6 +6,7 @@ export function ironEquipment(
   { eligible, choose }: SupplyContext,
   {
     packed,
+    batchWork,
     finishingArmour,
     needs,
     total,
@@ -17,6 +18,7 @@ export function ironEquipment(
     wantIron,
   }: {
     packed: boolean;
+    batchWork: boolean;
     finishingArmour: boolean;
     needs: { items: string[]; count: number }[];
     total: TotalStock;
@@ -29,13 +31,14 @@ export function ironEquipment(
   },
 ): Action | undefined {
   // Torch stockpiling can spend the last furnace fuel or start a logging trip.
+  const lighting = needs.find((n) => n.items[0] === "torch");
   if (
     !packed &&
     !finishingArmour &&
-    needs.some((n) => n.items[0] === "torch") &&
+    lighting &&
     (total("charcoal") || total("coal"))
   ) {
-    const a = materials("torch", 1);
+    const a = materials("torch", batchWork ? lighting.count : 1);
     if (eligible(a)) return choose(a, "照明を補充");
   }
   for (const { item, n } of upgrades) {

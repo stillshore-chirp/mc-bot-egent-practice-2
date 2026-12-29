@@ -911,17 +911,23 @@ async function returnedPick(
   }
 }
 
-// Start after retrieving the wooden tool. No ore is exposed during preparation.
+// No ore is exposed until the missing tool or lighting order is ready.
 export async function readyPickTrial(
   client: MineflayerClient,
   body: PlayerBody,
   r: LocalRcon,
   bot: string,
+  mode: "pick" | "torches" = "pick",
 ) {
+  const lighting = mode === "torches";
+  const pick = lighting ? "iron_pickaxe" : "stone_pickaxe";
   const store = CompanionStore.open(":memory:");
   const home = { x: 0, y: 208, z: 5 };
   const count = (name: string) =>
     readInventoryCount(r, bot, name, "#ready", "fixture");
+  let opens = 0,
+    closes = 0,
+    transfers = 0;
   try {
     for (const cmd of [
       "difficulty peaceful",
@@ -929,22 +935,35 @@ export async function readyPickTrial(
       "fill -6 207 -8 6 207 7 stone",
       "setblock 0 208 5 chest",
       "setblock 1 208 4 crafting_table",
-      "item replace block 0 208 5 container.0 with cobblestone 64",
+      ...(lighting
+        ? [
+            "item replace block 0 208 5 container.0 with charcoal 64",
+            "item replace block 0 208 5 container.1 with stick 64",
+          ]
+        : ["item replace block 0 208 5 container.0 with cobblestone 64"]),
       "tp " + bot + " 0.5 208 2.5 0 18",
       "clear " + bot,
       ...[
-        "wooden_pickaxe",
-        "stone_sword",
+        lighting ? pick : "wooden_pickaxe",
+        lighting ? "iron_sword" : "stone_sword",
         "iron_shovel",
         "iron_axe",
-        "stone_hoe",
+        lighting ? "iron_hoe" : "stone_hoe",
         "bread 16",
-        "torch 64",
-        "stick 8",
+        ...(lighting
+          ? [
+              "iron_helmet",
+              "iron_chestplate",
+              "iron_leggings",
+              "iron_boots",
+              "shield",
+            ]
+          : ["torch 64", "stick 8"]),
       ].map((i) => "give " + bot + " " + i),
     ])
       await r.command(cmd);
     await delay(700);
+    // Equip for the next trip so lighting is the only initial shortage.
     store.writeRoom(roomSchema.parse({ landmarks: { home } }));
     const room = makeRoom(client, store);
     const start = await body.execute({
@@ -954,23 +973,57 @@ export async function readyPickTrial(
     if (start.status !== "successful")
       throw new SmokeError("WORLD_FIXTURE_FAILED");
     room.noteInspection(home, await body.observe());
-    await body.execute({ kind: "window_close" });
+    if ((await body.execute({ kind: "window_close" })).status !== "successful")
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    // Exclude the initial inspection from autonomous restocking costs.
+    const materials = async () => {
+      const stored = async (item: string) => {
+        await r.command(
+          `execute store result score #box fixture run data get block 0 208 5 Items[{id:"minecraft:${item}"}].count`,
+        );
+        return readScore(r, "#box", "fixture");
+      };
+      const held = await count("torch");
+      const fuel = await count("charcoal");
+      const sticks = await count("stick");
+      const fuelLeft = await stored("charcoal");
+      const sticksLeft = await stored("stick");
+      const observed = [held, fuel, sticks, fuelLeft, sticksLeft];
+      checkpoint("torch-held-box-" + observed.join("-"));
+      return { held, fuel, sticks, fuelLeft, sticksLeft };
+    };
+    if (lighting) {
+      const { held, fuel, sticks, fuelLeft, sticksLeft } = await materials();
+      if (held || fuel || sticks || fuelLeft !== 64 || sticksLeft !== 64)
+        throw new SmokeError("WORLD_FIXTURE_FAILED");
+    }
     const ore = { x: -1, y: 208, z: 5 };
     let prepared = false,
       cut = false;
-    for (let i = 0; i < 10; i++) {
+    let compared = false;
+    // Allow the old one-at-a-time behaviour to finish for comparison.
+    for (let i = 0; i < (lighting ? 106 : 10); i++) {
       room.sample();
       const step = room.provision(await body.observe(), () => false);
       const op = step?.op;
-      checkpoint("ready-pick-" + (op?.kind ?? "none"));
-      if (!step || !op || (!prepared && op.kind === "move_to")) return false;
+      if (!lighting || !op) checkpoint("ready-pick-" + (op?.kind ?? "none"));
+      if (!step || !op || (!prepared && op.kind === "move_to")) {
+        if (lighting)
+          checkpoint(
+            "torch-stop-" +
+              (op?.kind ?? "none") +
+              "-" +
+              String(client.survey.context().stock.torch ?? 0),
+          );
+        return false;
+      }
       if (op.kind === "dig") {
         if (
           !prepared ||
           op.position.x !== ore.x ||
           op.position.y !== ore.y ||
           op.position.z !== ore.z ||
-          (await body.observe()).self.equipment.hand?.name !== "stone_pickaxe"
+          (await body.observe()).self.equipment.hand?.name !== pick
         )
           return false;
         cut = true;
@@ -978,6 +1031,9 @@ export async function readyPickTrial(
       await room.supply(
         step,
         async (act, _phase, _expected, confirmDig) => {
+          if (act.kind === "open_window") opens++;
+          if (act.kind === "window_close") closes++;
+          if (act.kind === "window_transfer") transfers++;
           const target =
             act.kind === "open_window" && act.target.kind === "block"
               ? act.target.position
@@ -999,25 +1055,55 @@ export async function readyPickTrial(
             false,
             confirmDig ? { confirmDig } : undefined,
           );
-          checkpoint("ready-action-" + act.kind + "-" + result.status);
+          if (!lighting || result.status !== "successful")
+            checkpoint("ready-action-" + act.kind + "-" + result.status);
+          if (lighting && result.status !== "successful")
+            throw new SmokeError("SERVER_READBACK_MISMATCH");
           return result.status === "successful" ? body.observe() : null;
         },
         () => true,
       );
-      await delay(450);
-      if (!prepared && (await count("stone_pickaxe")) === 1) {
-        await r.command(
-          "execute store result score #box fixture run data get block 0 208 5 Items[0].count",
-        );
-        if (
-          (await readScore(r, "#box", "fixture")) !== 61 ||
-          (await count("stick")) !== 6 ||
-          (await count("wooden_pickaxe")) !== 1 ||
-          (await count("raw_iron")) !== 0
-        )
-          return false;
+      await delay(lighting && !prepared ? 120 : 450);
+      if (!prepared) {
+        if (lighting) {
+          const torches = client.survey.context().stock.torch ?? 0;
+          if (!compared && torches >= 24) {
+            checkpoint(
+              "torch-first-" +
+                [await count("torch"), opens, closes, transfers].join("-"),
+            );
+            compared = true;
+          }
+          if (torches < 128) continue;
+          const { held, fuel, sticks, fuelLeft, sticksLeft } =
+            await materials();
+          const order = roomSchema.parse(store.readRoom()).expedition;
+          if (
+            held !== 128 ||
+            fuel ||
+            sticks ||
+            fuelLeft !== 32 ||
+            sticksLeft !== 32 ||
+            order?.made !== 128 ||
+            !order.finished ||
+            (await count("raw_iron")) !== 0
+          )
+            return false;
+        } else {
+          if ((await count("stone_pickaxe")) !== 1) continue;
+          await r.command(
+            "execute store result score #box fixture run data get block 0 208 5 Items[0].count",
+          );
+          if (
+            (await readScore(r, "#box", "fixture")) !== 61 ||
+            (await count("stick")) !== 6 ||
+            (await count("wooden_pickaxe")) !== 1 ||
+            (await count("raw_iron")) !== 0
+          )
+            return false;
+          checkpoint("ready-pick-crafted");
+        }
         prepared = true;
-        checkpoint("ready-pick-crafted");
         await r.command("setblock -1 208 5 iron_ore");
         await delay(350);
       }
@@ -1028,12 +1114,17 @@ export async function readyPickTrial(
         checkpoint("ready-pick-ore");
         return (
           (await readScore(r, "#exposed", "fixture")) === 1 &&
-          (await count("stone_pickaxe")) === 1
+          (await count(pick)) === 1 &&
+          (!lighting || (opens === 2 && closes === 2 && transfers === 2))
         );
       }
     }
     return false;
   } finally {
+    if (lighting)
+      checkpoint(
+        "torch-open-close-transfer-" + [opens, closes, transfers].join("-"),
+      );
     store.close();
   }
 }

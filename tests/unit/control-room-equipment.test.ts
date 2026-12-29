@@ -1375,3 +1375,148 @@ it.each([
       expect(next.op.item).not.toMatch(/^(?:wooden|stone)_/u);
   }
 });
+
+function lightingPlan() {
+  const { store, world, agent, blocks, state, add } = setup();
+  blocks.set(key(target), "chest");
+  const registry = minecraftData("1.21.11");
+  const survey = new Survey(() => ({ registry }) as unknown as Bot, "test");
+  const stock: Record<string, number> = {
+    bread: 8,
+    stone_pickaxe: 1,
+    stone_sword: 1,
+    stone_axe: 1,
+  };
+  const chest: Record<string, number> = { charcoal: 64, stick: 64 };
+  const w = {
+    ...world,
+    context: () => ({ ...world.context(), stock }),
+    baseChests: () => [target],
+    recipe: survey.recipe.bind(survey),
+  };
+  let room: ControlRoom;
+  function next(made = 0, withdrawn = 0, slots = 0) {
+    const s = state();
+    s.landmarks = { home: origin };
+    s.storageMemory = [
+      {
+        dimension: "overworld",
+        position: target,
+        at: Date.now(),
+        stock: chest,
+        space: {},
+      },
+    ];
+    prepare(s, { ...w.context(), stock: {} }, Date.now());
+    if (!s.expedition) throw Error();
+    Object.assign(s.expedition, { made, withdrawn });
+    store.writeRoom(s);
+    const inventory = Array.from({ length: slots }, (_, i) => ({
+      slot: i + 9,
+      name: "saddle",
+      count: 1,
+    }));
+    const observed = {
+      ...view,
+      self: { ...view.self, inventory },
+    } as unknown as PlayerBodyObservation;
+    room = new ControlRoom(store, w, agent);
+    return room.provision(observed, () => false);
+  }
+  return { next, stock, chest, add, active: () => room, state };
+}
+it("takes enough ingredients for the outstanding torch order and resumes after interruption", () => {
+  const { next, stock, chest } = lightingPlan();
+  expect(next()?.take).toEqual({ item: "charcoal", count: 32 });
+  stock.charcoal = 32;
+  chest.charcoal = 32;
+  expect(next()?.take).toEqual({ item: "stick", count: 32 });
+  stock.stick = 32;
+  expect(next()?.op).toMatchObject({ kind: "craft", item: "torch", count: 4 });
+  stock.charcoal = 1;
+  stock.stick = 2;
+  expect(next(100, 23)?.take).toEqual({ item: "charcoal", count: 1 });
+  stock.charcoal = 2;
+  expect(next(100, 23)?.op).toMatchObject({ kind: "craft", item: "torch" });
+});
+it("crafts the available part without waiting for a full fuel or handle supply", () => {
+  const { next, stock, chest } = lightingPlan();
+  chest.charcoal = 3;
+  expect(next()?.take).toEqual({ item: "charcoal", count: 3 });
+  stock.charcoal = 3;
+  delete chest.charcoal;
+  expect(next()?.take).toEqual({ item: "stick", count: 3 });
+  stock.stick = 1;
+  delete chest.stick;
+  expect(next()?.op).toMatchObject({ kind: "craft", item: "torch", count: 4 });
+});
+it("does not count reserved sticks or expand a withdrawal in a tight pack", async () => {
+  const { next, stock, add } = lightingPlan();
+  await add(
+    { kind: "supply", item: "stick", count: 4 },
+    { when: "at", time: Date.now() + 60000 },
+  );
+  stock.charcoal = 32;
+  stock.stick = 6;
+  expect(next()?.take).toEqual({ item: "stick", count: 30 });
+  expect(next(0, 0, 34)?.op).toMatchObject({ kind: "craft", item: "torch" });
+  stock.stick = 4;
+  expect(next(0, 0, 34)?.take).toEqual({ item: "stick", count: 1 });
+});
+
+it("limits a transfer to the observed contents and replans from the actual withdrawal", async () => {
+  const { next, stock, active, state } = lightingPlan();
+  const step = next();
+  if (!step) throw Error();
+  expect(step.take).toEqual({ item: "charcoal", count: 32 });
+  let left = 3;
+  await active().supply(
+    step,
+    async (op) => {
+      if (op.kind === "window_close") return view;
+      if (op.kind === "window_transfer") {
+        expect(op).toMatchObject({
+          item: "charcoal",
+          count: 3,
+          direction: "window_to_inventory",
+        });
+        stock.charcoal = op.count;
+        left -= op.count;
+      }
+      return {
+        ...view,
+        window: {
+          id: 1,
+          type: "minecraft:generic_9x3",
+          inventoryStart: 27,
+          inventoryEnd: 63,
+          selectedItem: null,
+          slots: Array.from({ length: 63 }, (_, i) =>
+            i === 0 && left
+              ? { name: "charcoal", count: left }
+              : i === 1
+                ? { name: "stick", count: 64 }
+                : null,
+          ),
+        },
+      } as unknown as PlayerBodyObservation;
+    },
+    () => true,
+  );
+  expect(left).toBe(0);
+  expect(state().expedition).toMatchObject({ made: 0, withdrawn: 0 });
+  expect(active().provision(view, () => false)?.take).toEqual({
+    item: "stick",
+    count: 3,
+  });
+});
+it("uses available coal and falls back to making sticks without requiring a full stack", () => {
+  const { stock, chest, next } = lightingPlan();
+  delete chest.charcoal;
+  chest.coal = 16;
+  expect(next()?.take).toEqual({ item: "coal", count: 16 });
+  stock.coal = 1;
+  stock.oak_planks = 2;
+  delete chest.stick;
+  expect(next()?.op).toMatchObject({ kind: "craft", item: "stick" });
+});

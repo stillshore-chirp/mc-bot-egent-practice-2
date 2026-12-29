@@ -3536,6 +3536,7 @@ export class Provisioner {
       );
     const ironEquipmentAction = ironEquipment(context, {
       packed,
+      batchWork,
       finishingArmour,
       needs,
       total,
