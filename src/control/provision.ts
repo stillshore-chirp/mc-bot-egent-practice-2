@@ -5131,7 +5131,17 @@ export class Provisioner {
     }
     if (this.oreArrival && (op.kind === "look" || op.kind === "dig")) {
       delete this.oreArrival.recheck;
-      delete this.oreArrival.surveyed;
+      // Retain the original sighting and deadline only for a confirmed
+      // opening. Never use it to authorize a blind cut of the ore.
+      if (
+        ok &&
+        op.kind === "dig" &&
+        a.oreScreen &&
+        a.remainingScreen &&
+        /^(air|cave_air|void_air)$/u.test(w.block(op.position) ?? "")
+      )
+        this.oreArrival.remainingScreen = a.remainingScreen;
+      else delete this.oreArrival.surveyed;
     }
     if (
       this.oreArrival &&

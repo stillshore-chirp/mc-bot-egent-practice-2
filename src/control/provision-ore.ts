@@ -33,13 +33,14 @@ export interface OreArrival {
   dimension: string;
   recheck?: string;
   surveyed?: string;
+  remainingScreen?: number;
 }
 
 const axes = ["x", "y", "z"] as const;
 
 // Inspect each cell between the eye and the near face of the ore. Sampling
 // only at fixed intervals can skip a second rock at a corner.
-function clearBehind(w: World, eye: Point, face: Point, rock: Point) {
+function screens(w: World, eye: Point, face: Point) {
   const cuts = [0, 1];
   for (const axis of axes) {
     const a = eye[axis],
@@ -48,18 +49,44 @@ function clearBehind(w: World, eye: Point, face: Point, rock: Point) {
       cuts.push((n - a) / (b - a));
   }
   cuts.sort((a, b) => a - b);
-  return cuts.every((t, i) => {
+  const rocks: Point[] = [];
+  cuts.forEach((t, i) => {
     const next = cuts[i + 1];
-    if (next === undefined || t === next) return true;
+    if (next === undefined || t === next) return;
     const mid = (t + next) / 2;
     const at = (axis: keyof Point) =>
       Math.floor(eye[axis] + (face[axis] - eye[axis]) * mid);
     const p = { x: at("x"), y: at("y"), z: at("z") };
-    return (
-      key(p) === key(rock) ||
-      /^(air|cave_air|void_air)$/u.test(w.block(p) ?? "")
-    );
+    if (!/^(air|cave_air|void_air)$/u.test(w.block(p) ?? "")) rocks.push(p);
   });
+  return rocks;
+}
+
+function safeScreen(w: World, s: SupplyContext["s"], c: Context, rock: Point) {
+  if (
+    !/^(stone|granite|andesite|diorite|deepslate|tuff)$/u.test(
+      w.block(rock) ?? "",
+    ) ||
+    !allowed({ kind: "dig", position: rock }, s, c.dimension) ||
+    protectedWall(s, c.dimension, rock) ||
+    supportsPlayer(w, c, s, rock)
+  )
+    return false;
+  for (const side of axes)
+    for (const d of [-1, 1]) {
+      const block = w.block({ ...rock, [side]: rock[side] + d });
+      if (
+        !block ||
+        /^(lava|water|bubble_column)$/u.test(block) ||
+        (side === "y" &&
+          d === 1 &&
+          /^(gravel|sand|red_sand|.*_concrete_powder|suspicious_gravel|suspicious_sand)$/u.test(
+            block,
+          ))
+      )
+        return false;
+    }
+  return true;
 }
 
 function uncoverIron(
@@ -71,67 +98,71 @@ function uncoverIron(
   if (threatened || !pick?.durability || (harvestPicks[pick.name] ?? 0) < 2)
     return;
   const center = offset(ore, 0.5, 0.5, 0.5);
+  const eye = offset(c.position, 0, 1.62, 0);
+  let best: Action | undefined;
+  let limit = arrival.remainingScreen ?? Infinity;
   for (const axis of axes) {
-    const sign = Math.sign(
-      c.position[axis] + (axis === "y" ? 1.62 : 0) - center[axis],
-    );
+    const sign = Math.sign(eye[axis] - center[axis]);
     if (!sign) continue;
-    const rock = { ...ore, [axis]: ore[axis] + sign };
-    const name = w.block(rock);
+    const face = { ...center, [axis]: center[axis] + sign * 0.5 };
+    if ((eye[axis] - face[axis]) * sign <= 0 || range(eye, face) > 4.5)
+      continue;
+    const path = screens(w, eye, face);
+    const rock = path[0];
+    const last = path.at(-1);
     if (
-      !name ||
-      !/^(stone|granite|andesite|diorite|deepslate|tuff)$/u.test(name)
+      !rock ||
+      !last ||
+      path.length > limit ||
+      key(last) !== key({ ...ore, [axis]: ore[axis] + sign })
     )
       continue;
-    const face = { ...center, [axis]: center[axis] + sign * 0.5 };
-    const op = { kind: "dig", position: rock } as const;
+    const name = w.block(rock);
+    if (!name) continue;
     const oreScreen = () => {
       const fresh = w.context();
-      const eye = offset(fresh.position, 0, 1.62, 0);
+      const from = offset(fresh.position, 0, 1.62, 0);
       if (
         !arrival.surveyed ||
         Date.now() >= arrival.until ||
         fresh.dimension !== arrival.dimension ||
         !fresh.stock[pick.name] ||
-        (eye[axis] - face[axis]) * sign <= 0 ||
-        range(eye, face) > 4.5 ||
+        (from[axis] - face[axis]) * sign <= 0 ||
+        range(from, face) > 4.5 ||
         w.block(ore) !== arrival.surveyed ||
         w.block(rock) !== name ||
-        !w.visibleFloor?.(offset(rock)) ||
-        !clearBehind(w, eye, face, rock)
+        !allowed({ kind: "dig", position: ore }, s, fresh.dimension) ||
+        protectedWall(s, fresh.dimension, ore) ||
+        supportsPlayer(w, fresh, s, ore) ||
+        !w.visibleFloor?.(offset(rock))
       )
         return false;
-      for (const position of [rock, ore])
-        if (
-          !allowed({ kind: "dig", position }, s, fresh.dimension) ||
-          protectedWall(s, fresh.dimension, position) ||
-          supportsPlayer(w, fresh, s, position)
+      const current = screens(w, from, face);
+      return (
+        current.length === path.length &&
+        current.every(
+          (p, i) =>
+            path[i] !== undefined &&
+            key(p) === key(path[i]) &&
+            safeScreen(w, s, fresh, p),
         )
-          return false;
-      for (const side of axes)
-        for (const d of [-1, 1]) {
-          const block = w.block({ ...rock, [side]: rock[side] + d });
-          if (
-            !block ||
-            /^(lava|water|bubble_column)$/u.test(block) ||
-            (side === "y" &&
-              d === 1 &&
-              /^(gravel|sand|red_sand|.*_concrete_powder|suspicious_gravel|suspicious_sand)$/u.test(
-                block,
-              ))
-          )
-            return false;
-        }
-      return true;
+      );
     };
     const step = {
       phase: "鉄鉱石の手前の岩を取り除く",
-      op,
+      op: { kind: "dig", position: rock } as const,
       expectedBlock: name,
       oreScreen,
+      remainingScreen: path.length - 1,
     };
-    if (oreScreen() && eligible(step)) return step;
+    if (oreScreen() && eligible(step)) {
+      best = step;
+      // Prefer the shortest viable ray. Each cut must shorten it.
+      limit = path.length - 1;
+      if (!limit) break;
+    }
   }
+  return best;
 }
 
 // The last approach stopped in reach but lost the iron behind a corner.

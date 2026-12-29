@@ -37,6 +37,7 @@ export const cases = [
   "return-batch",
   "iron-arrival",
   "ore-screen",
+  "ore-corner",
   "reserve-face",
   "low-face",
   "reserve-scan",
