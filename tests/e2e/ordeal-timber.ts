@@ -8,7 +8,10 @@ import { setTimeout as delay } from "node:timers/promises";
 import { key, type Point } from "../../src/minecraft/survey.js";
 import { roomSchema } from "../../src/control/model.js";
 import type { MineflayerClient } from "../../src/minecraft/mineflayer-client.js";
-import type { PlayerBody } from "../../src/minecraft/player-body.js";
+import type {
+  PlayerBody,
+  PlayerItemCollectionOutcome,
+} from "../../src/minecraft/player-body.js";
 import { CompanionStore } from "../../src/player/store.js";
 import type { LocalRcon } from "./local-rcon.js";
 import {
@@ -310,6 +313,35 @@ export async function hungryTimberTrial(
   }
 }
 
+// An inventory increase alone cannot confirm collection of the selected
+// entity. Keep the failure even when the server already has the log.
+export async function failTimberPickup(
+  outcome: PlayerItemCollectionOutcome | undefined,
+  count: () => Promise<number>,
+  stage = checkpoint,
+): Promise<never> {
+  const reason = {
+    entity_removed: "gone",
+    target_unobservable: "unseen",
+    invalid_target: "invalid",
+    path_failed: "path",
+    pickup_out_of_range: "range",
+    deadline_expired: "timeout",
+    collected: "event",
+  } satisfies Record<PlayerItemCollectionOutcome, string>;
+  const logs = await count().catch(() => undefined);
+  const stock =
+    logs === undefined
+      ? "unread"
+      : logs === 0
+        ? "none"
+        : logs === 1
+          ? "one"
+          : "many";
+  stage("pickup-" + (outcome ? reason[outcome] : "unknown") + "-" + stock);
+  throw new SmokeError("ITEM_COLLECTION_NOT_CONFIRMED");
+}
+
 // Cross the workshop recheck boundary while the main expedition is paused.
 // Seed the completed return only. Movement, the next choice and the cut
 // use the same controller and player throughout.
@@ -468,6 +500,13 @@ export async function localTimberTrial(
             ...(guard ? { confirmDig: guard } : {}),
             ...(water ? { timberWater: water } : {}),
           });
+          if (
+            result.status !== "successful" &&
+            operation.kind === "collect_item"
+          )
+            return failTimberPickup(result.itemCollectionOutcome, () =>
+              readInventoryCount(r, bot, "birch_log", "#logs", "fixture"),
+            );
           if (result.status !== "successful")
             throw new SmokeError("MOVE_NOT_CONFIRMED");
           return body.observe();

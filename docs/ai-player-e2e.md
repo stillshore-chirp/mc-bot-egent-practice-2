@@ -565,6 +565,8 @@ flowchart TD
 
 連続時は同じ接続とサーバーを維持する。各関数が指定する区画・持ち物・記憶だけを準備し直す。全場面のDBや在庫が同一とは限らない。診断専用の繰り返し初期化は diamond だけに適用する。共通準備、呼出元、新規ファイルの変更は連続試験の対象。独立性を確認した関数本体だけを[入力の対応表](../scripts/behavior-inputs.ts)に登録する。
 
+近距離の採木で回収に失敗した場合は `ITEM_COLLECTION_NOT_CONFIRMED` と `pickup-理由-所持` を照合する。末尾はサーバー上のシラカバの原木が0個なら none、1個なら one、複数なら many、照合不能なら unread。例えば pickup-gone-one は対象の消失と原木1個の所持を示す。対象の回収を確認できないため合格にはしない。
+
 ### 実行方法と判定
 
 上記の直接接続用Paper 1.21.11と同様に `COMPANION_SMOKE_SERVER_JAR`、`COMPANION_SMOKE_EULA_FILE`、必要に応じて `COMPANION_SMOKE_MOJANG_JAR` を指定し、[変更範囲の判定](ai-governance/15-behavior-evidence.md)に従って `npm run verify` を実行します。親の統合時は `npm run test:behavior` を使います。専用の一時環境だけを使用します。起動中の通常ワールドに試験操作を送ることはありません。
