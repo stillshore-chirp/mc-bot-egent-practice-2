@@ -455,6 +455,8 @@ export async function verifyOrdeal(
       "raised-yard": () => raisedTrial(client, body, r, bot, true, true),
       "mine-exit": () => resumeOutsideTrial(client, body, r, bot, "mine"),
       "signed-exit": () => resumeOutsideTrial(client, body, r, bot, "signed"),
+      "interrupted-exit": () =>
+        resumeOutsideTrial(client, body, r, bot, "interrupted"),
       "resume-outside": () => resumeOutsideTrial(client, body, r, bot),
       "survey-door": () => surveyDoorTrial(client, body, r, bot),
       "raised-button": () => raisedTrial(client, body, r, bot, false, true),

@@ -4,6 +4,7 @@ import type { Bot } from "mineflayer";
 import { Survey } from "../../src/minecraft/survey.js";
 import { randomUUID } from "node:crypto";
 import { it, expect, vi, onTestFinished } from "vitest";
+import { workshopExit } from "../../src/control/workshop-access.js";
 import { Prospect } from "../../src/control/prospect.js";
 import { ControlRoom } from "../../src/control/room.js";
 import { key, type Point } from "../../src/minecraft/survey.js";
@@ -1081,6 +1082,108 @@ it.each([
     }
   },
 );
+
+function interruptedDescent() {
+  const { world, blocks, state } = setup();
+  const trip = new Prospect();
+  const home = { x: 0, y: 80, z: 4 };
+  const room = { ...state(), landmarks: { home } };
+  const c = {
+    ...world.context(),
+    stock: { stone_pickaxe: 1, bread: 8, torch: 40 },
+    position: { x: 0.5, y: 80, z: -0.5 },
+  };
+  const w = { ...world, blockLight: () => 10, safeApproach: () => true };
+  const put = (z: number, y: number, name: string, x = 0) =>
+    blocks.set(key({ x, y, z }), name);
+  for (let z = -1; z <= 4; z++) put(z, 79, "oak_planks");
+  put(4, 80, "chest");
+  put(0, 80, "iron_door");
+  put(0, 81, "iron_door");
+  put(1, 81, "stone_button", 1);
+  put(-1, 81, "stone_button", -1);
+  const memory = initialExperience(c.dimension, Date.now());
+  memory.alarm = "無収穫の調査が継続";
+  memory.depart = Date.now();
+  const history = [{ ...home, x: 24 }];
+  const plan = () =>
+    trip.plan(
+      w,
+      c,
+      home,
+      () => false,
+      history,
+      undefined,
+      true,
+      memory,
+      undefined,
+      undefined,
+      () => workshopExit(room, w, c),
+    );
+
+  // Each new section becomes visible only after reaching the previous one.
+  let z = -1;
+  let y = home.y;
+  for (const level of [72, 69, 66]) {
+    for (let i = 0; i < 2; i++) put(--z, y - 1, "stone");
+    while (y > level) {
+      y--;
+      put(--z, y - 1, "stone");
+    }
+    put(z, y, "torch");
+    const leg = plan();
+    if (!leg || !("survey" in leg)) throw Error("missing stair approach");
+    expect(leg.survey).toEqual({ x: 0, y: level, z });
+    expect(leg.returning).toBe(false);
+    trip.recordResult(leg, true, history);
+    c.position = leg.survey;
+  }
+  const visits = history.map((p) => ({ ...p }));
+  expect(visits.map((p) => p.y)).toEqual([80, 72, 69, 66]);
+  expect(trip.onDescent).toBe(true);
+
+  return { c, history, visits, plan, trip, blocks };
+}
+
+it("keeps the visited stair legs when another task ends partway back up the mine", () => {
+  const { c, history, visits, plan, trip } = interruptedDescent();
+  const middle = visits.at(-2);
+  if (!middle) throw Error("missing middle landing");
+  c.position = middle;
+  expect(plan()).toMatchObject({ returning: true });
+  expect(trip.onDescent).toBe(true);
+  expect(history).toEqual(visits);
+});
+
+it.each(["outside", "missing inside button"])(
+  "retains the current descent without a usable exit from inside the workshop (%s)",
+  (mode) => {
+    const { c, history, visits, plan, trip, blocks } = interruptedDescent();
+    c.position = { x: 0.5, y: 80, z: mode === "outside" ? -0.5 : 1.5 };
+    if (mode === "missing inside button")
+      blocks.delete(key({ x: 1, y: 81, z: 1 }));
+    expect(plan()).toBeUndefined();
+    expect(trip.onDescent).toBe(true);
+    expect(history).toEqual(visits);
+  },
+);
+
+it("starts another lit descent after a supply trip home without recording a survey return", () => {
+  const { c, history, visits, plan } = interruptedDescent();
+  // A different task brought us inside. No survey return or restart occurred.
+  c.position = { x: 0.5, y: 80, z: 2.5 };
+  expect(plan()).toMatchObject({ workshopDoor: { cross: false } });
+  c.position = { x: 0.5, y: 80, z: 1.5 };
+  expect(plan()).toMatchObject({ workshopDoor: { cross: true } });
+  expect(history).toEqual(visits);
+  c.position = { x: 0.5, y: 80, z: -0.5 };
+  const resumed = plan();
+  expect(resumed).toMatchObject({ survey: visits.at(-1), returning: false });
+  expect(resumed && "stairSteps" in resumed && resumed.stairSteps).toBeTypeOf(
+    "number",
+  );
+  expect(history).toEqual(visits);
+});
 
 it.each([
   "lower",

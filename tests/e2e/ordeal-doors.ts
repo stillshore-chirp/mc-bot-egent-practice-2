@@ -321,9 +321,14 @@ export async function resumeOutsideTrial(
   body: PlayerBody,
   r: LocalRcon,
   bot: string,
-  mode: "mine" | "signed" | "pause" = "pause",
+  mode: "mine" | "signed" | "pause" | "interrupted" = "pause",
 ) {
   const mine = mode !== "pause";
+  const interrupted = mode === "interrupted";
+  const signed = mode === "signed" || interrupted;
+  // Leave a fresh working face beyond the visited treads.
+  const depth = interrupted ? 25 : 19;
+  const bottom = 209 - depth;
   const labels = async () => {
     for (const y of [208, 209]) {
       await r.command(
@@ -385,7 +390,7 @@ export async function resumeOutsideTrial(
       ].map((item) => "give " + bot + " " + item),
     ])
       await r.command(cmd);
-    if (mode === "signed") {
+    if (signed) {
       // The only adjacent approach to the stacked store has a label
       // at both foot and head height. A route around it cannot seed the room.
       for (const y of [208, 209]) {
@@ -398,12 +403,14 @@ export async function resumeOutsideTrial(
       await labels();
     }
     if (mine) {
-      for (let i = 2; i <= 19; i++) {
+      for (let i = 2; i <= depth; i++) {
         const y = 209 - i;
         await r.command(`fill -1 ${y - 3} ${-i} 1 ${y - 1} ${-i} stone`);
         if ((i - 1) % 6 === 0) await r.command(`setblock 0 ${y} ${-i} torch`);
       }
-      await r.command("fill -2 185 -25 2 194 -20 stone");
+      await r.command(
+        `fill -2 ${bottom - 5} ${-depth - 6} 2 ${bottom + 4} ${-depth - 1} stone`,
+      );
       await r.command("tp " + bot + " 0.5 208 3.5 180 0");
       await r.command(
         "item replace entity " + bot + " weapon.mainhand with iron_pickaxe",
@@ -439,6 +446,111 @@ export async function resumeOutsideTrial(
     };
     if (mine) {
       const visits = () => roomSchema.parse(store.readRoom()).prospect;
+      if (interrupted) {
+        for (const cross of [false, true]) {
+          const step = await next();
+          checkpoint("interrupted-start-" + (step?.op?.kind ?? "idle"));
+          if (step?.workshopDoor?.cross !== cross || "survey" in step)
+            return false;
+          await walk(step);
+          await delay(500);
+          const at = cell(await readServerPosition(r, bot));
+          if (at.x !== 0 || at.z !== (cross ? -1 : 1)) return false;
+        }
+        // Supply the interrupted itinerary only. The same live room must
+        // record each real arrival and later choose its own way out again.
+        const treads = [200, 197, 192].map((y) => ({ x: 0, y, z: y - 209 }));
+        let previous = 208;
+        for (const survey of treads) {
+          await walk({
+            phase: "survey",
+            survey,
+            returning: false,
+            stairSteps: previous - survey.y,
+            op: {
+              kind: "move_to",
+              position: { x: 0.5, y: survey.y, z: survey.z + 0.5 },
+              range: 0.45,
+            },
+          });
+          await delay(350);
+          const at = cell(await readServerPosition(r, bot));
+          checkpoint("interrupted-tread-" + String(at.y));
+          if (key(at) !== key(survey)) return false;
+          previous = at.y;
+        }
+        const retained = () =>
+          visits().slice(-3).map(key).join(";") === treads.map(key).join(";");
+        if (!retained()) return false;
+        await r.command("give " + bot + " oak_log 1");
+        await r.command("give " + bot + " oak_planks 4");
+        await r.command("setblock 2 208 3 crafting_table");
+        checkpoint("interrupted-supply");
+        // A supply errand uses the workshop entrance without completing
+        // the iron survey. Never mark these movements as survey returns.
+        for (const cross of [false, true]) {
+          const step = workshopAccess(
+            roomSchema.parse(store.readRoom()),
+            client.survey,
+            client.survey.context(),
+            { kind: "move_to", position: home, range: 2 },
+          );
+          checkpoint(
+            "interrupted-back-" +
+              (step?.workshopDoor.cross ? "cross" : step ? "approach" : "none"),
+          );
+          if (step?.workshopDoor.cross !== cross) return false;
+          await walk(step);
+          await delay(500);
+          const at = cell(await readServerPosition(r, bot));
+          if (at.x !== 0 || at.z !== (cross ? 1 : -1)) return false;
+        }
+        await walk({
+          phase: "workshop",
+          op: {
+            kind: "move_to",
+            position: { x: 0.5, y: 208, z: 3.5 },
+            range: 0.45,
+          },
+        });
+        await delay(350);
+        if (key(cell(await readServerPosition(r, bot))) !== "0,208,3")
+          return false;
+        const count = (item: string) =>
+          readInventoryCount(r, bot, item, "#errand", "fixture");
+        if (
+          (await count("oak_log")) !== 1 ||
+          (await count("oak_planks")) !== 4 ||
+          (await count("chest")) !== 0
+        )
+          return false;
+        for (const item of ["oak_planks", "chest"]) {
+          await room.supply(
+            {
+              phase: "workshop",
+              op: { kind: "craft", item, count: 1 },
+            },
+            async (op) => {
+              const result = await body.execute(op);
+              checkpoint("interrupted-craft-" + item + "-" + result.status);
+              if (result.status !== "successful")
+                throw new SmokeError("CRAFT_NOT_CONFIRMED");
+              await delay(500);
+              return body.observe();
+            },
+            () => true,
+          );
+        }
+        if (
+          (await count("chest")) !== 1 ||
+          (await count("oak_log")) !== 0 ||
+          (await count("oak_planks")) !== 0 ||
+          !retained()
+        )
+          return false;
+        checkpoint("interrupted-workshop");
+        await labels();
+      }
       const before = visits().length;
       for (const cross of [false, true]) {
         const step = await next();
@@ -479,16 +591,16 @@ export async function resumeOutsideTrial(
         !down ||
         !("stairSteps" in down) ||
         down.returning ||
-        down.survey.y !== 190
+        down.survey.y !== bottom
       )
         return false;
       const at = await walk(down);
       checkpoint("mine-exit-depth-" + String(at.y));
       if (
-        at.y !== 190 ||
-        at.z !== -19 ||
+        at.y !== bottom ||
+        at.z !== -depth ||
         visits().length !== before + 1 ||
-        visits().at(-1)?.y !== 190
+        visits().at(-1)?.y !== bottom
       )
         return false;
       await delay(550);
@@ -515,7 +627,8 @@ export async function resumeOutsideTrial(
         return false;
       }
       const p = cut.op.position;
-      if (p.z !== -20 || client.survey.block(p) !== "stone") return false;
+      if (p.z !== -depth - 1 || client.survey.block(p) !== "stone")
+        return false;
       const evidence = { dug: false };
       await room.supply(
         cut,
@@ -547,7 +660,7 @@ export async function resumeOutsideTrial(
           "-" +
           (follow?.op?.kind ?? "none"),
       );
-      if (mode === "signed") await labels();
+      if (signed) await labels();
       return evidence.dug && intact === 1 && !!follow?.op && !follow.returning;
     }
     // Initialize a real prospect, then exercise a completed return through
@@ -666,7 +779,8 @@ export async function resumeOutsideTrial(
     store.close();
     await r.command("clear " + bot);
     await r.command("tp " + bot + " 0.5 70 0.5");
-    if (mine) await r.command("fill -2 185 -25 2 208 -2 air");
+    if (mine)
+      await r.command(`fill -2 ${bottom - 5} ${-depth - 6} 2 208 -2 air`);
     await r.command("fill -34 207 -35 34 211 6 air");
   }
 }

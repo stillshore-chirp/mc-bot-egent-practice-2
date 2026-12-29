@@ -542,15 +542,33 @@ export class Prospect {
       checks?.reject("探索", "拠点が未確定");
       return;
     }
+    if (Date.now() < this.next) {
+      checks?.reject("探索", "探索の再開待ち", this.next);
+      return;
+    }
+    // A supply run can return us to the workshop without a survey
+    // return. The old mine landing is no longer our current approach.
+    // Require a confirmed underground leg and the actual inside of the
+    // workshop, not proximity to its chest on the far side of a wall.
+    const interrupted =
+      seekIron &&
+      !this.homebound &&
+      this.attempts.at(-1)?.stairSteps &&
+      this.wallStop &&
+      home.y - this.wallStop.y >= 8 &&
+      Math.abs(c.position.y - home.y) <= 2
+        ? exit?.()
+        : undefined;
+    if (interrupted) {
+      this.clearApproach();
+      this.nextDescent = 0;
+      checks?.add("探索", "別の調達から作業場に帰着・下り道を再確認");
+    }
     const switchRoute =
       seekIron && !!experience?.alarm && experience.until <= Date.now();
     // Reuse the lit approach only to reach a different working face.
     const approachHistory = switchRoute ? this.attempts : recent;
     const spent = (q: Point) => deferred(experience, "surface", q);
-    if (Date.now() < this.next) {
-      checks?.reject("探索", "探索の再開待ち", this.next);
-      return;
-    }
     if (this.misses)
       checks?.add(
         "探索",
@@ -775,7 +793,10 @@ export class Prospect {
         // An enclosed workshop is not evidence that the mine is gone.
         // Probe the far side only on departure. Return just the door step:
         // the actual position after crossing must earn its own survey leg.
-        const gate = !this.attempts.length && !deep ? exit?.() : undefined;
+        const gate =
+          !this.attempts.length && !deep
+            ? (interrupted ?? exit?.())
+            : undefined;
         if (
           gate &&
           markedDescent(
@@ -1542,18 +1563,21 @@ export class Prospect {
   get resumeAt() {
     return this.next;
   }
-  private pause() {
+  private clearApproach() {
     this.faceStops = 0;
     this.branch = undefined;
     this.samples = 0;
     this.wallStop = undefined;
     this.homebound = false;
-    const empty = this.misses > 0 && this.misses === this.attempts.length;
     this.attempts = [];
     this.opening = undefined;
     this.misses = 0;
     this.inspections = 0;
     this.missedInspection = undefined;
+  }
+  private pause() {
+    const empty = this.misses > 0 && this.misses === this.attempts.length;
+    this.clearApproach();
     this.excluded = [];
     this.retryDescent = false;
     this.next = Date.now() + (empty ? 60000 : 180000);
