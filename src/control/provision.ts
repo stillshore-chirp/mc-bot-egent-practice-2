@@ -1686,7 +1686,7 @@ export class Provisioner {
           ? undefined
           : stores.makeRoom(c, unreserved, slots, purpose, v)) ??
         (purpose === "passing" && !front
-          ? stores.stowPassing(c, unreserved)
+          ? stores.stowPassing(c, unreserved, v)
           : undefined);
       if (eligible(space)) return space;
     };
@@ -2817,7 +2817,7 @@ export class Provisioner {
     );
     // Use a known box in reach. Keep the existing pressure threshold for
     // equipment and only move cargo that frees a slot at normal pressure.
-    const nearbyCargo = tight && !front ? passingCargo(c.stock, free) : [];
+    const nearbyCargo = tight && !front ? passingCargo(c.stock, free, v) : [];
     if (
       !miningJob &&
       (used >= 35 || nearbyCargo.length) &&

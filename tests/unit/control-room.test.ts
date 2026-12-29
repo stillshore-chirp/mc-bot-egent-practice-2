@@ -2374,9 +2374,18 @@ it.each([
   },
 );
 
-describe.each(["dirt", "egg", "string"] as const)("nearby cargo %s", (item) => {
+const passingItems = ["dirt", "egg", "string", "raw_copper"] as const;
+describe.each(passingItems)("nearby cargo %s", (item) => {
   const dirt = item === "dirt";
-  const count = dirt ? 64 : item === "egg" ? 2 : 7;
+  const copper = item === "raw_copper";
+  // Transfers drain the first matching slot before touching the second.
+  const stacks = [
+    { mode: "stack", piles: [64, 62], reserved: 0, count: 64 },
+    { mode: "partial", piles: [62, 64], reserved: 64, count: 62 },
+    { mode: "no slot", piles: [62, 64], reserved: 65, count: 0 },
+    { mode: "full first", piles: [64, 62], reserved: 64, count: 0 },
+    { mode: "reordered", piles: [62, 64], reserved: 64, count: 62 },
+  ] as const;
   it.each([
     "near",
     "roomy",
@@ -2388,15 +2397,20 @@ describe.each(["dirt", "egg", "string"] as const)("nearby cargo %s", (item) => {
     "changed",
     "stale",
     "freed",
+    ...(copper ? stacks.map((s) => s.mode) : []),
   ] as const)(
     "puts away surplus only at a known nearby chest under pressure (%s)",
     async (mode) => {
       const { store, world, blocks, agent, add } = setup();
       const p = mode === "distant" ? { ...target, x: 10 } : target;
       blocks.set(key(p), "chest");
-      if (mode === "reserved")
+      const stack = stacks.find((s) => s.mode === mode);
+      const count =
+        stack?.count ?? { dirt: 64, egg: 2, string: 7, raw_copper: 24 }[item];
+      const reserved = stack?.reserved ?? Number(mode === "reserved");
+      if (reserved)
         await add(
-          { kind: "supply", item, count: 1 },
+          { kind: "supply", item, count: reserved },
           { when: "at", time: Date.now() + 60000 },
         );
       const state = roomSchema.parse(store.readRoom());
@@ -2407,22 +2421,26 @@ describe.each(["dirt", "egg", "string"] as const)("nearby cargo %s", (item) => {
           position: p,
           at: Date.now(),
           stock: { [item]: 5 },
-          space: { [item]: mode === "small" ? count - 1 : count },
+          space: { [item]: stack ? 64 : mode === "small" ? count - 1 : count },
         },
       ];
       store.writeRoom(state);
       const used = mode === "roomy" ? 33 : 34;
-      const amount = dirt ? (mode === "less" ? 95 : 96) : count;
-      const name = !dirt && mode === "less" ? "bone" : item;
+      const less = mode === "less";
+      const amount = stack
+        ? 126
+        : (dirt ? 96 : count) - Number(less && (dirt || copper));
+      const name = less && !dirt && !copper ? "bone" : item;
+      const slots = Math.ceil(amount / 64);
       const stock: Record<string, number> = {
         [name]: amount,
-        saddle: used - (dirt ? 2 : 1),
+        saddle: used - slots,
       };
-      const bag = Array.from({ length: used }, (_, n) => ({
+      let bag = Array.from({ length: used }, (_, n) => ({
         slot: n + 9,
-        name: n < (dirt ? 2 : 1) ? name : "saddle",
+        name: n < slots ? name : "saddle",
         count:
-          n === 0 ? Math.min(amount, 64) : dirt && n === 1 ? amount - 64 : 1,
+          stack?.piles[n] ?? (n < slots ? Math.min(64, amount - 64 * n) : 1),
       }));
       const room = new ControlRoom(
         store,
@@ -2439,18 +2457,23 @@ describe.each(["dirt", "egg", "string"] as const)("nearby cargo %s", (item) => {
           self: { ...view.self, inventory: bag },
         }) as unknown as PlayerBodyObservation;
       const step = room.provision(observe(), () => false);
-      if (!["near", "changed", "stale", "freed"].includes(mode)) {
+      const transfer = mode === "near" || !!stack?.count;
+      if (!transfer && !["changed", "stale", "freed"].includes(mode)) {
         expect(step?.deposit).toBeUndefined();
         return;
       }
       expect(step?.deposit).toEqual({ item, count });
       if (!step) throw Error();
-      const calls: string[] = [];
+      const transfers: PlayerOperation[] = [];
       await room.supply(
         step,
         async (op) => {
-          calls.push(op.kind);
+          if (op.kind === "window_transfer") transfers.push(op);
           if (op.kind !== "open_window") return null;
+          if (mode === "reordered")
+            bag = bag.map((slot, i) =>
+              i < 2 ? { ...slot, count: i === 0 ? 64 : 62 } : slot,
+            );
           if (mode === "changed") stock[item] = amount - 1;
           if (mode === "freed") bag.pop();
           return {
@@ -2474,7 +2497,18 @@ describe.each(["dirt", "egg", "string"] as const)("nearby cargo %s", (item) => {
         },
         () => true,
       );
-      expect(calls.includes("window_transfer")).toBe(mode === "near");
+      expect(transfers).toEqual(
+        transfer && mode !== "reordered"
+          ? [
+              {
+                kind: "window_transfer",
+                direction: "inventory_to_window",
+                item,
+                count,
+              },
+            ]
+          : [],
+      );
     },
   );
 });
