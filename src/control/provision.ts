@@ -3,6 +3,7 @@ import { urgentRecovery } from "./provision-recovery.js";
 import {
   retreatSearch,
   fallbackSearch,
+  supplyExit,
   prospectSearch,
   alternateRoute,
 } from "./provision-return.js";
@@ -3137,6 +3138,10 @@ export class Provisioner {
     const tree = treeSearch(context, {
       underground,
       needWood,
+      departure: () =>
+        missingHandle && !this.memory.timberTrip && !s.locks.includes("craft")
+          ? supplyExit(context, fedForWork, restricted, workEligible)?.step
+          : undefined,
       timberSearches,
       exp,
       reversesWork,

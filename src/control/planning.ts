@@ -635,6 +635,7 @@ export function timberStep(
   fallback: Iterable<Point> = [],
   report?: TimberReport,
   allowMove?: (p: Point) => boolean,
+  departure?: () => Step | undefined,
 ) {
   const logs = new Map<string, string>();
   const nearbyCuts = new Map<string, Harvest>();
@@ -656,6 +657,10 @@ export function timberStep(
   const trees = Array.from(w.trees?.(include) ?? fallback).filter(
     (p) => logs.has(key(p)) || include(p),
   );
+  // A closed iron door can leave the pathfinder with no first waypoint.
+  // Leave only for a confirmed trunk, then plan again from the landing.
+  const exit = trees.length ? departure?.() : undefined;
+  if (exit) return exit;
   const preferred: Point[] = [],
     exposed: Point[] = [];
   for (const tree of trees)

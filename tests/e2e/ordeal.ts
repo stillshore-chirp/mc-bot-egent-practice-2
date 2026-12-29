@@ -457,6 +457,7 @@ export async function verifyOrdeal(
       "signed-exit": () => resumeOutsideTrial(client, body, r, bot, "signed"),
       "interrupted-exit": () =>
         resumeOutsideTrial(client, body, r, bot, "interrupted"),
+      "timber-exit": () => resumeOutsideTrial(client, body, r, bot, "timber"),
       "relay-departure": () =>
         resumeOutsideTrial(client, body, r, bot, "relay"),
       "resume-outside": () => resumeOutsideTrial(client, body, r, bot),
