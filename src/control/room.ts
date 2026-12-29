@@ -2256,7 +2256,8 @@ export class ControlRoom {
     if (
       !current() ||
       this.store.snapshot().stopped ||
-      !this.data.jobs.includes(j)
+      !this.data.jobs.includes(j) ||
+      j.status === "done"
     )
       return;
     const execute = j.urgent ? dispatch : this.observeTravel(dispatch, current);
@@ -2440,6 +2441,8 @@ export class ControlRoom {
         j.tries = 0;
         delete j.stall;
         j.cursor++;
+        if (j.intent.kind === "patrol" && j.cursor === j.intent.route.length)
+          this.complete(j);
         return;
       }
       let op = action.op;
@@ -2672,6 +2675,7 @@ export class ControlRoom {
           j.tries = 0;
           delete j.stall;
           j.cursor++;
+          if (j.cursor === j.intent.route.length) this.complete(j);
           return;
         }
       }

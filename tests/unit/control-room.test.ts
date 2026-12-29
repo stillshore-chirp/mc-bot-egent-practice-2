@@ -4667,10 +4667,38 @@ it.each(["arrival", "short", "elsewhere", "interrupted"] as const)(
     if (condition === "arrival") {
       await run();
       expect(captured.map((p) => p.x)).toEqual([12.5, 5.5]);
-      expect(state().jobs[0]?.cursor).toBe(2);
+      expect(state().jobs[0]).toMatchObject({
+        status: "done",
+        cycles: 1,
+        cursor: 0,
+      });
+      expect(room.ready()).toBeUndefined();
     }
   },
 );
+it("schedules the next patrol once on observing the final point without another move", async () => {
+  const { run, room, add, state, world } = setup();
+  await add(
+    { kind: "patrol", route: [origin, target] },
+    { when: "repeat", seconds: 60 },
+  );
+  await run();
+  expect(room.ready()?.cursor).toBe(1);
+  const ctx = world.context();
+  world.context = () => ({
+    ...ctx,
+    position: { ...target, x: target.x + 0.5, z: target.z + 0.5 },
+  });
+  const before = Date.now();
+  await run();
+  expect(state().jobs[0]).toMatchObject({
+    status: "queued",
+    cycles: 1,
+    cursor: 0,
+  });
+  expect(state().jobs[0]?.next).toBeGreaterThanOrEqual(before + 60000);
+  expect(room.ready()).toBeUndefined();
+});
 it("preserves a patrol through repeated defensive interruptions without hiding a real stall", async () => {
   const { room, add, state } = setup();
   await add({ kind: "patrol", route: [{ ...origin, x: 12 }, target] });
