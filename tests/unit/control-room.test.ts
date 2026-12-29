@@ -13637,6 +13637,81 @@ it("routes wool orders to supply but leaves questions and cancellations alone", 
   expect(localTask("羊毛を刈らないで")).toBeUndefined();
 });
 
+it("continues a survey return across the entrance even if the outside wall is within range", async () => {
+  const { world, blocks, state, agent, store } = setup();
+  const s = state();
+  const chest = { x: -1, y: 70, z: 1 };
+  const put = (x: number, y: number, z: number, name: string) =>
+    blocks.set(key({ x, y, z }), name);
+  s.landmarks = { home: { x: 0, y: 70, z: 5 } };
+  for (let x = -3; x <= 3; x++)
+    for (let z = -1; z <= 6; z++) {
+      put(x, 69, z, "iron_block");
+      if (z >= 0 && (z === 0 || z === 6 || Math.abs(x) === 3))
+        for (const y of [70, 71]) put(x, y, z, "iron_block");
+    }
+  put(-1, 70, 1, "chest");
+  put(-1, 71, 1, "hopper");
+  put(0, 70, 5, "chest");
+  put(0, 70, 0, "iron_door");
+  put(0, 71, 0, "iron_door");
+  put(-1, 71, -1, "stone_button");
+  put(1, 71, 1, "stone_button");
+  let position = { x: 40.5, y: 67, z: -20.5 };
+  const live = { ...world, context: () => ({ ...world.context(), position }) };
+  store.writeRoom(s);
+  const room = new ControlRoom(store, live, agent);
+  const arrive = async (
+    step: Parameters<ControlRoom["supply"]>[0],
+    x: number,
+    z: number,
+  ) => {
+    await room.supply(
+      step,
+      async () => {
+        position = { x: x + 0.5, y: 70, z: z + 0.5 };
+        return view;
+      },
+      () => true,
+    );
+  };
+  const step = {
+    survey: chest,
+    returning: true,
+    phase: "return",
+    op: {
+      kind: "move_to" as const,
+      position: { x: -0.5, y: 70, z: 1.5 },
+      range: 2.8,
+    },
+  };
+  await arrive(step, -2, -1);
+  vi.useFakeTimers();
+  try {
+    vi.advanceTimersByTime(700);
+    const near = room.provision(view, () => false);
+    expect(near).toMatchObject({
+      workshopDoor: { cross: false },
+      via: true,
+      returning: true,
+    });
+    if (!near) throw Error();
+    await arrive(near, 0, -1);
+    const cross = room.provision(view, () => false);
+    expect(cross).toMatchObject({
+      workshopDoor: { cross: true },
+      returning: true,
+    });
+    if (!cross) throw Error();
+    await arrive(cross, 0, 1);
+    expect(room.provision(view, () => false)?.workshopDoor?.cross).not.toBe(
+      true,
+    );
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it("approaches the controlled workshop from below, crosses and leaves without bypassing a lock", () => {
   const { world, blocks, state, agent, store } = setup();
   const s = state();

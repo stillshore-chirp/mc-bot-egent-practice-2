@@ -375,8 +375,23 @@ export interface ApproachCounts {
 
 // Rebuild the next prerequisite from fresh inventory on every wake. Nothing
 // is dequeued or marked complete on the strength of an attempted input.
+function returnThrough(
+  leg: NonNullable<ReturnType<typeof workshopAccess>>,
+  survey: Point,
+): Walk & Action {
+  return {
+    ...leg,
+    survey,
+    returning: true,
+    ...(leg.workshopDoor.cross ? {} : { via: true as const }),
+  };
+}
+
 export class Provisioner {
   private readonly bank = new FurnaceBank();
+  // Preserve the destination, never a button or permission, across the two
+  // legs of a return. Reconstruct the entrance from the next observation.
+  private entering?: { survey: Point; dimension: string; until: number };
   readonly roads = new Roadwork();
   private readonly observed = new WeakMap<Action, ApproachCounts>();
   private history: ReturnType<Provisioner["record"]>[] = [];
@@ -750,6 +765,7 @@ export class Provisioner {
     if (
       result &&
       !result.retreat &&
+      !result.workshopDoor &&
       !result.swim &&
       !result.exitGuard &&
       !result.miningJob &&
@@ -767,7 +783,10 @@ export class Provisioner {
         !this.failures.has(JSON.stringify(leg.op)) &&
         !workRetry(s, w, c, leg.op, now)
       )
-        result = leg;
+        result =
+          surveyStep(result) && result.returning && !result.via
+            ? returnThrough(leg, result.survey)
+            : leg;
     }
     if (result && surveyStep(result) && remoteSurvey(s, c, result)) {
       const kit = supplies(availableStock(s, c, w), true);
@@ -857,6 +876,7 @@ export class Provisioner {
       !result.exitGuard &&
       !result.swim &&
       !result.passage &&
+      !result.workshopDoor &&
       !result.relay &&
       !result.relayGuard &&
       !result.timberWater &&
@@ -1068,6 +1088,33 @@ export class Provisioner {
     };
     const closed = (q: Point) =>
       reservedSite(s, c.dimension, q) || restricted(q);
+    const entry = this.entering;
+    if (entry) {
+      if (
+        entry.dimension === c.dimension &&
+        entry.until > now &&
+        !v.self.inWater &&
+        !v.self.onFire &&
+        !v.self.inLava &&
+        !v.self.suffocating &&
+        !threatened &&
+        !indoors &&
+        !checkEmergencyMeal &&
+        !s.relay &&
+        range(c.position, entry.survey) <= 16
+      ) {
+        const leg = workshopAccess(s, w, c, move(entry.survey, "").op);
+        if (
+          leg?.op &&
+          allowed(leg.op, s, c.dimension) &&
+          !this.failures.has(JSON.stringify(leg.op)) &&
+          !workRetry(s, w, c, leg.op, now)
+        ) {
+          return returnThrough(leg, entry.survey);
+        }
+      }
+      if (commit) delete this.entering;
+    }
     const passage = this.passage;
     if (passage) {
       if (
@@ -7752,6 +7799,23 @@ export class Provisioner {
           Math.floor(after.position.y) - Math.floor(op.position.y),
           Math.floor(after.position.z) - Math.floor(op.position.z),
         ) <= op.range;
+      // The ordinary movement radius can end outside a wall. Recheck the
+      // now-loaded workshop before granting a successful home arrival.
+      if ("survey" in a && a.returning && (!a.via || a.workshopDoor)) {
+        delete this.entering;
+        if (
+          ok &&
+          !s.relay &&
+          workshopAccess(s, w, after, move(a.survey, "").op)
+        ) {
+          this.entering = {
+            survey: a.survey,
+            dimension: after.dimension,
+            until: Date.now() + 30000,
+          };
+          if (!a.via) ok = false;
+        }
+      }
       const selected = this.observed.get(a);
       if (selected) {
         this.observed.delete(a);

@@ -15956,6 +15956,7 @@ export async function verifyOrdeal(
       yard: () => yardTrial(client, body, r, bot),
       raised: () => raisedTrial(client, body, r, bot),
       "raised-yard": () => raisedTrial(client, body, r, bot, true, true),
+      "survey-door": () => surveyDoorTrial(client, body, r, bot),
       "raised-button": () => raisedTrial(client, body, r, bot, false, true),
       "lower-window": () => lowerWindowTrial(client, body, r, bot),
       underfloor: () => lowerWindowTrial(client, body, r, bot, "underfloor"),
@@ -17314,6 +17315,147 @@ async function sandTripTrial(
     return false;
   } finally {
     store.close();
+  }
+}
+
+// A long return can be selected before the entrance loads. The ordinary
+// move ends within the chest radius while still outside the button wall.
+async function surveyDoorTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+) {
+  const store = CompanionStore.open(":memory:");
+  const home = { x: 0, y: 208, z: 5 },
+    survey = { x: -1, y: 208, z: 1 };
+  store.writeRoom(roomSchema.parse({ landmarks: { home } }));
+  try {
+    for (const cmd of [
+      "time set 3000",
+      "difficulty peaceful",
+      "fill -3 207 -7 3 207 6 iron_block",
+      "fill -3 207 0 3 211 6 iron_block hollow",
+      "setblock 0 208 0 iron_door[half=lower,facing=south,hinge=left]",
+      "setblock 0 209 0 iron_door[half=upper,facing=south,hinge=left]",
+      "setblock -1 209 -1 stone_button[face=wall,facing=north]",
+      "setblock 1 209 1 stone_button[face=wall,facing=south]",
+      "setblock -1 208 1 chest",
+      "setblock -1 209 1 hopper",
+      "setblock 1 208 2 crafting_table",
+      "setblock 0 208 5 chest",
+      "item replace block 0 208 5 container.0 with bread 6",
+      "tp " + bot + " -1.5 208 -5.5 0 0",
+      "clear " + bot,
+      "give " + bot + " wooden_pickaxe",
+      "give " + bot + " wooden_sword",
+    ])
+      await r.command(cmd);
+    await delay(700);
+    const room = makeRoom(client, store);
+    let crossed = false;
+    for (let turn = 0; turn < 10; turn++) {
+      const step: Parameters<ControlRoom["supply"]>[0] | undefined =
+        turn === 0
+          ? {
+              phase: "資材の探索を終え拠点に戻る",
+              op: {
+                kind: "move_to",
+                position: { x: -0.5, y: 208, z: 1.5 },
+                range: 2.8,
+              },
+              survey,
+              returning: true,
+            }
+          : room.provision(await body.observe(), () => false);
+      if (!step?.op) {
+        checkpoint("survey-door-no-step");
+        return false;
+      }
+      const gate = step.workshopDoor;
+      if (turn === 1 && !gate) {
+        checkpoint("survey-door-other-" + step.op.kind);
+        return false;
+      }
+      if (crossed && gate) return false;
+      await room.supply(
+        step,
+        async (op) => {
+          if (op.kind === "open_window" && op.target.kind === "block") {
+            if (!crossed) return null;
+            const p = op.target.position;
+            await body.execute({
+              kind: "look",
+              target: { x: p.x + 0.5, y: p.y + 0.5, z: p.z + 0.5 },
+            });
+          }
+          const result = await body.execute(
+            op,
+            undefined,
+            false,
+            op.kind === "move_to"
+              ? {
+                  ...(gate ? { workshopDoor: gate } : {}),
+                  securePassage: (p) =>
+                    room.permits(
+                      { kind: "use", target: { kind: "block", position: p } },
+                      "overworld",
+                    ),
+                }
+              : undefined,
+          );
+          checkpoint(
+            "survey-door-" +
+              (gate ? (gate.cross ? "cross" : "approach") : op.kind) +
+              "-" +
+              result.status,
+          );
+          return result.status === "successful" ? body.observe() : null;
+        },
+        () => true,
+      );
+      const actual = cell(await readServerPosition(r, bot));
+      if (turn === 0) {
+        checkpoint("survey-door-outside-" + String(actual.z));
+        if (actual.z !== -1) return false;
+        const live = workshopAccess(
+          roomSchema.parse(store.readRoom()),
+          client.survey,
+          client.survey.context(),
+          step.op,
+        );
+        checkpoint(
+          "survey-door-leg-" +
+            (live?.workshopDoor
+              ? live.workshopDoor.cross
+                ? "cross"
+                : "approach"
+              : "none"),
+        );
+      }
+      if (gate?.cross) {
+        if (actual.z !== 1 || actual.x !== 0 || actual.y !== 208) return false;
+        crossed = true;
+      }
+      if (
+        crossed &&
+        (await readInventoryCount(r, bot, "bread", "#doorFood", "fixture")) > 0
+      ) {
+        await delay(1300);
+        await r.command(
+          "execute store success score #doorFood fixture run execute if block 0 208 0 iron_door[open=false] if block -1 209 -1 stone_button if block 1 209 1 stone_button",
+        );
+        return (
+          actual.z >= 1 && (await readScore(r, "#doorFood", "fixture")) === 1
+        );
+      }
+      await delay(650);
+    }
+    return false;
+  } finally {
+    store.close();
+    await r.command("tp " + bot + " 0.5 70 0.5");
+    await r.command("fill -3 207 -7 3 211 6 air");
   }
 }
 
