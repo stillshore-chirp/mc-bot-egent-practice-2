@@ -629,16 +629,25 @@ export class Prospect {
       this.pause();
       return;
     }
-    // Do not turn a longer descent into extra surface excursions. Only
-    // follow connected stairs within the existing trip budget.
     // A surface detour plus two confirmed approaches can spend the three
     // ordinary legs before arrival. The remaining legs are for descent only.
     const onApproach = switchRoute && !!this.attempts.at(-1)?.stairSteps;
     const follow = (deep || onApproach) && seekIron && !this.misses;
-    // Five short marked approaches may still fit a single horizontal
-    // stop inside the original 5 x 30 planned edges. Never grant credit
-    // for an unknown route, a failed walk or an unrelated surface trip.
-    const extra = this.attempts.length === 5;
+    // Keep the original horizontal allowance across short service stops.
+    // A new lower landing is progress, not another surface excursion.
+    const extra = this.attempts.length >= 5;
+    const tread = this.attempts.at(-1);
+    const descending =
+      extra &&
+      follow &&
+      deep &&
+      tread?.stairSteps !== undefined &&
+      tread.stairSteps > 0 &&
+      tread.stairSteps <= 30 &&
+      last &&
+      distance(last, tread) === 0 &&
+      distance(c.position, tread) < 3 &&
+      tread.y < (this.attempts.at(-2)?.y ?? home.y);
     const remaining = extra
       ? this.attempts.reduce((left, leg) => {
           const n = leg.stairSteps;
@@ -650,7 +659,6 @@ export class Prospect {
     if (
       follow &&
       this.attempts.length > 0 &&
-      this.attempts.length <= 5 &&
       remaining > 0 &&
       last &&
       distance(c.position, last) < 3 &&
@@ -686,7 +694,7 @@ export class Prospect {
         };
       }
     }
-    if (this.attempts.length < (follow ? 5 : 3)) {
+    if (this.attempts.length < (follow ? 5 : 3) || descending) {
       // Sample the outer ring after a dry trip. Remember confirmed
       // ground positions across restarts, never the location of unseen ore.
       // Finishing a repair can already put us on the first ring.
@@ -729,8 +737,21 @@ export class Prospect {
           experience,
           service,
         );
-        if (landing) {
-          checks?.add("探索", "既設の照明がある下り道まで陸路を確認");
+        // Beyond the normal survey, each step must beat the deepest
+        // confirmed stop. A flat detour or a return to an old tread
+        // cannot grant more visits. Keep the existing floor search bounds.
+        if (
+          landing &&
+          (!extra ||
+            (landing.end.y < c.position.y &&
+              this.attempts.every((a) => landing.end.y < a.y)))
+        ) {
+          checks?.add(
+            "探索",
+            extra
+              ? "到達済みの足場より深い下段へ続行"
+              : "既設の照明がある下り道まで陸路を確認",
+          );
           return {
             ...plan(landing.end, false),
             // Stop on the working tread. At the ordinary survey radius

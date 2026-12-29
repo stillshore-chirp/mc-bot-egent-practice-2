@@ -7778,6 +7778,94 @@ it.each([
 );
 
 it.each([
+  "lower",
+  "failed",
+  "blocked",
+  "gap",
+  "flat",
+  "diverted",
+  "not iron",
+  "unconfirmed",
+  "late",
+  "spent",
+])(
+  "continues a witnessed descent instead of counting waypoints (%s)",
+  (mode) => {
+    const { world } = setup();
+    const trip = new Prospect();
+    const history = Array.from({ length: 12 }, (_, i) => ({
+      ...origin,
+      x: -20 - i,
+    }));
+    const at = (x: number) => ({ ...origin, x, y: origin.y - x });
+    const w = {
+      ...world,
+      blockLight: () => 12,
+      safeApproach: () => true,
+      block: (p: Point) => {
+        if (p.z !== 0 || p.x < 0 || p.x > 48 || (mode === "gap" && p.x === 32))
+          return "air";
+        const y = at(p.x).y;
+        if (p.y < y) return "stone";
+        return p.y === y && p.x % 6 === 0 ? "torch" : "air";
+      },
+    };
+    const plan = (position: Point, stop?: Point) =>
+      trip.plan(
+        w,
+        { ...world.context(), position, tick: mode === "late" ? 16000 : 100 },
+        origin,
+        (p) => mode === "blocked" && p.x === 34,
+        history,
+        undefined,
+        mode !== "not iron",
+        undefined,
+        stop,
+      );
+    for (let x = 6; x <= 30; x += 6) {
+      const survey = at(x);
+      const leg = { survey, stairSteps: 6, phase: "survey", returning: false };
+      if (x === 24 && mode === "flat") leg.survey = { ...survey, y: at(30).y };
+      if (x === 30 && mode === "unconfirmed")
+        Reflect.deleteProperty(leg, "stairSteps");
+      if (x === 6)
+        trip.plan(
+          w,
+          world.context(),
+          origin,
+          () => false,
+          history,
+          undefined,
+          true,
+        );
+      trip.recordResult(leg, !(mode === "failed" && x === 24), history);
+    }
+    const leg = plan(
+      mode === "diverted" ? at(20) : at(30),
+      mode === "spent" ? undefined : at(36),
+    );
+    if (!["lower", "late", "spent"].includes(mode)) {
+      expect(leg?.stairSteps).toBeUndefined();
+      return;
+    }
+    expect(leg).toMatchObject({
+      returning: false,
+      survey: at(mode === "spent" ? 48 : 36),
+    });
+    if (!leg) throw Error();
+    trip.recordResult(leg, true, history);
+    if (mode === "spent") {
+      expect(plan(leg.survey)?.stairSteps).toBeUndefined();
+      return;
+    }
+    expect(plan(leg.survey)).toMatchObject({
+      returning: false,
+      survey: at(48),
+    });
+  },
+);
+
+it.each([
   "fit",
   "short",
   "failed",
