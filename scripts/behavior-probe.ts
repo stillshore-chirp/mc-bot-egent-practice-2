@@ -4,7 +4,11 @@ import { z } from "zod";
 import { parseProbe, cases } from "../tests/e2e/probe-cases.js";
 const args = process.argv.slice(2);
 const probe = parseProbe(args);
-if (!probe) {
+if (args.length === 1 && args[0] === "--list") {
+  const { probeIndex } = await import("./ordeal-index.js");
+  for (const [id, targets] of probeIndex())
+    console.log([id, ...targets].join("\t"));
+} else if (!probe) {
   console.error(
     "Choose one action: " +
       cases.join(", ") +

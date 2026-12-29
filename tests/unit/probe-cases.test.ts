@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { probeIndex } from "../../scripts/ordeal-index.js";
 import { expect, it } from "vitest";
 import {
   bridgeMismatch,
@@ -139,4 +141,21 @@ it("requires both placements even when a ceiling drop cancels the inventory chan
   expect(bridgeMismatch(2, { ...landing, held: 2 }, crossing, ok)).toBe(
     "bridge-stock",
   );
+});
+
+it("maps each registered probe to a trial and rejects missing or duplicate dispatch", () => {
+  const source = readFileSync("tests/e2e/ordeal.ts", "utf8");
+  const entries = probeIndex(source);
+  expect([...entries.keys()].sort()).toEqual([...cases].sort());
+  expect(entries.get("table-grid")).toEqual(["ordeal-workshop.ts#tableTrial"]);
+  const key = '"table-grid":';
+  expect(() => probeIndex(source.replace(key, '"unregistered":'))).toThrow(
+    /differ/u,
+  );
+  expect(() => probeIndex(source.replace(key, '"diamond":'))).toThrow(
+    /duplicate/u,
+  );
+  expect(() =>
+    probeIndex(source.replace("() => tableTrial(", "() => unknownTrial(")),
+  ).toThrow(/target/u);
 });

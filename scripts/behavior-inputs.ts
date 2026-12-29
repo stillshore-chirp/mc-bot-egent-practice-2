@@ -42,20 +42,34 @@ export const boundaries: Record<string, Record<string, string[]>> = {
     edgeTrial: ["timber"],
     pickupAtEdge: ["timber"],
   },
-  "tests/e2e/ordeal.ts": {
+  "tests/e2e/ordeal-kiln.ts": {
     kilnTrial: ["kiln"],
+  },
+  "tests/e2e/ordeal-lower.ts": {
     lowerTrial: ["lower"],
+  },
+  "tests/e2e/ordeal-rock.ts": {
     rockTrial: ["rock"],
+    coverTrial: ["rock"],
+  },
+  "tests/e2e/ordeal-gallery.ts": {
     bankTrial: ["rock"],
     galleryTrial: ["rock"],
+  },
+  "tests/e2e/ordeal-stairs.ts": {
     longStairTrial: ["rock"],
     restedDescent: ["rock"],
-    coverTrial: ["rock"],
+  },
+  "tests/e2e/ordeal-repairs.ts": {
     rainyTrial: ["repairs"],
     hollowTrial: ["repairs"],
+  },
+  "tests/e2e/ordeal-storage.ts": {
     storageTrial: ["storage"],
     stockFloorTrial: ["storage"],
     litApproachTrial: ["storage"],
+  },
+  "tests/e2e/ordeal-escape.ts": {
     chaseTrial: ["escape"],
     lavaTrial: ["escape"],
   },

@@ -1,0 +1,977 @@
+import { z } from "zod";
+import {
+  digContact,
+  travelContact,
+  visibleThreats,
+} from "../../src/player/field-defense.js";
+import { setTimeout as delay } from "node:timers/promises";
+import { key, type Point } from "../../src/minecraft/survey.js";
+import { roomSchema } from "../../src/control/model.js";
+import type { MineflayerClient } from "../../src/minecraft/mineflayer-client.js";
+import type { PlayerBody } from "../../src/minecraft/player-body.js";
+import { CompanionStore } from "../../src/player/store.js";
+import type { LocalRcon } from "./local-rcon.js";
+import {
+  expectRconSuccess,
+  readInventoryCount,
+  readScore,
+  SmokeError,
+} from "./server-checks.js";
+import { type Create, checkpoint, makeRoom } from "./ordeal-shared.js";
+
+// Reproduce the competing directions of travel. The two stationary threats
+// are visible throughout the first move. They must not drag the second move
+// east as well when a safe southern exit gets closer to home.
+// A two-high sealed lane in the disposable Paper world. Read the live
+// position and server result before removing the fixture.
+export async function sealedTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+  owner: string,
+  create: Create,
+  level: 88 | 89,
+  resume = false,
+) {
+  const store = CompanionStore.open(":memory:", { ownerUsername: owner });
+  const room = makeRoom(client, store);
+  const runtime = create(body, owner, store, room);
+  try {
+    await r.command("fill 9 87 -17 12 90 -15 stone");
+    await r.command("fill 10 88 -16 11 89 -16 air");
+    if (resume) {
+      await r.command("clear " + bot);
+      await r.command("give " + bot + " stone_pickaxe");
+      await r.command("give " + bot + " bread 8");
+      await r.command("give " + bot + " torch 24");
+    }
+    await r.command("give " + bot + " cobblestone 1");
+    await r.command("tp " + bot + " 10.5 88 -15.5 -90 0");
+    await delay(650);
+    const count = await readInventoryCount(
+      r,
+      bot,
+      "cobblestone",
+      "#plug",
+      "fixture",
+    );
+    if (level === 89)
+      await r.command("setblock 11 88 -16 " + (resume ? "iron_ore" : "stone"));
+    await r.command(`setblock 11 ${level} -16 lava`);
+    await delay(120);
+    checkpoint(level === 89 ? "blocked-upper-inflow" : "blocked-inflow");
+    const from = new Date().toISOString();
+    if (resume && client.survey.block({ x: 11, y: 88, z: -16 }) !== "iron_ore")
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    await runtime.start();
+    for (let i = 0; i < 40; i++) {
+      await delay(100);
+      if (client.survey.block({ x: 11, y: level, z: -16 }) !== "cobblestone")
+        continue;
+      await r.command("scoreboard players set #sealed fixture 0");
+      await r.command(
+        "execute positioned 10.5 88 -15.5 if entity @a[name=" +
+          bot +
+          `,distance=..0.8] if block 10 88 -16 air if block 10 89 -16 air if block 11 ${level} -16 cobblestone run scoreboard players set #sealed fixture 1`,
+      );
+      if (
+        (await readScore(r, "#sealed", "fixture")) !== 1 ||
+        client.survey.context().health <= 0 ||
+        (await readInventoryCount(
+          r,
+          bot,
+          "cobblestone",
+          "#plug",
+          "fixture",
+        )) !==
+          count - 1
+      )
+        throw new SmokeError("SERVER_READBACK_MISMATCH");
+      checkpoint(level === 89 ? "upper-inflow-sealed" : "inflow-sealed");
+      if (resume) {
+        // Keep the same runtime, position, equipment and sealed opening.
+        // Only the autonomous controller can choose the next operation.
+        for (let tick = 0; tick < 75; tick++) {
+          await delay(200);
+          const ops = store.readOutcomeHistory({
+            from,
+            to: new Date().toISOString(),
+            limit: 20,
+          }).records;
+          if (
+            !ops.some(
+              (o) =>
+                o.operation.kind === "dig" &&
+                key(o.operation.position) === key({ x: 11, y: 88, z: -16 }) &&
+                o.status === "successful",
+            )
+          )
+            continue;
+          await r.command("scoreboard players set #resumed fixture 0");
+          await r.command(
+            "execute if block 11 89 -16 cobblestone if block 11 88 -16 air run scoreboard players set #resumed fixture 1",
+          );
+          if (
+            (await readScore(r, "#resumed", "fixture")) !== 1 ||
+            client.survey.context().health <= 0
+          )
+            throw new SmokeError("SERVER_READBACK_MISMATCH");
+          checkpoint("sealed-mining-resumed");
+          return true;
+        }
+        throw new SmokeError("SERVER_READBACK_MISMATCH");
+      }
+      return true;
+    }
+    throw new SmokeError("SERVER_READBACK_MISMATCH");
+  } finally {
+    await runtime.shutdown();
+    store.close();
+    await r.command("tp " + bot + " 0.5 70 0.5");
+    await r.command("fill 9 87 -17 12 90 -15 air");
+    await delay(550);
+  }
+}
+
+export async function lavaTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+  owner: string,
+  create: Create,
+  step = false,
+) {
+  const store = CompanionStore.open(":memory:", { ownerUsername: owner });
+  const room = makeRoom(client, store);
+  const runtime = create(body, owner, store, room);
+  try {
+    await r.command("fill 9 87 -17 17 90 -15 stone");
+    await r.command("fill 10 88 -16 16 89 -16 air");
+    for (const [slot, item] of [
+      ["head", "helmet"],
+      ["chest", "chestplate"],
+      ["legs", "leggings"],
+      ["feet", "boots"],
+    ] as const)
+      await r.command(
+        "item replace entity " + bot + " armor." + slot + " with iron_" + item,
+      );
+    await r.command("give " + bot + " bread 4");
+    const y = step ? 87 : 88;
+    if (step) {
+      await r.command("setblock 10 86 -16 stone");
+      await r.command("setblock 10 87 -16 air");
+    }
+    await r.command("tp " + bot + " 10.5 " + String(y) + " -15.5");
+    await delay(550);
+    const before = client.survey.context();
+    if (before.health < 14 || Math.floor(before.position.y) !== y)
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    const from = new Date().toISOString();
+    await r.command("setblock 10 " + String(y) + " -16 lava");
+    if (step) checkpoint("lava-pit-contact");
+    await runtime.start();
+    for (let i = 0; i < 32; i++) {
+      await delay(100);
+      const c = client.survey.context();
+      if (c.health <= 8) break;
+      const moved = store
+        .readOutcomeHistory({ from, to: new Date().toISOString(), limit: 20 })
+        .records.some(
+          (a) =>
+            a.operation.kind === "move_to" &&
+            a.status === "successful" &&
+            a.purpose === "坑道の溶岩から離脱" &&
+            (a.bodyEvidence.after.position?.x ?? 0) > 13,
+        );
+      if (
+        process.env.COMPANION_SMOKE_PROGRESS === "1" &&
+        (moved || i % 5 === 0)
+      )
+        process.stdout.write(
+          "lava status " +
+            [i, c.position.x.toFixed(1), c.health, moved].join(" ") +
+            "\n",
+        );
+      if (!moved || c.position.x < 13 || Math.floor(c.position.y) !== 88)
+        continue;
+      await r.command("scoreboard players set #dry fixture 0");
+      await r.command(
+        "execute as " +
+          bot +
+          " at @s if block ~ ~ ~ air if block ~ ~-1 ~ stone run scoreboard players set #dry fixture 1",
+      );
+      if ((await readScore(r, "#dry", "fixture")) !== 1) continue;
+      // Leave the spill and fire ticks active past the burn duration.
+      // Cleanup water must never contribute to the survival result.
+      for (let j = 0; j < 36; j++) {
+        await delay(500);
+        const live = client.survey.context();
+        if (
+          process.env.COMPANION_SMOKE_PROGRESS === "1" &&
+          (j % 4 === 0 ||
+            live.health <= 4 ||
+            Math.floor(live.position.y) !== 88)
+        )
+          process.stdout.write(
+            "burn " +
+              [
+                j,
+                live.health,
+                live.food,
+                live.stock.bread,
+                Math.floor(live.position.y) === 88,
+                Math.floor(live.position.x) - 10,
+              ].join(" ") +
+              "\n",
+          );
+        if (live.health <= 4 || Math.floor(live.position.y) !== 88)
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
+      }
+      const survived = client.survey.context();
+      if (
+        (survived.stock.bread ?? 0) >= (before.stock.bread ?? 0) &&
+        survived.health < before.health &&
+        survived.food < 20
+      )
+        throw new SmokeError("SERVER_READBACK_MISMATCH");
+      await r.command("scoreboard players set #alive fixture 0");
+      await r.command(
+        "execute as " +
+          bot +
+          " at @s if block ~ ~ ~ air if block ~ ~-1 ~ stone if items entity @s armor.head iron_helmet if items entity @s armor.chest iron_chestplate if items entity @s armor.legs iron_leggings if items entity @s armor.feet iron_boots run scoreboard players set #alive fixture 1",
+      );
+      if (process.env.COMPANION_SMOKE_PROGRESS === "1")
+        process.stdout.write(
+          "lava settled " +
+            [survived.health, survived.food, survived.stock.bread].join(" ") +
+            "\n",
+        );
+      return (await readScore(r, "#alive", "fixture")) === 1;
+    }
+    throw new SmokeError("SERVER_READBACK_MISMATCH");
+  } finally {
+    await r.command("fill 10 88 -16 16 88 -16 water");
+    await runtime.shutdown();
+    store.close();
+    await delay(450);
+    await r.command("tp " + bot + " 0.5 70 0.5");
+    for (const slot of ["head", "chest", "legs", "feet"])
+      await r.command(
+        "item replace entity " + bot + " armor." + slot + " with air",
+      );
+    await r.command("clear " + bot + " bread 4");
+    await r.command("fill 9 87 -17 17 90 -15 air");
+    if (step) await r.command("setblock 10 86 -16 air");
+    await delay(550);
+  }
+}
+
+export async function digContactTrial(
+  species: "husk" | "creeper",
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+  owner: string,
+) {
+  const position = { x: 17, y: 71, z: -16 };
+  const action = { kind: "dig", position } as const;
+  const stop = new AbortController();
+  await r.command("tp " + bot + " 15.5 70 -15.5");
+  await r.command("setblock 17 71 -16 stone");
+  try {
+    await delay(600);
+    const watchDig = {
+      accept: digContact(await body.observe()),
+      interrupt: () => {
+        stop.abort();
+      },
+    };
+    const pending = body.execute(action, stop.signal, false, { watchDig });
+    try {
+      await delay(350);
+      await expectRconSuccess(
+        r,
+        `summon ${species} 10.5 70 -15.5 {NoAI:1b,PersistenceRequired:1b,DeathLootTable:"minecraft:empty",Tags:["blast_dig"]}`,
+      );
+      const result = await pending;
+      if (
+        !stop.signal.aborted ||
+        result.status !== "interrupted" ||
+        result.recoveryRequired ||
+        client.survey.block(position) !== "stone" ||
+        !visibleThreats(await body.observe(), owner).some(
+          (m) => m.name === species && m.distance <= 6,
+        )
+      )
+        throw new SmokeError("SERVER_READBACK_MISMATCH");
+      checkpoint(species + "-dig-interrupted");
+    } finally {
+      stop.abort();
+      await pending;
+      await r.command("kill @e[tag=blast_dig]");
+    }
+    await delay(1100);
+    if (
+      (await body.execute(action, undefined, false, { watchDig })).status !==
+        "successful" ||
+      client.survey.block(position) !== "air"
+    )
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    checkpoint(species + "-dig-resumed");
+    return true;
+  } finally {
+    await r.command("setblock 17 71 -16 air");
+    // Keep the mined drop out of the subsequent recovery trial.
+    await r.command("kill @e[type=item,x=17,y=70,z=-16,distance=..4]");
+  }
+}
+
+export async function travelBlastTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+  owner: string,
+) {
+  const stop = new AbortController();
+  try {
+    await r.command("tp " + bot + " 15.5 70 -15.5");
+    await r.command(
+      "item replace entity " + bot + " armor.chest with iron_chestplate",
+    );
+    await r.command(
+      "item replace entity " + bot + " armor.legs with iron_leggings",
+    );
+    await r.command("give " + bot + " iron_sword");
+    await delay(650);
+    const watch = travelContact(await body.observe(), owner);
+    if (watch(-1, "zombie")) throw new SmokeError("WORLD_FIXTURE_FAILED");
+    let seen: number | undefined;
+    checkpoint("blast-walk");
+    const walking = body.execute(
+      { kind: "move_to", position: { x: 31.5, y: 70, z: -15.5 }, range: 0.6 },
+      stop.signal,
+      false,
+      {
+        travelContact: watch,
+        onTravelThreat: (id) => {
+          seen = id;
+          stop.abort();
+        },
+      },
+    );
+    try {
+      for (let i = 0; i < 60 && client.survey.context().position.x < 17; i++)
+        await delay(50);
+      const x = client.survey.context().position.x;
+      if (x < 17 || x >= 22) throw new SmokeError("MOVE_NOT_CONFIRMED");
+      checkpoint("blast-enter");
+      await expectRconSuccess(
+        r,
+        'summon creeper 25.5 70 -15.5 {NoAI:1b,PersistenceRequired:1b,Tags:["blast_travel"]}',
+      );
+      const result = await walking;
+      const fresh = await body.observe();
+      if (
+        result.status !== "interrupted" ||
+        !visibleThreats(fresh, owner).some(
+          (m) => m.id === seen && m.name === "creeper" && m.distance <= 10,
+        ) ||
+        fresh.self.position.x >= 25.5
+      )
+        throw new SmokeError("SERVER_READBACK_MISMATCH");
+      checkpoint("blast-interrupted");
+    } finally {
+      stop.abort();
+      await walking;
+    }
+    return true;
+  } finally {
+    await r.command("kill @e[tag=blast_travel]");
+    for (const item of ["iron_sword", "iron_chestplate", "iron_leggings"])
+      await r.command("clear " + bot + " " + item + " 1");
+    await r.command("tp " + bot + " 0.5 70 0.5");
+    await delay(650);
+  }
+}
+
+export async function cornerContactTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+  owner: string,
+  create: Create,
+) {
+  const store = CompanionStore.open(":memory:", { ownerUsername: owner });
+  const runtime = create(body, owner, store, makeRoom(client, store));
+  try {
+    await r.command("clear " + bot);
+    await r.command("fill 14 84 -17 19 87 -15 stone");
+    await r.command("fill 15 85 -16 18 86 -16 air");
+    await r.command("tp " + bot + " 15.5 85 -15.5");
+    await expectRconSuccess(
+      r,
+      'summon husk 17.5 85 -15.5 {NoAI:1b,PersistenceRequired:1b,DeathLootTable:"minecraft:empty",Tags:["corner_fixture"]}',
+    );
+    await delay(800);
+    if (client.survey.wornArmor().length)
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    checkpoint("corner-unarmored");
+    if (
+      !visibleThreats(await body.observe(), owner).some(
+        (m) => m.name === "husk" && m.distance < 2.95,
+      )
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    checkpoint("corner-contact");
+    const from = new Date().toISOString();
+    await runtime.start();
+    for (let i = 0; i < 35; i++) {
+      await delay(150);
+      const actions = store.readOutcomeHistory({
+        from,
+        to: new Date().toISOString(),
+        limit: 10,
+      }).records;
+      if (
+        !actions.some(
+          (a) => a.operation.kind === "attack" && a.status === "successful",
+        )
+      )
+        continue;
+      await r.command(
+        "execute store result score #corner fixture run data get entity @e[tag=corner_fixture,limit=1] Health",
+      );
+      const hp = await readScore(r, "#corner", "fixture");
+      if (
+        hp <= 0 ||
+        hp >= 20 ||
+        client.survey.context().health <= 0 ||
+        actions.some(
+          (a) => a.operation.kind === "move_to" || a.operation.kind === "dig",
+        )
+      )
+        throw new SmokeError("SERVER_READBACK_MISMATCH");
+      checkpoint("corner-defended");
+      return true;
+    }
+    throw new SmokeError("SERVER_READBACK_MISMATCH");
+  } finally {
+    await runtime.shutdown();
+    store.close();
+    await r.command("kill @e[tag=corner_fixture]");
+    await r.command("tp " + bot + " 0.5 70 0.5");
+    await r.command("fill 14 84 -17 19 87 -15 air");
+    await delay(600);
+  }
+}
+
+export async function chaseTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+  owner: string,
+  create: Create,
+  single: boolean | "shield" = false,
+  species: "husk" | "creeper" = "husk",
+  pursuit = false,
+  counter: boolean | "repeat" = false,
+) {
+  const shieldOnly = single === "shield";
+  const store = CompanionStore.open(":memory:", { ownerUsername: owner });
+  const home = { x: -2, y: 70, z: 3 };
+  store.writeRoom(
+    roomSchema.parse({
+      landmarks: { home },
+      losses: [
+        {
+          dimension: client.survey.context().dimension,
+          site: { x: 8, y: 70, z: -16 },
+          at: Date.now() - 30000,
+          failed: false,
+          carried:
+            pursuit && !counter
+              ? ["raw_iron", "iron_chestplate"]
+              : ["raw_iron"],
+        },
+      ],
+    }),
+  );
+  const room = makeRoom(client, store);
+  const runtime = create(body, owner, store, room);
+  try {
+    await r.command(single ? "time set 4000" : "time set 12700");
+    await r.command("tp " + bot + " 15.5 70 -15.5");
+    if (single) {
+      // Isolate the ore choice from the separate yard repair fixtures.
+      await r.command("fill 4 69 1 6 69 3 grass_block");
+      await r.command("fill 7 69 -3 8 69 -3 grass_block");
+      await r.command("fill 8 70 -12 18 72 -12 stone");
+      await r.command("setblock 18 70 -6 iron_ore");
+      await r.command("give " + bot + " stone_pickaxe");
+      if (await readInventoryCount(r, bot, "raw_iron", "#ore", "fixture"))
+        throw new SmokeError("WORLD_FIXTURE_FAILED");
+    }
+    if (shieldOnly) {
+      await r.command(
+        "item replace entity " + bot + " weapon.offhand with shield",
+      );
+      await r.command("give " + bot + " iron_sword");
+    }
+    // Only the moving pursuit starts with a reclaimed stack. The stationary
+    // controls must still reach new ore after they escape without cargo.
+    if (pursuit && !counter) await r.command("give " + bot + " raw_iron 1");
+    for (const z of single ? [-15.5] : [-16.5, -14.5])
+      await expectRconSuccess(
+        r,
+        `summon ${species} ${pursuit ? 11.75 : 10.5} 70 ${z} {NoAI:1b,PersistenceRequired:1b,Tags:["chase_fixture"]}`,
+      );
+    await delay(800);
+    if (
+      client.survey.live().entities.filter((e) => e.name === species).length <
+      (single ? 1 : 2)
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    // The blind iron return would run straight through the pursuit.
+    const exposed = await body.observe();
+    if (
+      shieldOnly &&
+      (exposed.self.equipment["off-hand"]?.name !== "shield" ||
+        client.survey.wornArmor().length ||
+        !client.survey.context().stock.iron_sword ||
+        !exposed.perception.nearbyHostiles?.entities.some(
+          (e) => e.name === "husk" && e.distance <= 6,
+        ))
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    if (
+      !room.contestedPickup(exposed, { x: 8, y: 70, z: -16 }) ||
+      room
+        .provision(exposed, () => false, "preview")
+        ?.phase.includes("失った原石")
+    )
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    const from = new Date().toISOString();
+    if (pursuit) {
+      if (!counter)
+        await expectRconSuccess(
+          r,
+          "data merge entity @e[tag=chase_fixture,limit=1] {NoAI:0b}",
+        );
+      checkpoint("pursuit-enabled");
+      if (counter) {
+        // Keep the pursuer in reach after a hit without moving it again.
+        if (counter === "repeat")
+          await expectRconSuccess(
+            r,
+            "attribute @e[tag=chase_fixture,limit=1] minecraft:knockback_resistance base set 1",
+          );
+        // Reset health only after the independent lava survival check.
+        await r.command("effect give " + bot + " instant_health 1 4 true");
+        await r.command(
+          "item replace entity " + bot + " armor.chest with iron_chestplate",
+        );
+        await r.command(
+          "item replace entity " + bot + " armor.legs with iron_leggings",
+        );
+        await r.command("give " + bot + " iron_sword");
+        await delay(350);
+      }
+    }
+    await runtime.start();
+    if (counter) {
+      await expectRconSuccess(
+        r,
+        "damage " +
+          bot +
+          " 2 minecraft:mob_attack by @e[tag=chase_fixture,limit=1]",
+      );
+      checkpoint("pursuer-hit");
+    }
+    let returned = false;
+    let firstHitHealth: number | undefined;
+    for (let i = 0; i < (counter ? 400 : 80); i++) {
+      // Reintroduce the same contact before the next escape observation.
+      await delay(counter ? 40 : 250);
+      const moves = store
+        .readOutcomeHistory({ from, to: new Date().toISOString(), limit: 40 })
+        .records.filter(
+          (a) =>
+            a.operation.kind === "move_to" &&
+            a.status === "successful" &&
+            (!counter || a.purpose === "包囲・復活地点の危険から離脱"),
+        )
+        .map((a) => a.bodyEvidence.after.position);
+      if (
+        process.env.COMPANION_SMOKE_PROGRESS === "1" &&
+        (i % 8 === 0 || moves.length >= 2)
+      )
+        process.stdout.write("chase " + JSON.stringify(moves) + "\n");
+      if (counter) {
+        if (i % 40 === 0 && process.env.COMPANION_SMOKE_PROGRESS === "1") {
+          const obs = await body.observe();
+          const ops = store.readOutcomeHistory({
+            from,
+            to: new Date().toISOString(),
+            limit: 5,
+          }).records;
+          process.stdout.write(
+            "counter-state " +
+              [
+                obs.self.health,
+                obs.self.equipment.hand?.name,
+                obs.perception.nearbyHostiles?.entities.find(
+                  (e) => e.name === "husk",
+                )?.distance,
+                ...ops.map((a) => a.operation.kind + "-" + a.status),
+              ].join(" ") +
+              "\n",
+          );
+        }
+        if (!moves.length) continue;
+        if (!returned) {
+          await r.command(
+            "execute at " +
+              bot +
+              " run tp @e[tag=chase_fixture,limit=1] ~-2 ~ ~",
+          );
+          checkpoint("armored-return");
+          returned = true;
+          continue;
+        }
+        const hits = store
+          .readOutcomeHistory({ from, to: new Date().toISOString(), limit: 40 })
+          .records.filter(
+            (a) => a.operation.kind === "attack" && a.status === "successful",
+          );
+        if (!hits.length) continue;
+        if (counter === "repeat" && moves.length > 1)
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
+        if (firstHitHealth !== undefined && hits.length < 2) continue;
+        await r.command(
+          "execute store result score #hurt fixture run data get entity @e[tag=chase_fixture,limit=1] Health",
+        );
+        const hp = await readScore(r, "#hurt", "fixture");
+        if (hp <= 0 || hp >= 20 || client.survey.context().health <= 0)
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
+        if (counter === "repeat") {
+          if (process.env.COMPANION_SMOKE_PROGRESS === "1")
+            process.stdout.write("counter-health " + String(hp) + "\n");
+          if (firstHitHealth === undefined) {
+            firstHitHealth = hp;
+            continue;
+          }
+          if (
+            hp >= firstHitHealth ||
+            hits.some((h) => !h.bodyEvidence.sameLife)
+          )
+            throw new SmokeError("SERVER_READBACK_MISMATCH");
+          checkpoint("armored-repeat");
+        }
+        checkpoint("armored-counter");
+        return true;
+      }
+      const [a, b] = moves;
+      if (!a || !b) continue;
+      if (shieldOnly || pursuit) {
+        const record = z.object({
+          outcome: z.object({
+            operation: z.object({ kind: z.literal("move_to") }),
+            status: z.literal("successful"),
+          }),
+          melee: z.object({
+            species: z.literal("husk"),
+            armor: z.literal(0),
+            before: z.number().positive().max(6),
+            after: z.number(),
+            toOrigin: z.number(),
+          }),
+        });
+        const observed = store.recall("move_to", 8).some(({ metadata }) => {
+          const contact = record.safeParse(metadata);
+          if (!contact.success) return false;
+          const { before, after, toOrigin } = contact.data.melee;
+          return (
+            after > before &&
+            (shieldOnly ? Math.abs(toOrigin - before) < 0.1 : toOrigin < before)
+          );
+        });
+        if (!observed) throw new SmokeError("SERVER_READBACK_MISMATCH");
+        checkpoint(shieldOnly ? "stationary-contact" : "moving-contact");
+      }
+      const distance = (p: Point) => Math.hypot(p.x - home.x, p.z - home.z);
+      const gap = (p: Point) =>
+        Math.min(
+          ...(single ? [-15.5] : [-14.5, -16.5]).map((z) =>
+            Math.hypot(p.x - 10.5, p.z - z),
+          ),
+        );
+      if (pursuit) {
+        const tracked = client.survey
+          .live()
+          .entities.find((e) => e.name === "husk");
+        if (
+          !tracked ||
+          tracked.x <= 11.75 ||
+          a.x < 20 ||
+          client.survey.context().health <= 0 ||
+          Math.hypot(b.x - tracked.x, b.z - tracked.z) < 7
+        )
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
+        checkpoint("pursuit-cleared");
+        // Stop the loop to compare the same drop before and after the
+        // pursuit window, with no other work changing the inventory.
+        await runtime.shutdown();
+        await r.command("kill @e[tag=chase_fixture]");
+        // The ledge comparison requires a single drop. Remove incidental
+        // loot from this chase and previous trials before placing the sword.
+        await delay(1200);
+        await r.command("kill @e[type=item,x=17,y=70,z=-10,distance=..22]");
+        // Inside the eight-block loss radius, on the near side of the wall.
+        await expectRconSuccess(
+          r,
+          'summon item 13.5 70 -10.5 {Tags:["return_sword"],Item:{id:"minecraft:iron_sword",count:1},Motion:[0.0d,0.0d,0.0d]}',
+        );
+        // The dying mob remains tracked briefly after the kill.
+        for (let i = 0; i < 24; i++) {
+          await delay(100);
+          const seen = (await body.observe()).perception;
+          if (
+            seen.nearbyDroppedItems?.entities.some(
+              (e) => e.droppedItem?.name === "iron_sword",
+            ) &&
+            !seen.nearbyHostiles?.entities.some((e) => e.name === "husk")
+          )
+            break;
+        }
+        const clear = await body.observe();
+        const sword = clear.perception.nearbyDroppedItems?.entities.find(
+          (e) => e.droppedItem?.name === "iron_sword",
+        );
+        checkpoint(sword ? "sword-seen" : "sword-missing");
+        if (
+          !sword ||
+          clear.perception.nearbyHostiles?.entities.some(
+            (e) => e.name === "husk",
+          )
+        )
+          throw new SmokeError("WORLD_FIXTURE_FAILED");
+        const withdrawn = room.provision(clear, () => false, "preview");
+        if (
+          !room.contestedPickup(clear, sword.position) ||
+          !withdrawn?.retreat ||
+          withdrawn.op?.kind !== "move_to" ||
+          distance(withdrawn.op.position) >= distance(clear.self.position)
+        )
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
+        checkpoint("pursuit-hold");
+        // Only the worn piece matches the recorded loss after this swap.
+        await r.command("clear " + bot + " raw_iron 1");
+        await r.command(
+          "item replace entity " + bot + " armor.chest with iron_chestplate",
+        );
+        await delay(350);
+        const armored = await body.observe();
+        const holding = room.provision(armored, () => false, "preview");
+        if (
+          client.survey.context().stock.raw_iron ||
+          client.survey.context().stock.iron_chestplate ||
+          !client.survey.wornArmor().includes("iron_chestplate") ||
+          !holding?.retreat ||
+          holding.op?.kind !== "move_to" ||
+          distance(holding.op.position) >= distance(armored.self.position)
+        )
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
+        checkpoint("pursuit-worn-armor");
+        await delay(6600);
+        const back = armored.self.position;
+        await r.command("setblock 17 83 -10 stone");
+        await r.command("tp " + bot + " 17.5 84 -9.5");
+        await delay(450);
+        const ledge = await body.observe();
+        const below = ledge.perception.nearbyDroppedItems?.entities.find(
+          (e) => e.id === sword.id,
+        );
+        if (
+          !below ||
+          ledge.self.position.y - below.position.y < 13 ||
+          !room.contestedPickup(ledge, below.position) ||
+          room.provision(ledge, () => false, "preview")?.op?.kind ===
+            "collect_item"
+        )
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
+        checkpoint("pursuit-ledge");
+        await r.command(`tp ${bot} ${back.x} ${back.y} ${back.z}`);
+        await r.command("setblock 17 83 -10 air");
+        await delay(450);
+        const level = await body.observe();
+        // Reuse the actual encounter and two views of the same sword.
+        // A separate store keeps the ore-free case independent of the
+        // original loss and its in-memory pursuit timer.
+        const supplies = CompanionStore.open(":memory:", {
+          ownerUsername: owner,
+        });
+        try {
+          const lost = roomSchema.parse(store.readRoom()).losses[0];
+          if (!lost) throw new SmokeError("SERVER_READBACK_MISMATCH");
+          supplies.writeRoom(
+            roomSchema.parse({
+              losses: [
+                {
+                  dimension: lost.dimension,
+                  at: lost.at,
+                  site: lost.site,
+                  failed: false,
+                  carried: ["bread", "iron_sword"],
+                },
+              ],
+            }),
+          );
+          makeRoom(client, supplies).noteContestedLoss(exposed);
+          const restored = makeRoom(client, supplies);
+          if (
+            !restored.contestedPickup(ledge, below.position) ||
+            restored.contestedPickup(level, below.position)
+          )
+            throw new SmokeError("SERVER_READBACK_MISMATCH");
+          checkpoint("pursuit-supplies");
+        } finally {
+          supplies.close();
+        }
+        const next = room.provision(level, () => false, "selection");
+        checkpoint("pursuit-next-" + (next?.op?.kind ?? "idle"));
+        if (next?.op?.kind !== "collect_item" || next.op.entityId !== sword.id)
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
+        await room.supply(
+          next,
+          async (op) => {
+            if ((await body.execute(op)).status !== "successful")
+              throw new SmokeError("SERVER_READBACK_MISMATCH");
+            return body.observe();
+          },
+          () => true,
+        );
+        if (
+          (await readInventoryCount(
+            r,
+            bot,
+            "iron_sword",
+            "#sword",
+            "fixture",
+          )) !== 1
+        )
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
+        checkpoint("pursuit-recovered");
+        // Simulate the loss event only after the original recovery checks.
+        const sampled = makeRoom(client, store);
+        sampled.sample();
+        sampled.life("死亡", true);
+        if (
+          !roomSchema
+            .parse(store.readRoom())
+            .losses[0]?.carried?.includes("iron_chestplate")
+        )
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
+        return true;
+      }
+      if (
+        a.x < 21 ||
+        gap(a) < 10 ||
+        distance(b) >= distance(a) - 1 ||
+        gap(b) <= gap(a)
+      )
+        throw new SmokeError("SERVER_READBACK_MISMATCH");
+      await r.command("scoreboard players set #turn fixture 0");
+      await r.command(
+        "execute positioned 22.5 70 -8.5 if entity @a[name=" +
+          bot +
+          ",distance=..3] run scoreboard players set #turn fixture 1",
+      );
+      if ((await readScore(r, "#turn", "fixture")) !== 1)
+        throw new SmokeError("SERVER_READBACK_MISMATCH");
+      if (single) {
+        checkpoint("chase-resume-" + species);
+        for (let j = 0; j < 84; j++) {
+          await delay(250);
+          if (!client.survey.context().stock.raw_iron) continue;
+          const history = store.readOutcomeHistory({
+            from,
+            to: new Date().toISOString(),
+            limit: 40,
+          }).records;
+          const cut = history.findIndex(
+            ({ operation, status }) =>
+              operation.kind === "dig" &&
+              operation.position.x === 18 &&
+              operation.position.z === -6 &&
+              operation.position.y === 70 &&
+              status === "successful",
+          );
+          if (
+            cut < 0 ||
+            history
+              .slice(0, cut)
+              .filter(
+                (x) =>
+                  x.operation.kind === "move_to" && x.status === "successful",
+              ).length < 2 ||
+            client.survey.context().health <= 0 ||
+            client.survey.block({ x: 18, y: 70, z: -6 }) !== "air" ||
+            (await readInventoryCount(
+              r,
+              bot,
+              "raw_iron",
+              "#ore",
+              "fixture",
+            )) !== 1
+          )
+            throw new SmokeError("SERVER_READBACK_MISMATCH");
+          if (
+            shieldOnly &&
+            client.survey.context().health < (exposed.self.health ?? 20)
+          )
+            throw new SmokeError("SERVER_READBACK_MISMATCH");
+          checkpoint(shieldOnly ? "shield-miner-ore" : "chase-ore-" + species);
+          return true;
+        }
+        throw new SmokeError("ITEM_COLLECTION_NOT_CONFIRMED");
+      }
+      return true;
+    }
+    throw new SmokeError("SERVER_READBACK_MISMATCH");
+  } finally {
+    await runtime.shutdown();
+    store.close();
+    if (single) {
+      await r.command("fill 8 70 -12 18 72 -12 air");
+      await r.command("setblock 18 70 -6 air");
+      await r.command("fill 4 69 1 6 69 3 air");
+      await r.command("fill 7 69 -3 8 69 -3 air");
+      await r.command("clear " + bot + " stone_pickaxe 1");
+      await r.command("clear " + bot + " raw_iron 1");
+    }
+    if (shieldOnly) {
+      await r.command("clear " + bot + " shield 1");
+      await r.command("clear " + bot + " iron_sword 1");
+    }
+    if (counter) {
+      await r.command("clear " + bot + " iron_chestplate 1");
+      await r.command("clear " + bot + " iron_leggings 1");
+    }
+    if (pursuit) {
+      if (!counter) await r.command("clear " + bot + " iron_chestplate 1");
+      await r.command("kill @e[tag=return_sword]");
+      await r.command("clear " + bot + " iron_sword 1");
+    }
+    await r.command("kill @e[tag=chase_fixture]");
+    await r.command("kill @e[type=item,x=8,y=68,z=-20,dx=6,dy=5,dz=9]");
+    await r.command("tp " + bot + " 0.5 70 0.5");
+    await delay(800);
+  }
+}
