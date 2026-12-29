@@ -22,6 +22,106 @@ import {
 } from "./server-checks.js";
 import { type Create, checkpoint, makeRoom } from "./ordeal-shared.js";
 
+// The centre is 0.287 blocks past the edge, but the last 0.013 of
+// the player's footprint is still supported by the dry bank.
+export async function shoreContactTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+  owner: string,
+  create: Create,
+) {
+  const store = CompanionStore.open(":memory:", { ownerUsername: owner });
+  const room = makeRoom(client, store);
+  const runtime = create(body, owner, store, room);
+  try {
+    for (const cmd of [
+      "fill 7 205 -22 15 207 -9 stone",
+      "fill 8 206 -21 14 207 -17 water",
+      "clear " + bot,
+      "tp " + bot + " 11.5 208.25 -16.287 0 0",
+      'summon item 11.5 208 -11.5 {Item:{id:"minecraft:raw_iron",count:2},Motion:[0.0d,0.0d,0.0d],Tags:["shore_ore"]}',
+    ])
+      await r.command(cmd);
+    await delay(900);
+    const start = await body.observe();
+    const survey = client.survey;
+    const edge = (p: { x: number; y: number; z: number }) =>
+      Math.abs(p.x - 11.5) < 0.001 &&
+      Math.abs(p.y - 208) < 0.001 &&
+      Math.abs(p.z + 16.287) < 0.001;
+    // Confirm the client's contact independently on the server.
+    await r.command(
+      `execute store success score #shore fixture run execute if entity @a[name=${bot},nbt={OnGround:1b}] if block 11 208 -17 air if block 11 207 -17 water if block 11 206 -17 water if block 11 207 -16 stone`,
+    );
+    const drop = start.perception.nearbyDroppedItems?.entities.find(
+      (e) => e.droppedItem?.name === "raw_iron" && e.droppedItem.count === 2,
+    );
+    if (
+      !drop ||
+      !edge(start.self.position) ||
+      !edge(await readServerPosition(r, bot)) ||
+      start.self.inWater !== false ||
+      !survey.onGround() ||
+      survey.block({ x: 11, y: 208, z: -17 }) !== "air" ||
+      survey.block({ x: 11, y: 207, z: -17 }) !== "water" ||
+      survey.block({ x: 11, y: 206, z: -17 }) !== "water" ||
+      (await readScore(r, "#shore", "fixture")) !== 1 ||
+      (await readInventoryCount(r, bot, "raw_iron", "#iron", "fixture")) !== 0
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    checkpoint("shore-contact-dry-supported");
+    const first = room.provision(start, () => false);
+    checkpoint("shore-contact-choice-" + (first?.op?.kind ?? "idle"));
+    if (first?.op?.kind !== "move_to" && first?.op?.kind !== "collect_item")
+      return false;
+    const from = new Date().toISOString();
+    await runtime.start();
+    for (let i = 0; i < 60; i++) {
+      await delay(150);
+      const ops = store.readOutcomeHistory({
+        from,
+        to: new Date().toISOString(),
+        limit: 20,
+      }).records;
+      if (
+        ops.some((o) => !o.bodyEvidence.sameLife || o.operation.kind === "dig")
+      )
+        return false;
+      if (
+        !ops.some(
+          (o) =>
+            o.operation.kind === "collect_item" &&
+            o.operation.entityId === drop.id &&
+            o.status === "successful",
+        )
+      )
+        continue;
+      const end = await body.observe();
+      const at = await readServerPosition(r, bot);
+      if (
+        end.self.inWater !== false ||
+        end.self.health !== start.self.health ||
+        Math.abs(at.y - 208) > 0.01 ||
+        at.z < -13.5 ||
+        (await readInventoryCount(r, bot, "raw_iron", "#iron", "fixture")) !== 2
+      )
+        throw new SmokeError("SERVER_READBACK_MISMATCH");
+      checkpoint("shore-contact-iron-2");
+      return true;
+    }
+    return false;
+  } finally {
+    await runtime.shutdown();
+    store.close();
+    await r.command("kill @e[tag=shore_ore]");
+    await r.command("tp " + bot + " 0.5 70 0.5");
+    await r.command("clear " + bot);
+    await r.command("fill 7 205 -22 15 207 -9 air");
+  }
+}
+
 export async function ledgeBankTrial(
   client: MineflayerClient,
   body: PlayerBody,

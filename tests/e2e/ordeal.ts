@@ -115,6 +115,7 @@ import {
   cornerRise,
   grassBankTrial,
   ledgeBankTrial,
+  shoreContactTrial,
   riverTrial,
   stalledReturnTrial,
   trafficTrial,
@@ -649,6 +650,8 @@ export async function verifyOrdeal(
       "auto-iron": () =>
         automaticIronTrial(client, body, r, bot, owner, create),
       "relay-drop": () => workshopTrial(client, body, r, bot, owner, true),
+      "shore-contact": () =>
+        shoreContactTrial(client, body, r, bot, owner, create),
       "ledge-bank": async () => {
         // Full precision at the collision boundary, a rounded position,
         // and the position just after the drop was collected.

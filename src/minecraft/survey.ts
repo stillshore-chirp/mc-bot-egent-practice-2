@@ -365,6 +365,9 @@ export class Survey {
     }
     return false;
   }
+  onGround() {
+    return this.current().entity.onGround;
+  }
   visibleFloor(p: Point, surface = false) {
     const bot = this.current();
     const floor = bot.blockAt(new Vec3(p.x, p.y - 1, p.z), false);

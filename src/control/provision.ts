@@ -947,11 +947,14 @@ export class Provisioner {
       }
       this.passage = undefined;
     }
+    // After surfacing the player's feet can still overlap the bank
+    // while the centre of the body is above deep water.
     if (
       !v.self.inWater &&
       w.block(feet) === "air" &&
       w.block(offset(feet, 0, -1)) === "water" &&
-      w.block(offset(feet, 0, -2)) === "water"
+      w.block(offset(feet, 0, -2)) === "water" &&
+      w.onGround?.() !== true
     )
       return pause("水面で着水を確認", 250);
     const conditions = {
