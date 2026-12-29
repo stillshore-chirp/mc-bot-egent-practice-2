@@ -1,3 +1,4 @@
+import { cell } from "./gallery.js";
 import { tool } from "./provision-needs.js";
 import type { PlayerBodyObservation as View } from "../minecraft/player-body.js";
 import { workshopAccess } from "./workshop-access.js";
@@ -459,6 +460,12 @@ export class Stores {
           })
           .slice(0, 20);
   }
+  // A fresh inspection replaces the snapshot and its failed stands. Both
+  // halves share one snapshot. Never suppress a supply trip for a label.
+  private readonly displayMisses = new WeakMap<
+    NonNullable<RoomState["storageMemory"]>[number],
+    Set<string>
+  >();
   private sampleAfter = 0;
   private markerAfter = 0;
   display(
@@ -495,6 +502,17 @@ export class Stores {
         (peer && key(peer)) === (m.mate && key(m.mate))
       );
     });
+    const stand = key(cell(c.position));
+    const displaySource = (box: (typeof nearby)[number]) => {
+      if (this.displayMisses.get(box)?.has(stand)) return;
+      return [box.position, box.mate].find(
+        (q) =>
+          q &&
+          distance(c.position, q) <= storageReach &&
+          (this.blocked.get(key(q)) ?? 0) <= Date.now() &&
+          w.visibleFloor?.({ ...q, y: q.y + 1 }) !== false,
+      );
+    };
     const supply = (test: (n: string) => boolean) => {
       if (
         tight ||
@@ -507,12 +525,7 @@ export class Stores {
           (n) => box.stock[n] && test(n) && !c.stock[n],
         );
         if (!item) continue;
-        const p = [box.position, box.mate].find(
-          (q) =>
-            q &&
-            distance(c.position, q) <= 3.7 &&
-            (this.blocked.get(key(q)) ?? 0) <= Date.now(),
-        );
+        const p = displaySource(box);
         if (p) return { position: p, item };
       }
     };
@@ -548,11 +561,10 @@ export class Stores {
           (homeReserve[n] ??
             (group === "food" ? 8 : group === "light" ? 24 : 0)),
       );
+      const sampleBox =
+        !tight && !s.locks.includes("open_window") && displaySource(m);
       const sample =
-        !tight &&
-        (this.blocked.get(key(site.support)) ?? 0) <= Date.now() &&
-        !s.locks.includes("open_window") &&
-        distance(c.position, site.support) <= 3.7 &&
+        sampleBox &&
         samples.find(
           (n) =>
             !c.stock[n] &&
@@ -597,10 +609,11 @@ export class Stores {
           phase: "近くの収納から目印を1個取り出す",
         };
       }
-      if (!holder || !sample || Date.now() < this.sampleAfter) continue;
+      if (!holder || !sampleBox || !sample || Date.now() < this.sampleAfter)
+        continue;
       if (commit) this.sampleAfter = Date.now() + 60000;
       return {
-        ...this.trip(c, { position: site.support }, { item: sample, count: 1 }),
+        ...this.trip(c, { position: sampleBox }, { item: sample, count: 1 }),
         displayUse: group,
         phase: "額縁用に" + displayNames[group] + "の見本を取り出す",
       };
@@ -1066,6 +1079,10 @@ export class Stores {
         ? { ...w.context().position }
         : undefined;
     const dimension = this.dimension;
+    const stand =
+      t.displayUse && op.kind === "open_window"
+        ? key(cell(w.context().position))
+        : undefined;
     // A marker or incidental deposit never justifies a detour.
     const after =
       t.displayUse || t.passingStore || t.spareGear === "passing"
@@ -1081,6 +1098,17 @@ export class Stores {
               );
           });
     if (!current()) return false;
+    if (stand && !after?.window) {
+      const box = this.snapshot(p, dimension);
+      if (box) {
+        const missed = this.displayMisses.get(box) ?? new Set<string>();
+        missed.add(stand);
+        this.displayMisses.set(box, missed);
+        if (t.displayUse === "marker") this.markerAfter = 0;
+        else this.sampleAfter = 0;
+      }
+      return false;
+    }
     if (!after) {
       const until = Date.now() + 60000;
       if (from && this.remoteCheck(from, p)) {

@@ -393,6 +393,7 @@ export async function verifyOrdeal(
       "table-grid": () => tableTrial(client, body, r, bot),
       diamond: () => diamondSupplyTrial(client, body, r, bot),
       refill: () => diamondSupplyTrial(client, body, r, bot, "refill"),
+      "marker-open": () => labelTrial(client, body, r, bot, true),
       labels: () => labelTrial(client, body, r, bot),
       waypoint: () => diamondSupplyTrial(client, body, r, bot, "waypoint"),
       entrance: () => diamondSupplyTrial(client, body, r, bot, "entrance"),

@@ -26,6 +26,7 @@ export async function labelTrial(
   body: PlayerBody,
   r: LocalRcon,
   bot: string,
+  failedMarker = false,
 ) {
   const store = CompanionStore.open(":memory:");
   try {
@@ -93,8 +94,75 @@ export async function labelTrial(
         throw new SmokeError("SERVER_READBACK_MISMATCH");
       room.noteInspection(p, await body.observe());
       await body.execute({ kind: "window_close" });
+      if (failedMarker && mode === "sign") {
+        room.sample();
+        const marker = room.provision(await body.observe(), () => false);
+        if (
+          !marker?.storage ||
+          marker.displayUse !== "marker" ||
+          marker.op?.kind !== "open_window"
+        )
+          throw new SmokeError("WORLD_FIXTURE_FAILED");
+        // Occlude the chest after selection, before the interaction.
+        await r.command("fill 3 78 -29 4 80 -29 stone");
+        await delay(350);
+        const attempted = { rejected: false };
+        await room.supply(
+          marker,
+          async (op) => {
+            const result = await body.execute(op);
+            checkpoint("marker-open-" + result.status);
+            attempted.rejected =
+              op.kind === "open_window" &&
+              result.status === "failed" &&
+              !result.recoveryRequired &&
+              !(await body.observe()).window;
+            return null;
+          },
+          () => true,
+        );
+        await r.command("fill 3 78 -29 4 80 -29 air");
+        await delay(850);
+        room.sample();
+        const next = room.provision(await body.observe(), () => false);
+        checkpoint(
+          "marker-same-" +
+            String(attempted.rejected) +
+            "-" +
+            (next?.op?.kind ?? "none"),
+        );
+        if (!attempted.rejected || (next?.storage && next.displayUse))
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
+        // The fixture supplies unrelated travel, never a detour selected for a label.
+        const walk = await body.execute({
+          kind: "move_to",
+          position: { x: 4.5, y: 78, z: -29.5 },
+          range: 0.45,
+        });
+        checkpoint("marker-walk-" + walk.status);
+        if (
+          walk.status !== "successful" ||
+          Math.floor((await readServerPosition(r, bot)).x) !== 4
+        )
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
+        checkpoint("marker-changed-stand");
+      }
       const dispatch: Execute = async (op) => {
         checkpoint("labels-" + mode + "-" + op.kind);
+        // As in runtime, face the interaction after the unrelated walk.
+        if (
+          failedMarker &&
+          op.kind === "open_window" &&
+          op.target.kind === "block"
+        ) {
+          const q = op.target.position;
+          const look = await body.execute({
+            kind: "look",
+            target: { x: q.x + 0.5, y: q.y + 0.5, z: q.z + 0.5 },
+          });
+          if (look.status !== "successful")
+            throw new SmokeError("SERVER_READBACK_MISMATCH");
+        }
         const result = await body.execute(op);
         if (result.status !== "successful")
           throw new SmokeError("SERVER_READBACK_MISMATCH");
@@ -227,6 +295,7 @@ export async function labelTrial(
         world.chestDisplay({ ...p, x: x + 1 })
       )
         throw new SmokeError("SERVER_READBACK_MISMATCH");
+      if (failedMarker) return;
     }
   } finally {
     store.close();
