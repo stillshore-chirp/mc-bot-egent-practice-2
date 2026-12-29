@@ -479,7 +479,7 @@ export class ControlRoom {
         isDeepStrictEqual(actual.operation, args[0])
       ) {
         observed.missedRelay =
-          action.timberRelay &&
+          action.timberRelay === true &&
           actual.operation.kind === "move_to" &&
           (actual.status === "failed" || actual.status === "interrupted") &&
           actual.bodyEvidence?.sameLife === true &&
