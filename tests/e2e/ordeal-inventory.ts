@@ -1,3 +1,4 @@
+import { initial } from "../../src/control/outcomes.js";
 import type { Execute } from "../../src/control/room.js";
 import { setTimeout as delay } from "node:timers/promises";
 import { roomSchema } from "../../src/control/model.js";
@@ -747,5 +748,165 @@ export async function nearbySalvageTrial(
     await r.command("tp " + bot + " 0.5 70 0.5");
     await r.command("fill 5 207 -19 22 207 -13 air");
     await delay(500);
+  }
+}
+
+export async function sparePickTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+) {
+  // Compare independent returns. With no room the planner can leave on
+  // another trip, which would also end the opportunity to make a spare.
+  for (const mode of ["full", "space", "consume"] as const) {
+    if (!(await returnedPick(client, body, r, bot, mode))) return false;
+  }
+  return true;
+}
+
+async function returnedPick(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+  mode: "full" | "space" | "consume",
+) {
+  const store = CompanionStore.open(":memory:");
+  const home = { x: 0, y: 208, z: 5 };
+  try {
+    for (const cmd of [
+      "difficulty peaceful",
+      "time set 3000",
+      "fill -6 207 -8 6 207 7 stone",
+      "setblock 0 208 5 chest",
+      "setblock 1 208 4 crafting_table",
+      "tp " + bot + " 0.5 208 1.5 0 0",
+      "clear " + bot,
+      ...[
+        "iron_pickaxe",
+        "iron_sword",
+        "iron_shovel",
+        "iron_axe",
+        "iron_hoe",
+        "bread 16",
+        "torch 48",
+        "stick 12",
+        "stone_pickaxe",
+        mode === "consume" ? "cobblestone 3" : "cobblestone 12",
+        "saddle 26",
+      ].map((i) => "give " + bot + " " + i),
+      ...[
+        "head iron_helmet",
+        "chest iron_chestplate",
+        "legs iron_leggings",
+        "feet iron_boots",
+      ].map(
+        (i) =>
+          "item replace entity " + bot + " armor." + i.replace(" ", " with "),
+      ),
+    ])
+      await r.command(cmd);
+    await delay(800);
+    const dimension = client.survey.context().dimension;
+    const experience = initial(dimension, Date.now());
+    experience.alarm = "無収穫の調査が継続";
+    store.writeRoom(
+      roomSchema.parse({
+        locks: ["place", "open_window"],
+        landmarks: { home },
+        experience,
+        storageMemory: [
+          { dimension, position: home, stock: {}, space: {}, at: Date.now() },
+        ],
+      }),
+    );
+    const room = makeRoom(client, store);
+    const run: Execute = async (op) => {
+      const result = await body.execute(op);
+      checkpoint("spare-" + op.kind + "-" + result.status);
+      return result.status === "successful" ? body.observe() : null;
+    };
+    for (const returning of [false, true]) {
+      const survey = returning ? home : { ...home, z: -2 };
+      await room.supply(
+        {
+          phase: "survey",
+          survey,
+          returning,
+          ...(returning ? {} : { restartFrom: home }),
+          op: {
+            kind: "move_to",
+            position: { x: 0.5, y: 208, z: returning ? 3.5 : -1.5 },
+            range: 0.45,
+          },
+        },
+        run,
+        () => true,
+      );
+    }
+    const counts = async () => {
+      const values = [];
+      for (const item of ["stone_pickaxe", "cobblestone", "stick"])
+        values.push(await readInventoryCount(r, bot, item, "#kit", "fixture"));
+      checkpoint("spare-counts-" + values.join("-"));
+      return values.join("-");
+    };
+    const next = async () => {
+      for (let i = 0; !room.provisionDue && i < 65; i++) await delay(100);
+      if (!room.provisionDue) throw new SmokeError("WORLD_FIXTURE_FAILED");
+      const view = await body.observe();
+      const used = view.self.inventory.filter(
+        (i) => i.slot >= 9 && i.slot < 45,
+      ).length;
+      const step = room.provision(view, () => false);
+      checkpoint(
+        "spare-" +
+          String(used) +
+          "-" +
+          (step?.op?.kind === "craft"
+            ? step.op.item
+            : (step?.op?.kind ?? "none")),
+      );
+      return { step, used };
+    };
+    if (mode === "space") {
+      await expectRconSuccess(r, "clear " + bot + " saddle 1");
+      await delay(450);
+    }
+    if ((await counts()) !== (mode === "consume" ? "1-3-12" : "1-12-12"))
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    const open = await next();
+    if (open.used !== (mode === "space" ? 35 : 36))
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    if (mode === "full") {
+      if (open.step?.op?.kind === "craft") {
+        await room.supply(open.step, run, () => true);
+        await counts();
+        return false;
+      }
+      return (await counts()) === "1-12-12";
+    }
+    const expected = mode === "consume" ? "2-0-10" : "2-9-10";
+    if (
+      open.step?.op?.kind !== "craft" ||
+      open.step.op.item !== "stone_pickaxe"
+    )
+      return false;
+    await room.supply(open.step, run, () => true);
+    if ((await counts()) !== expected) return false;
+    await expectRconSuccess(r, "clear " + bot + " saddle 1");
+    await delay(600);
+    const after = await next();
+    return (
+      after.used === 35 &&
+      !(
+        after.step?.op?.kind === "craft" &&
+        after.step.op.item === "stone_pickaxe"
+      ) &&
+      (await counts()) === expected
+    );
+  } finally {
+    store.close();
   }
 }

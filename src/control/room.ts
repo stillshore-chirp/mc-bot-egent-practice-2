@@ -39,7 +39,7 @@ import {
   quickPickup,
   type SupplyTrace,
 } from "./provision.js";
-import { canReceive } from "../minecraft/pickup-space.js";
+import { canReceiveCraft } from "../minecraft/pickup-space.js";
 import { Stores, type Trip } from "./storage.js";
 import { fertilizer } from "./farm.js";
 import { placedName } from "../minecraft/planting.js";
@@ -2449,10 +2449,7 @@ export class ControlRoom {
         const recipe = this.world.recipe(j.intent.item, c.stock);
         if (
           recipe?.missing === 0 &&
-          !canReceive(view.self.inventory, j.intent.item, recipe.count) &&
-          !Object.entries(recipe.input).some(
-            ([name, count]) => c.stock[name] === count,
-          )
+          !canReceiveCraft(view.self.inventory, j.intent.item, recipe)
         ) {
           this.stores.refresh(s, this.world, c);
           const space = this.stores.makeRoom(
