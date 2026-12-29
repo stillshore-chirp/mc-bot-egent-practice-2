@@ -101,6 +101,8 @@ function gallery(mode = "working") {
   const next = () => provision.next(state, w, c, view, stores, () => false);
   return {
     next,
+    trip,
+    view,
     stores,
     provision,
     chest,
@@ -288,3 +290,146 @@ it.each([0, 8])(
     else expect(plan).not.toMatchObject({ storage: { position: chest } });
   },
 );
+
+function offAxis(mode: string) {
+  const fixture = gallery(mode);
+  const { c, w, state, trip, chest } = fixture;
+  const e = state.experience;
+  const home = state.landmarks?.home;
+  if (!e || !home) throw Error("missing expedition");
+  const work = { x: 60, y: 26, z: 0 };
+  state.relay = {
+    dimension: c.dimension,
+    entry: { ...work, z: -1 },
+    work,
+    chest: { ...work, x: 61 },
+    crafting_table: { ...work, x: 59 },
+    placed: ["chest", "crafting_table"],
+    visits: 1,
+  };
+  // A productive trip cleared the alarm. The relay has no furnace.
+  e.descended = true;
+  e.alarm = "";
+  const origin = { x: 83, y: 16, z: 0 };
+  c.position = { ...origin, z: 2 };
+  trip.resumeLevel(c, home);
+  const branch = { origin, dx: 0, dz: 1 };
+  trip.rememberBranch(branch, true);
+  e.passage = { ...branch, walked: true, walkedTo: 2, at: Date.now() };
+  c.position = { ...c.position, x: 84 };
+  Object.assign(
+    chest,
+    mode === "near" ? { ...c.position, x: 86 } : { x: 6, y: 63, z: -25 },
+  );
+  Object.assign(c.stock, {
+    raw_iron: 19,
+    torch: mode === "dark" ? 0 : 186,
+    stone_pickaxe: 0,
+    iron_pickaxe: 1,
+    iron_sword: 1,
+    iron_shovel: 1,
+    iron_helmet: 1,
+    iron_chestplate: 1,
+    iron_leggings: 1,
+    iron_boots: 1,
+  });
+  const pick = fixture.view.self.equipment.hand;
+  if (!pick) throw Error("missing pick");
+  Object.assign(pick, { name: "iron_pickaxe" });
+  if (mode === "food") c.food = 12;
+  if (mode === "dig" || mode === "move_to") state.locks = [mode];
+  const unknown = { ...chest, x: chest.x + 3 };
+  if (mode === "known")
+    state.storageMemory = [
+      {
+        position: chest,
+        dimension: c.dimension,
+        at: Date.now(),
+        stock: { shield: 1 },
+        space: {},
+      },
+    ];
+  Object.assign(w, {
+    safeApproach: () => true,
+    baseChests: () => (mode === "known" ? [chest, unknown] : [chest]),
+    block: (p: Point) => {
+      if (
+        mode === "known" &&
+        p.x === unknown.x &&
+        p.y === unknown.y &&
+        p.z === unknown.z
+      )
+        return "chest";
+      if (p.x === chest.x && p.y === chest.y && p.z === chest.z) return "chest";
+      if (p.y === work.y && p.z === 0) {
+        if (p.x === 61) return "chest";
+        if (p.x === 59) return "crafting_table";
+      }
+      if (mode === "flooded" && p.x === 83 && p.y === 16 && p.z === 2)
+        return "water";
+      if (p.y < 16 || p.z >= 3) return "stone";
+      return "air";
+    },
+  });
+  return fixture;
+}
+
+it.each(["dry", "flooded"])(
+  "resumes local mining after landing off-axis with a %s tip before checking a distant chest",
+  async (mode) => {
+    const { next, provision, stores, c, w, state, view, chest } = offAxis(mode);
+    const rejoin = next();
+    expect(stores.inspect(c)?.storage.position).toEqual(chest);
+    const tip = { x: mode === "dry" ? 83 : 85, y: 16, z: 2 };
+    expect(rejoin).toMatchObject({
+      survey: tip,
+      op: { kind: "move_to" },
+      resumeFace: true,
+    });
+    if (!rejoin) throw Error("missing rejoin");
+    await provision.run(
+      rejoin,
+      state,
+      w,
+      stores,
+      async (op) => {
+        if (op.kind !== "move_to") throw Error("expected a walk");
+        c.position = op.position;
+        return view;
+      },
+      () => true,
+    );
+    expect(next()?.op).toMatchObject({
+      kind: "dig",
+      position: { x: tip.x, z: 3 },
+    });
+  },
+);
+
+it.each([
+  "near",
+  "food",
+  "dark",
+  "dig",
+  "move_to",
+  "known",
+  "hidden",
+  "broken",
+])("keeps supply and permission checks off the gallery axis (%s)", (mode) => {
+  const { next, chest, c, stores } = offAxis(mode);
+  const action = next();
+  if (mode === "known")
+    expect(stores.inspect(c)?.storage.position).toEqual({
+      ...chest,
+      x: chest.x + 3,
+    });
+  if (mode === "move_to") {
+    expect(action?.op?.kind).not.toBe("move_to");
+    return;
+  }
+  expect(action).toMatchObject({
+    storage: { position: chest },
+    op: { kind: mode === "near" ? "open_window" : "move_to" },
+    ...(mode === "known" ? { take: { item: "shield" } } : {}),
+  });
+});
