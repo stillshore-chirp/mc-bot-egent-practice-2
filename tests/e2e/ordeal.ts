@@ -8286,6 +8286,131 @@ function checkpoint(stage: string) {
 
 // Long U-shaped walk to a 52-step descent. The fifth approach ends on
 // the lowest marker. The next light is down a level corridor, not a slope.
+async function continuedStairTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+) {
+  const w = client.survey;
+  const home = { x: 0, y: 208, z: -18 };
+  const tread = (x: number) => ({ x, y: home.y - x, z: home.z });
+  const recent = Array.from({ length: 12 }, (_, i) => ({
+    ...home,
+    x: -20 - i,
+  }));
+  const trip = new Prospect();
+  const store = CompanionStore.open(":memory:");
+  try {
+    await r.command("difficulty peaceful");
+    await r.command("time set 3000");
+    await r.command("clear " + bot);
+    await r.command("fill -3 207 -20 0 207 -16 stone");
+    for (let i = 1; i <= 42; i++) {
+      await r.command(`fill ${i} ${206 - i} -19 ${i} ${207 - i} -17 stone`);
+      if (i % 6 === 0) await r.command(`setblock ${i} ${208 - i} -18 torch`);
+    }
+    await r.command("fill 43 165 -19 46 165 -17 stone");
+    await r.command("fill 43 166 -18 44 166 -18 iron_ore");
+    await r.command("tp " + bot + " 0.5 208 -17.5 -90 20");
+    await r.command(
+      "item replace entity " + bot + " weapon.mainhand with iron_pickaxe",
+    );
+    for (const item of [
+      "bread 12",
+      "torch 32",
+      "iron_sword",
+      "stone_axe",
+      "oak_planks 8",
+      "stick 8",
+      "shield",
+    ])
+      await r.command("give " + bot + " " + item);
+    await delay(1000);
+    const count = () =>
+      readInventoryCount(r, bot, "raw_iron", "#deepOre", "fixture");
+    if ((await count()) !== 0) return false;
+    // Split the approach at genuine service stops. Only the first five
+    // stops are supplied, the lower landing must be found independently.
+    for (let i = 1; i <= 6; i++) {
+      const leg = trip.plan(
+        w,
+        w.context(),
+        home,
+        () => false,
+        recent,
+        undefined,
+        true,
+        undefined,
+        i <= 5 ? tread(6 * i) : undefined,
+      );
+      if (!leg?.stairSteps || leg.returning || leg.op?.kind !== "move_to") {
+        checkpoint("deep-stop-" + String(i));
+        return false;
+      }
+      const result = await body.execute(leg.op);
+      let p = cell(await readServerPosition(r, bot));
+      for (let tick = 0; tick < 10 && key(p) !== key(leg.survey); tick++) {
+        await delay(100);
+        p = cell(await readServerPosition(r, bot));
+      }
+      checkpoint(
+        `deep-${i}-${result.status}-${p.x}-y-${p.y}-target-${leg.survey.x}`,
+      );
+      if (
+        result.status !== "successful" ||
+        key(p) !== key(leg.survey) ||
+        key(p) !== key(tread(i <= 5 ? i * 6 : 42))
+      )
+        return false;
+      trip.recordResult(leg, true, recent);
+    }
+    store.writeRoom(
+      roomSchema.parse({ landmarks: { home }, prospect: recent }),
+    );
+    const room = makeRoom(client, store);
+    let cuts = 0;
+    for (let i = 0; i < 10; i++) {
+      const step = room.provision(
+        await body.observe(),
+        () => false,
+        "selection",
+      );
+      checkpoint("deep-work-" + (step?.op?.kind ?? "none"));
+      if (!step?.op) return false;
+      await room.supply(
+        step,
+        async (action, _phase, _expected, confirmDig) => {
+          if (action.kind === "dig" && w.block(action.position) !== "iron_ore")
+            return null;
+          const result = await body.execute(
+            action,
+            undefined,
+            false,
+            confirmDig ? { confirmDig } : undefined,
+          );
+          if (result.status !== "successful") return null;
+          if (action.kind === "dig") cuts++;
+          return body.observe();
+        },
+        () => true,
+      );
+      await delay(500);
+      const collected = await count();
+      if (cuts === 2 && collected === 2) {
+        await r.command(
+          "execute store success score #deepOre fixture run execute if block 43 166 -18 air if block 44 166 -18 air",
+        );
+        checkpoint("deep-iron-" + String(collected));
+        return (await readScore(r, "#deepOre", "fixture")) === 1;
+      }
+    }
+    return false;
+  } finally {
+    store.close();
+  }
+}
+
 async function longStairTrial(
   client: MineflayerClient,
   body: PlayerBody,
@@ -16368,6 +16493,7 @@ export async function verifyOrdeal(
       "corner-rise": () => cornerRise(body, r, bot),
       "stair-memory": () => galleryTrial(client, body, r, bot, "revisit"),
       cover: () => coverTrial(client, body, r, bot),
+      "continue-stairs": () => continuedStairTrial(client, body, r, bot),
       stairs: () => longStairTrial(client, body, r, bot),
       timber: () => timberTrial(client.survey, body, r, bot),
       stump: () => edgeTrial(client.survey, body, r, bot),

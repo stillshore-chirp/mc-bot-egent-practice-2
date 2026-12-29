@@ -23,6 +23,7 @@ export const cases = [
   "corner-rise",
   "relay-exit",
   "cover",
+  "continue-stairs",
   "stairs",
   "timber",
   "stump",
