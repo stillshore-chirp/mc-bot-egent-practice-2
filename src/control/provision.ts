@@ -1657,7 +1657,7 @@ export class Provisioner {
       !canReceive(v.self.inventory, "wheat");
     const prepareSlots = (
       slots: number,
-      purpose: "local" | "passing" = "local",
+      cargo?: ReturnType<typeof passingCargo>,
     ) => {
       if (
         s.locks.includes("open_window") ||
@@ -1682,12 +1682,15 @@ export class Provisioner {
       );
       const unreserved = availableStock(s, c, w);
       const space =
-        (purpose === "passing" && slots < 3
+        (cargo && slots < 3
           ? undefined
-          : stores.makeRoom(c, unreserved, slots, purpose, v)) ??
-        (purpose === "passing" && !front
-          ? stores.stowPassing(c, unreserved, v)
-          : undefined);
+          : stores.makeRoom(
+              c,
+              unreserved,
+              slots,
+              cargo ? "passing" : "local",
+              v,
+            )) ?? (cargo && !front ? stores.stowPassing(c, cargo) : undefined);
       if (eligible(space)) return space;
     };
     if (packedForFood) {
@@ -2817,7 +2820,10 @@ export class Provisioner {
     );
     // Use a known box in reach. Keep the existing pressure threshold for
     // equipment and only move cargo that frees a slot at normal pressure.
-    const nearbyCargo = tight && !front ? passingCargo(c.stock, free, v) : [];
+    const nearbyCargo =
+      tight && !front
+        ? passingCargo(s, c, free, v, !!(this.trunk ?? this.interruptedTree))
+        : [];
     if (
       !miningJob &&
       (used >= 35 || nearbyCargo.length) &&
@@ -2834,7 +2840,7 @@ export class Provisioner {
             (m.mate && range(c.position, m.mate) <= storageReach)),
       )
     ) {
-      const space = prepareSlots(used - 32, "passing");
+      const space = prepareSlots(used - 32, nearbyCargo);
       if (space)
         return choose(
           space,

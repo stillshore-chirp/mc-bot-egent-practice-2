@@ -3693,11 +3693,21 @@ async function stowGearTrial(
   body: PlayerBody,
   r: LocalRcon,
   bot: string,
-  mode: "gear" | "tools" | "dirt" | "drops" | "copper" = "gear",
+  mode: "gear" | "tools" | "dirt" | "drops" | "copper" | "saplings" = "gear",
 ) {
   const wooden = mode === "tools";
   const copper = mode === "copper";
-  const drops = mode === "drops";
+  const drops = mode === "drops" || mode === "saplings";
+  const piles: [string, number][] =
+    mode === "saplings"
+      ? [
+          ["birch_sapling", 1],
+          ["spruce_sapling", 1],
+        ]
+      : [
+          ["egg", 2],
+          ["string", 7],
+        ];
   const store = CompanionStore.open(":memory:");
   const p = { x: 10, y: 208, z: -18 };
   try {
@@ -3715,7 +3725,7 @@ async function stowGearTrial(
               " weapon.mainhand with netherite_pickaxe",
             ...(copper
               ? ["give " + bot + " raw_copper 126"]
-              : ["give " + bot + " egg 2", "give " + bot + " string 7"]),
+              : piles.map(([item, count]) => `give ${bot} ${item} ${count}`)),
           ]
         : mode === "dirt"
           ? [
@@ -3758,6 +3768,11 @@ async function stowGearTrial(
     if (mode !== "gear") {
       const start = wooden ? 36 : 35;
       if (used(before) !== start) throw new SmokeError("WORLD_FIXTURE_FAILED");
+      if (
+        mode === "saplings" &&
+        (await readInventoryCount(r, bot, "raw_iron", "#kit", "fixture")) !== 0
+      )
+        throw new SmokeError("WORLD_FIXTURE_FAILED");
       if (copper) {
         await expectRconSuccess(r, "fill 9 208 -17 11 210 -17 iron_block");
         await delay(350);
@@ -3784,7 +3799,10 @@ async function stowGearTrial(
             ? step.deposit?.item !== "raw_copper" ||
               step.deposit.count !== (remaining === 34 ? 64 : 62)
             : drops
-              ? !["egg", "string"].includes(step.deposit?.item ?? "")
+              ? !piles.some(
+                  ([item, count]) =>
+                    step.deposit?.item === item && step.deposit.count === count,
+                )
               : wooden
                 ? !step.deposit?.item.startsWith("wooden_")
                 : step.deposit?.item !== "dirt" || step.deposit.count !== 64)
@@ -3799,7 +3817,7 @@ async function stowGearTrial(
         copper
           ? 'execute store success score #kit fixture run execute if data block 10 208 -18 {Items:[{id:"minecraft:raw_copper",count:64},{id:"minecraft:raw_copper",count:62}]}'
           : drops
-            ? 'execute store success score #kit fixture run execute if data block 10 208 -18 {Items:[{id:"minecraft:egg",count:2},{id:"minecraft:string",count:7}]}'
+            ? `execute store success score #kit fixture run execute if data block 10 208 -18 {Items:[${piles.map(([item, count]) => `{id:"minecraft:${item}",count:${count}}`).join(",")}]}`
             : wooden
               ? "execute store success score #kit fixture run execute if items block 10 208 -18 container.* wooden_pickaxe if items block 10 208 -18 container.* wooden_axe"
               : 'execute store success score #kit fixture run execute if data block 10 208 -18 {Items:[{Slot:0b,id:"minecraft:dirt",count:64},{Slot:1b,id:"minecraft:dirt",count:64}]}',
@@ -3818,6 +3836,7 @@ async function stowGearTrial(
       await room.supply(mine, dispatch, () => true);
       await delay(850);
       const next = room.provision(await body.observe(), () => false);
+      if (mode === "saplings" && next && "storage" in next) return false;
       if (next?.op?.kind === "collect_item")
         await room.supply(next, dispatch, () => true);
       const end = await body.observe();
@@ -3832,7 +3851,7 @@ async function stowGearTrial(
         (copper
           ? !stock.raw_copper
           : drops
-            ? !stock.egg && !stock.string
+            ? piles.every(([item]) => !stock[item])
             : wooden
               ? stock.iron_axe === 1
               : stock.dirt === 61) &&
@@ -16429,6 +16448,7 @@ export async function verifyOrdeal(
       stacks: () => ironStackTrial(client, body, r, bot, owner, create),
       "stow-tools": () => stowGearTrial(client, body, r, bot, "tools"),
       "stow-drops": () => stowGearTrial(client, body, r, bot, "drops"),
+      "spare-saplings": () => stowGearTrial(client, body, r, bot, "saplings"),
       "stow-copper": () => stowGearTrial(client, body, r, bot, "copper"),
       "stow-dirt": () => stowGearTrial(client, body, r, bot, "dirt"),
       stow: () => stowGearTrial(client, body, r, bot),
