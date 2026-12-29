@@ -47,6 +47,37 @@ interface Encounter {
 // dispatch, persistence or generation changes belong in the policy.
 export class EscapePolicy {
   respawnAt = 0;
+  #mealContact:
+    | { id: number; dimension: string; live: () => boolean; until: number }
+    | undefined;
+
+  noteMealContact(
+    id: number,
+    dimension: string,
+    live: () => boolean,
+    now: number,
+  ) {
+    this.#mealContact = { id, dimension, live, until: now + escapeDuration };
+  }
+  clearMealContact() {
+    this.#mealContact = undefined;
+  }
+  atMeal(
+    v: PlayerBodyObservation,
+    mobs: readonly BodyVisibleEntity[],
+    now: number,
+  ) {
+    const last = this.#mealContact;
+    if (
+      last &&
+      (now >= last.until ||
+        last.dimension !== v.dimension ||
+        !mobs.some((m) => m.id === last.id) ||
+        !last.live())
+    )
+      this.clearMealContact();
+    return meleeAtMeal(v, mobs, this.#mealContact?.id);
+  }
   #escapeUntil = 0;
   #blastExitUntil = 0;
   #blastOrigin: PlayerBodyObservation["self"]["position"] | undefined;
@@ -92,6 +123,7 @@ export class EscapePolicy {
       this.#escapeUntil = interruptedAt + escapeDuration;
   }
   newLife(now: number) {
+    this.clearMealContact();
     this.#recentMelee = undefined;
     this.respawnAt = now;
     this.#escapeUntil = 0;
@@ -262,9 +294,13 @@ export class EscapePolicy {
         );
     const protectingMeal =
       !!room &&
-      meleeAtMeal(v, mobs) &&
+      this.atMeal(v, mobs, now) &&
       room.permits({ kind: "consume" }, v.dimension) &&
       mealToProtect();
+    // Allow one more sprint after the normal five-block gap. Even
+    // a blocked route must not keep postponing the next meal.
+    const widenGap = protectingMeal && !meleeAtMeal(v, mobs);
+    if (widenGap) this.clearMealContact();
     const crisis =
       protectingMeal ||
       intercepted ||
@@ -300,6 +336,7 @@ export class EscapePolicy {
       rangedDanger,
       throwing,
       protectingMeal,
+      widenGap,
       mealToProtect,
     };
   }
@@ -488,6 +525,7 @@ export class EscapePolicy {
         op?.kind === "move_to" &&
         !!(
           breakArc ||
+          danger.widenGap ||
           bend !== undefined ||
           !!creeper ||
           !!throwing ||

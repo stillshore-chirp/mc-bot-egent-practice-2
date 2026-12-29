@@ -491,7 +491,7 @@ export interface FieldActionChecks {
   readonly watchMeal?: FieldActionChecks["watchDig"];
   readonly watchDig?: {
     readonly accept: (name: string, distance: number, dy: number) => boolean;
-    readonly interrupt: () => void;
+    readonly interrupt: (entityId?: number) => void;
   };
   readonly onTravelThreat?: (entityId: number) => void;
   readonly escapeSprint?: boolean;
@@ -2142,13 +2142,15 @@ export class MineflayerPlayerBody implements PlayerBody {
     if (!watch) return run();
     const checkContact = () => {
       if (!this.isCurrentAction(bot, signal, active)) return;
+      let id: number | undefined;
       try {
-        if (!visibleDigContact(bot, watch.accept)) return;
+        id = visibleDigContact(bot, watch.accept);
+        if (id === undefined) return;
       } catch {
         return;
       } // The entity or its chunk can unload between ticks.
       bot.off("physicsTick", checkContact);
-      watch.interrupt();
+      watch.interrupt(id);
     };
     bot.on("physicsTick", checkContact);
 

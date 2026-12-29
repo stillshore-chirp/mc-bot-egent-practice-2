@@ -43,7 +43,6 @@ import {
   blockedInflow,
   visibleThreats,
   mealContact,
-  meleeAtMeal,
   mealCover,
   shouldInterruptWork,
 } from "./field-defense.js";
@@ -1777,9 +1776,10 @@ export class CompanionRuntime {
       if (
         this.#room?.mode === "auto" &&
         this.#body.worksite &&
-        meleeAtMeal(
+        this.#escape.atMeal(
           observation,
           visibleThreats(observation, this.#ownerUsername),
+          Date.now(),
         ) &&
         this.#meals.priority(observation, this.#room) === "eat" &&
         this.#room.permits({ kind: "consume" }, observation.dimension)
@@ -4012,6 +4012,7 @@ export class CompanionRuntime {
       observation,
       edibleItems,
     );
+    this.#escape.clearMealContact();
     const contact = { approached: false };
     const step = await this.#executeLocalAction(
       operation,
@@ -4023,7 +4024,7 @@ export class CompanionRuntime {
         ? {
             watchMeal: {
               accept: mealContact,
-              interrupt: () => {
+              interrupt: (id) => {
                 const run = this.#activeBody;
                 if (
                   this.#isBodyDispatchAllowed(generation) &&
@@ -4032,6 +4033,13 @@ export class CompanionRuntime {
                   !run.controller.signal.aborted
                 ) {
                   contact.approached = true;
+                  if (id !== undefined && this.#body.trackContact)
+                    this.#escape.noteMealContact(
+                      id,
+                      observation.dimension,
+                      this.#body.trackContact(id, 10),
+                      Date.now(),
+                    );
                   run.controller.abort();
                 }
               },
@@ -4043,6 +4051,7 @@ export class CompanionRuntime {
       this.#meals.allowRetry();
       return { observation, confirmed: false, handled: true, exposed: true };
     }
+    this.#escape.clearMealContact();
     let after = step.observation;
     if (after === null) {
       try {

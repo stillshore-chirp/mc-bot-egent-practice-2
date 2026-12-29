@@ -1024,6 +1024,164 @@ describe("CompanionRuntime", () => {
     },
   );
 
+  it.each([
+    "first meal",
+    "following",
+    "gone",
+    "replacement",
+    "dead end",
+    "locked",
+    "starving",
+  ])("limits extra escapes after a meal interruption (%s)", async (mode) => {
+    vi.useFakeTimers();
+    const { store } = freshStore();
+    const base = new FakeBody(store);
+    let walks = 0;
+    const cell = ({ x, y, z }: { x: number; y: number; z: number }) =>
+      z === 0 &&
+      (y === 64 || y === 65) &&
+      (mode !== "dead end" ||
+        !walks ||
+        x >= Math.floor(base.observation.self.position.x))
+        ? "air"
+        : "stone";
+    const body = Object.assign(base, {
+      trackContact:
+        (id: number, within = 16) =>
+        () =>
+          base.observation.perception.nearbyHostiles?.entities.some(
+            (m) => m.id === id && m.distance <= within,
+          ) ?? false,
+      worksite: () => ({ cell, targets: () => [] }),
+    });
+    body.foodNames.add("bread");
+    const zombie = hostileEntity(4, 7.5);
+    body.observation = makeObservation({
+      health: 19,
+      food: mode === "starving" ? 7 : 19,
+      inventory: [foodItem("bread", 9, 2)],
+      equipment: {
+        head: gearItem("iron_helmet", 5),
+        torso: gearItem("iron_chestplate", 6),
+        legs: gearItem("iron_leggings", 7),
+        feet: gearItem("iron_boots", 8),
+      },
+      nearbyHostiles: makeNearbyHostiles([zombie]),
+    });
+    const room = new ControlRoom(
+      store,
+      {
+        block: cell,
+        recipe: () => undefined,
+        context: () => ({
+          dimension: "overworld",
+          position: body.observation.self.position,
+          stock: { bread: body.observation.self.inventory[0]?.count ?? 0 },
+          day: 1,
+          tick: 6000,
+          away: true,
+          health: 19,
+          food: body.observation.self.food ?? 0,
+          rain: false,
+        }),
+      },
+      {
+        consult: vi.fn<CompanionAgent["consult"]>(),
+        status: () => ({ requests: 0 }) as ReturnType<CompanionAgent["status"]>,
+      },
+    );
+    vi.spyOn(room, "provision").mockReturnValue(undefined);
+    const permits = room.permits.bind(room);
+    vi.spyOn(room, "permits").mockImplementation((op, dimension) =>
+      mode === "locked" && walks > 0 && op.kind === "move_to"
+        ? false
+        : permits(op, dimension),
+    );
+    const dispatch = vi.spyOn(body as PlayerBody, "execute");
+    let interrupted = false;
+    body.executeHandler = async (op, signal, fake) => {
+      const before = fake.observation;
+      const self = { ...before.self };
+      const id = "meal-" + String(fake.executed.length);
+      let nearbyHostiles = before.perception.nearbyHostiles;
+      if (op.kind === "consume" && !interrupted && mode !== "first meal") {
+        const watch = dispatch.mock.calls.at(-1)?.[3]?.watchMeal;
+        const close = hostileEntity(zombie.id, 4.73);
+        // Install the active operation before simulating the next physics tick.
+        await Promise.resolve();
+        fake.observation = {
+          ...before,
+          perception: {
+            ...before.perception,
+            nearbyHostiles: makeNearbyHostiles([close]),
+          },
+        };
+        if (watch?.accept(close.name, close.distance, 0))
+          watch.interrupt(close.id);
+        interrupted = signal?.aborted === true;
+        if (interrupted)
+          return fake.result(op, id, "interrupted", null, before);
+      }
+      if (op.kind === "move_to") {
+        walks++;
+        self.position = { ...self.position, ...op.position };
+        if (mode === "starving") self.food = 6;
+        // The same gap even after a second escape must not starve the miner.
+        const mob = {
+          ...zombie,
+          id: mode === "replacement" ? 5 : zombie.id,
+          position: { ...self.position, x: self.position.x + 7.5 },
+        };
+        nearbyHostiles = makeNearbyHostiles(mode === "gone" ? [] : [mob]);
+      }
+      if (op.kind === "consume") {
+        self.food = Math.min(20, (self.food ?? 0) + 5);
+        self.inventory = [foodItem("bread", 9)];
+      }
+      fake.observation = {
+        ...before,
+        self,
+        perception: { ...before.perception, nearbyHostiles },
+      };
+      return fake.result(op, id, "successful", fake.observation, before);
+    };
+    const runtime = new CompanionRuntime({
+      ownerUsername: "Builder",
+      store,
+      room,
+      body,
+      agent: new FakeAgent([emptyDecision()]),
+      say: async () => undefined,
+    });
+    runtimes.push(runtime);
+    await runtime.start();
+    await vi.advanceTimersByTimeAsync(6000);
+    const finish = body.results.findIndex(
+      (r) => r.operation.kind === "consume" && r.status === "successful",
+    );
+    const meal = body.results[finish];
+    expect(meal?.after?.self.inventory[0]?.count).toBe(1);
+    expect(meal?.after?.self.food).toBe(mode === "starving" ? 11 : 20);
+    const sequence = body.results.slice(0, finish + 1);
+    const moves = sequence.filter((r) => r.operation.kind === "move_to");
+    expect(sequence[0]?.operation.kind).toBe("consume");
+    expect(sequence[0]?.status).toBe(
+      mode === "first meal" ? "successful" : "interrupted",
+    );
+    expect(sequence.filter((r) => r.operation.kind === "consume")).toHaveLength(
+      mode === "first meal" ? 1 : 2,
+    );
+    expect(moves).toHaveLength(
+      mode === "first meal" ? 0 : mode === "following" ? 2 : 1,
+    );
+    for (const move of moves) {
+      expect(move.status).toBe("successful");
+      expect(move.after?.self.position.x).toBeLessThan(
+        move.before?.self.position.x ?? -Infinity,
+      );
+    }
+  });
+
   it("makes space before eating when a pack is already in reach, then resumes the meal", async () => {
     vi.useFakeTimers();
     const { store } = freshStore();
