@@ -2,7 +2,7 @@ import { runProbe } from "./probe-cases.js";
 import { withFixedGround } from "./fixture-ground.js";
 import { timberTrial, edgeTrial, treePostsTrial } from "./timber-trial.js";
 import { setTimeout as delay } from "node:timers/promises";
-import { key } from "../../src/minecraft/survey.js";
+import { key, type Point } from "../../src/minecraft/survey.js";
 import { roomSchema } from "../../src/control/model.js";
 import type { MineflayerClient } from "../../src/minecraft/mineflayer-client.js";
 import type { PlayerBody } from "../../src/minecraft/player-body.js";
@@ -270,6 +270,15 @@ export async function prepareOrdeal(r: LocalRcon) {
       r,
       `summon pillager -8.5 67 ${z} {PersistenceRequired:1b}`,
     );
+}
+
+export function homesteadVein(p: Point) {
+  return p.x === 40 && p.y >= 70 && p.y <= 72 && Math.abs(p.z) <= 6;
+}
+
+export function homesteadOreProblem(stock: number, visible: readonly Point[]) {
+  if (stock !== 0) return "homestead-carried-iron";
+  if (visible.some((p) => !homesteadVein(p))) return "homestead-stray-ore";
 }
 
 export async function verifyOrdeal(
@@ -802,6 +811,7 @@ export async function verifyOrdeal(
     await r.command("fill -4 69 -10 0 69 -10 air");
     await r.command("fill 3 69 -10 6 69 -10 air");
     const gaps = paving.map((x) => `if block ${x} 69 -10 air`).join(" ");
+    checkpoint("homestead-road");
     if (!(await score(`${ends} ${gaps} ${untouched}`)))
       throw new SmokeError("WORLD_FIXTURE_FAILED");
     // Match surviving tools/food. No armour, ores, fuel, repair stock or resistance.
@@ -822,6 +832,7 @@ export async function verifyOrdeal(
     stats.coveredThreats = s
       .live()
       .entities.filter((e) => e.name === "pillager").length;
+    checkpoint("homestead-shelter");
     if (
       s.context().tick < 11800 ||
       s.context().tick >= 12541 ||
@@ -831,10 +842,20 @@ export async function verifyOrdeal(
       s.blockLight({ x: 3, y: 70, z: 2 }) !== 14 ||
       !(await score(
         "if block 5 68 2 air if block 5 70 4 air if block -2 70 3 chest",
-      )) ||
-      s.ironSites().some((p) => s.block(p) === "iron_ore")
+      ))
     )
       throw new SmokeError("WORLD_FIXTURE_FAILED");
+    // The far vein can be visible from home. Only actual mining there
+    // counts below. Hidden ore is tested separately in rockTrial.
+    const problem = homesteadOreProblem(
+      s.context().stock.raw_iron ?? 0,
+      s.ironSites().filter((p) => s.block(p) === "iron_ore"),
+    );
+    if (problem) {
+      checkpoint(problem);
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    }
+    checkpoint("homestead-dark-ground");
     // Mark originally dark walking surfaces independently of the planner.
     const dark = new Set<string>();
     for (let x = -30; x <= 26; x++)
@@ -849,6 +870,7 @@ export async function verifyOrdeal(
             dark.add([x, y, z].join(" "));
         }
     if (!dark.size) throw new SmokeError("WORLD_FIXTURE_FAILED");
+    checkpoint("homestead-start");
     // No further changes from the test runner. Scoreboard reads are independent
     // of the bot's journal and of the stored repair list.
     await runtime.start();
@@ -948,10 +970,7 @@ export async function verifyOrdeal(
       stats.found += history.filter(
         (a) =>
           a.operation.kind === "dig" &&
-          a.operation.position.x === 40 &&
-          a.operation.position.y >= 70 &&
-          a.operation.position.y <= 72 &&
-          Math.abs(a.operation.position.z) <= 6 &&
+          homesteadVein(a.operation.position) &&
           a.status === "successful",
       ).length;
       if (
