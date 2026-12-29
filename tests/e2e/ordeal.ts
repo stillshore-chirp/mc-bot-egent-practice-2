@@ -4397,18 +4397,26 @@ async function restockedChestTrial(
   body: PlayerBody,
   r: LocalRcon,
   bot: string,
+  screened = false,
 ) {
   const store = CompanionStore.open(":memory:");
   const position = { x: 10, y: 207, z: -15 };
   const mate = { ...position, x: 11 };
   const dimension = client.survey.context().dimension;
-  const at = Date.now() - 3600000;
+  const at = Date.now() - (screened ? 1000 : 3600000);
   try {
     store.writeRoom(
       roomSchema.parse({
         landmarks: { home: position },
         storageMemory: [
-          { dimension, position, mate, stock: {}, space: {}, at },
+          {
+            dimension,
+            position,
+            mate,
+            stock: screened ? { bread: 16, iron_chestplate: 2 } : {},
+            space: {},
+            at,
+          },
         ],
       }),
     );
@@ -4416,8 +4424,9 @@ async function restockedChestTrial(
       "time set 3000",
       "clear " + bot,
       "effect give " + bot + " saturation 1 4 true",
-      "fill 7 206 -20 14 206 -12 stone",
+      "fill 7 206 -20 14 206 -12 " + (screened ? "iron_block" : "stone"),
       "fill 7 207 -20 14 210 -12 air",
+      ...(screened ? ["fill 10 207 -16 10 208 -16 iron_block"] : []),
       "setblock 10 207 -15 chest[facing=north,type=left]",
       "setblock 11 207 -15 chest[facing=north,type=right]",
       "setblock 10 207 -15 chest[facing=north,type=left]",
@@ -4431,12 +4440,19 @@ async function restockedChestTrial(
     const room = makeRoom(client, store);
     if (
       client.survey.chestMate(position)?.x !== mate.x ||
-      !room.observedEmpty(mate, dimension) ||
+      room.observedEmpty(mate, dimension) === screened ||
       client.survey.context().stock.bread
     )
       throw new SmokeError("WORLD_FIXTURE_FAILED");
     let opened = 0;
     const run: Execute = async (op) => {
+      if (op.kind === "open_window" && op.target.kind === "block") {
+        const q = op.target.position;
+        await body.execute({
+          kind: "look",
+          target: { x: q.x + 0.5, y: q.y + 0.5, z: q.z + 0.5 },
+        });
+      }
       if ((await body.execute(op)).status !== "successful")
         throw new SmokeError("SERVER_READBACK_MISMATCH");
       const view = await body.observe();
@@ -4449,7 +4465,25 @@ async function restockedChestTrial(
     };
     const next = async () => room.provision(await body.observe(), () => false);
     // One inventory check, then a separate transfer for each shortage.
-    for (const expected of [undefined, "bread", "iron_chestplate"]) {
+    if (screened) {
+      const approach = await next();
+      checkpoint("screened-" + (approach?.op?.kind ?? "none"));
+      if (approach?.op?.kind !== "move_to")
+        throw new SmokeError("MOVE_NOT_CONFIRMED");
+      await room.supply(approach, run, () => true);
+      const actual = await readServerPosition(r, bot);
+      if (
+        Math.hypot(actual.x - 10.5, actual.z + 17.5) < 0.8 ||
+        client.survey.block({ x: 10, y: 207, z: -16 }) !== "iron_block"
+      )
+        throw new SmokeError("MOVE_NOT_CONFIRMED");
+      await delay(550);
+    }
+    for (const expected of [
+      ...(screened ? [] : [undefined]),
+      "bread",
+      "iron_chestplate",
+    ]) {
       const step = await next();
       if (!step || !("storage" in step) || step.op?.kind !== "open_window")
         throw new SmokeError("MOVE_NOT_CONFIRMED");
@@ -4481,7 +4515,7 @@ async function restockedChestTrial(
         " armor.chest iron_chestplate",
     );
     if (
-      opened !== 3 ||
+      opened !== (screened ? 2 : 3) ||
       (again && "storage" in again) ||
       memory?.length !== 1 ||
       !memory[0]?.mate ||
@@ -16415,6 +16449,7 @@ export async function verifyOrdeal(
         reconnectLossTrial(client, body, r, bot, owner, create),
       "recover-wild": () =>
         mealReturnTrial(client, body, r, bot, owner, create, "berries"),
+      "screened-chest": () => restockedChestTrial(client, body, r, bot, true),
       "restocked-chest": () => restockedChestTrial(client, body, r, bot),
       "injured-harvest": () =>
         recoveryCropTrial(client, body, r, bot, owner, create, "harvest"),
