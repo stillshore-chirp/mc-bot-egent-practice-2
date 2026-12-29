@@ -192,6 +192,7 @@ export const cases = [
   "armored-meal",
   "meal-contact",
   "meal-hit",
+  "witch-corner",
   "meal-stairs",
   "blind-meal",
   "blind-resupply",

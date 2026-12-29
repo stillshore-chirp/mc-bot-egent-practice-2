@@ -953,6 +953,153 @@ export async function mealContactTrial(
   }
 }
 
+// Isolate a single magic hit from potion choice, flight and pursuit. The
+// shooter remains in place; only rounding the bend can break sight.
+export async function witchCornerTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+  owner: string,
+  create: Create,
+) {
+  const store = CompanionStore.open(":memory:", { ownerUsername: owner });
+  const runtime = create(body, owner, store, makeRoom(client, store));
+  const from = new Date().toISOString();
+  const selector = "@e[type=witch,tag=corner_fixture,limit=1]";
+  const volume = "-1 230 -1 4 234 9";
+  const covered = (p: Point) =>
+    p.x >= 2.5 && p.x < 4 && Math.floor(p.z) === 1 && Math.floor(p.y) === 231;
+  try {
+    for (const cmd of [
+      "fill " + volume + " stone",
+      "fill 0 231 0 0 233 8 air",
+      "fill 1 231 1 3 233 1 air",
+      "clear " + bot,
+      "tp " + bot + " 0.5 231 0.5 0 0",
+      "effect give " + bot + " instant_health 1 4 true",
+      "give " + bot + " bread 5",
+      "effect give " + bot + " hunger 2 180 true",
+    ])
+      await r.command(cmd);
+    await delay(2600);
+    const start = await body.observe();
+    if (
+      start.self.health !== 20 ||
+      (start.self.food ?? 20) >= 18 ||
+      (start.self.food ?? 0) < 13 ||
+      visibleThreats(start, owner).length
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    await runtime.start();
+    const active = () => store.snapshot().activeOperation;
+    for (let i = 0; i < 100 && active()?.operation.kind !== "consume"; i++)
+      await delay(40);
+    await delay(250);
+    const first = active();
+    if (first?.operation.kind !== "consume")
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    checkpoint("corner-eating");
+    // A visible witch would prevent the initial meal from starting.
+    await expectRconSuccess(
+      r,
+      'summon witch 0.5 231 8.5 {NoAI:1b,PersistenceRequired:1b,DeathLootTable:"minecraft:empty",Tags:["corner_fixture"]}',
+    );
+    await expectRconSuccess(
+      r,
+      `damage ${bot} 4 minecraft:magic by ${selector}`,
+    );
+    let hit = false;
+    let hidden = false;
+    let looks = 0;
+    const end = Date.now() + 16000;
+    while (Date.now() < end) {
+      await delay(60);
+      const ops = store.readOutcomeHistory({
+        from,
+        to: new Date().toISOString(),
+        limit: 40,
+      }).records;
+      if (ops.some((o) => !o.bodyEvidence.sameLife)) return false;
+      const meals = ops.filter((o) => o.operation.kind === "consume");
+      const live = active();
+      if (!hit) {
+        const view = await body.observe();
+        const [witch, other] = visibleThreats(view, owner);
+        if (
+          witch?.name !== "witch" ||
+          other ||
+          Math.abs(witch.distance - 8) > 0.3 ||
+          (view.self.health ?? 20) >= 20
+        )
+          continue;
+        hit = true;
+        checkpoint("corner-hit-" + String(view.self.health));
+      }
+      if (!hidden) {
+        looks = ops.filter((o) => o.operation.kind === "look_sweep").length;
+        if (
+          looks > 1 ||
+          meals.length > 1 ||
+          (live?.operation.kind === "consume" &&
+            live.operationId !== first.operationId &&
+            !covered(client.survey.context().position))
+        ) {
+          checkpoint("corner-exposed-looks-" + String(looks));
+          return false;
+        }
+        const walk = ops.find((o) => o.operation.kind === "move_to");
+        if (!walk) continue;
+        if (walk.status !== "successful") return false;
+        const at = await readServerPosition(r, bot);
+        const view = await body.observe();
+        const shooter = await readServerPosition(r, selector);
+        checkpoint("corner-move-x-" + at.x.toFixed(2));
+        if (
+          meals[0]?.status !== "interrupted" ||
+          !walk.bodyEvidence.after.position ||
+          !covered(walk.bodyEvidence.after.position) ||
+          !covered(at) ||
+          !view.perception.nearbyHostiles ||
+          visibleThreats(view, owner).length ||
+          shooter.x !== 0.5 ||
+          shooter.z !== 8.5
+        )
+          return false;
+        checkpoint(
+          "corner-hidden-" + at.x.toFixed(2) + "-looks-" + String(looks),
+        );
+        hidden = true;
+      }
+      const retry = meals[1];
+      if (!retry) continue;
+      const p = retry.bodyEvidence.before.position;
+      await r.command(
+        `execute store result score #fed fixture run data get entity ${bot} foodLevel`,
+      );
+      const fed = await readScore(r, "#fed", "fixture");
+      checkpoint("corner-meal-" + retry.status + "-fed-" + String(fed));
+      return (
+        retry.status === "successful" &&
+        !!p &&
+        covered(p) &&
+        covered(await readServerPosition(r, bot)) &&
+        fed >= 18 &&
+        (await readInventoryCount(r, bot, "bread", "#loaves", "fixture")) === 4
+      );
+    }
+    checkpoint("corner-timeout-looks-" + String(looks));
+    return false;
+  } finally {
+    await runtime.shutdown();
+    store.close();
+    await r.command("kill @e[tag=corner_fixture]");
+    await r.command("tp " + bot + " 0.5 70 0.5");
+    await r.command("clear " + bot);
+    await r.command("fill " + volume + " air");
+  }
+}
+
 export async function blindMealTrial(
   client: MineflayerClient,
   body: PlayerBody,

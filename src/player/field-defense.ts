@@ -385,7 +385,7 @@ export function escapeRoute(
       ?.endsWith("_bed");
   let offBed: PlayerOperation | undefined;
   let offScore = -Infinity;
-  // Only a confirmed shooter qualifies for trading distance for cover.
+  // Only a confirmed contact qualifies for trading distance for cover.
   const contacts = (view.perception.nearbyHostiles?.entities ?? []).filter(
     (m) =>
       !m.isPlayer &&
@@ -425,15 +425,21 @@ export function escapeRoute(
   const minimumGap = Math.min(8, start - 0.25);
   // In a concave bank even the first sideways step can cost one block.
   // Only consider that trade after a hit with a visible ranged threat.
-  const archer =
+  // The same witch can occur in both the contact and hazard lists.
+  const crossing =
     underFire &&
     view.perception.nearbyHostiles?.source ===
       "client_received_unoccluded_nearby_hostiles" &&
     start >= 6 &&
     start <= 12 &&
-    shooters.find(
+    contacts.find(
       (m) =>
-        canShoot(m) &&
+        (canShoot(m) ||
+          (m.name === "witch" &&
+            contacts.length === 1 &&
+            hazards.every(
+              (h) => h.x === m.position.x && h.z === m.position.z,
+            ))) &&
         Math.abs(m.position.y - p.y) <= 1 &&
         Math.hypot(m.position.x - p.x, m.position.z - p.z) <= start + 0.5,
     );
@@ -535,7 +541,7 @@ export function escapeRoute(
           y,
           z,
           (!!home || shooters.length > 0) && closest >= minimumGap,
-          !!archer && closest >= cornerGap,
+          !!crossing && closest >= cornerGap,
         ].join(",");
         const risk =
           n.risk +
@@ -596,19 +602,23 @@ export function escapeRoute(
           (reversal ? 4 : 0) -
           (retracing || backIntoPocket ? 1.5 : 0);
         if (
-          archer &&
+          crossing &&
           n.steps < 6 &&
           risk <= 0.45 &&
           closest >= cornerGap &&
           Math.hypot(ux, uz) >= 2 &&
           Math.abs(
-            ux * (archer.position.z - p.z) - uz * (archer.position.x - p.x),
+            ux * (crossing.position.z - p.z) - uz * (crossing.position.x - p.x),
           ) >=
-            1.8 * Math.hypot(archer.position.x - p.x, archer.position.z - p.z)
+            1.8 *
+              Math.hypot(crossing.position.x - p.x, crossing.position.z - p.z)
         ) {
-          const screened = shooters.every((m) =>
-            behindCover(map, m, x + 0.5, y, z + 0.5),
-          );
+          // A splash can land beside the player. Trade distance against a
+          // lone witch only to get behind a solid wall, never in open air.
+          const screened =
+            crossing.name === "witch"
+              ? behindCover(map, crossing, x + 0.5, y, z + 0.5)
+              : shooters.every((m) => behindCover(map, m, x + 0.5, y, z + 0.5));
           // No prolonged exchange in the open. A single evasive crossing
           // is only an option during incoming fire, never for patrol.
           const value = score + (screened ? 8 : 0);

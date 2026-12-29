@@ -1846,6 +1846,76 @@ describe("cover before eating in a dead end", () => {
   });
 });
 
+it.each([
+  "right",
+  "left",
+  "unknown wall",
+  "low wall",
+  "no hit",
+  "second hazard",
+  "unseen thrower",
+  "overlapping contact",
+  "duplicate sighting",
+  "blocked passage",
+  "close",
+  "too far forward",
+  "open retreat",
+])("witch corner escape under fire (%s)", (mode) => {
+  const witch = enemy("witch", mode === "close" ? 5 : 8);
+  const mobs = [witch];
+  if (mode === "second hazard") mobs.push(enemy("zombie", 7, { id: 3 }));
+  if (mode === "overlapping contact") mobs.push(enemy("zombie", 8, { id: 3 }));
+  const hazards = mobs.map((m) => m.position);
+  if (mode === "duplicate sighting") hazards.push({ ...witch.position });
+  const side = mode === "left" ? -1 : 1;
+  const bend = mode === "too far forward" ? 2 : 1;
+  const passage: Worksite = {
+    targets: () => [],
+    cell({ x, y, z }) {
+      if (y !== 70 && y !== 71) return "stone";
+      if (x === 0 && z >= (mode === "open retreat" ? -7 : 0) && z <= 8)
+        return "air";
+      if (z === bend && x * side >= 1 && x * side <= 3) return "air";
+      if (x !== 0 && z > bend && y === 71) {
+        if (mode === "unknown wall") return null;
+        if (mode === "low wall") return "air";
+      }
+      return "stone";
+    },
+  };
+  const clearance: number[] = [];
+  const exit = escapeRoute(
+    view(mode === "unseen thrower" ? [] : mobs, 11, null, ["bread"]),
+    passage,
+    hazards,
+    (q) => mode !== "blocked passage" || q.x !== 1,
+    [],
+    undefined,
+    undefined,
+    (gap) => clearance.push(gap),
+    false,
+    mode !== "no hit",
+  );
+  if (mode === "right" || mode === "left" || mode === "duplicate sighting") {
+    expect(exit).toMatchObject({
+      kind: "move_to",
+      position: { x: 0.5 + 3 * side, y: 70, z: 1.5 },
+    });
+    // The only way around the corner first narrows the gap from 8 to 7.
+    expect(clearance).toHaveLength(1);
+    expect(clearance[0]).toBeCloseTo(8 - 1.35);
+  } else if (mode === "open retreat") {
+    expect(exit).toMatchObject({
+      kind: "move_to",
+      position: { x: 0.5, y: 70, z: -6.5 },
+    });
+    expect(clearance).toEqual([]);
+  } else {
+    expect(exit).toBeUndefined();
+    expect(clearance).toEqual([]);
+  }
+});
+
 describe("blocked retreat under crossbow fire", () => {
   it.each([
     "turn",
