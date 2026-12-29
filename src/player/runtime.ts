@@ -1,9 +1,26 @@
+import {
+  EquipmentSearch,
+  equipmentChestSearchLimit,
+  isChestBlockName,
+  sameItemQuality,
+} from "./equipment-search.js";
 import { canReceive } from "../minecraft/pickup-space.js";
 import {
   fallingAtEye,
   isBurialBlock,
 } from "../minecraft/player-body-observation.js";
-import { recoveryHealth, routineFood } from "../minecraft/food.js";
+import {
+  automaticPickupSuppressionLimit,
+  equipmentUpkeepStepLimit,
+  automaticPickupFingerprint,
+  canPerformUpkeep,
+  visibleEquipmentChests,
+  visibleDroppedItems,
+  inventoryCount,
+  equipmentChestFingerprint,
+} from "./upkeep-observation.js";
+import { MealUpkeep } from "./meal-upkeep.js";
+import { EscapePolicy, damageReflexAttackRange } from "./escape-policy.js";
 import type { Recorder } from "../dashboard/recorder.js";
 import type { ControlRoom, Execute } from "../control/room.js";
 import { randomUUID } from "node:crypto";
@@ -16,31 +33,19 @@ import {
   FieldDefense,
   outmatched,
   travelContact,
-  clearForTravel,
-  continuingBlastPursuit,
   sprintHome,
-  finishBlastTurn,
-  closingMelee,
-  circlingPack,
-  meleeInReach,
   blastCover,
-  blastThreat,
   digThreat,
   digContact,
   damageExit,
-  escapeRoute,
   burialExit,
-  bankExit,
-  swimClear,
   lavaExit,
   blockedInflow,
-  unarmed,
   visibleThreats,
   behindCover,
   patrolExit,
   leaveScreen,
   mealContact,
-  mealThreat,
   mealCover,
   shouldInterruptWork,
 } from "./field-defense.js";
@@ -98,9 +103,7 @@ import type { CompanionStore } from "./store.js";
 import {
   type EquipmentUpgradeCandidate,
   findChestEquipmentWithdrawal,
-  findInventoryEquipmentUpgrade,
   findRetaliationWeaponUpgrade,
-  equipmentDestinationForName,
   isChestEquipmentWindow,
 } from "./equipment-upkeep.js";
 import { isImmediateStopCommand } from "./stop-command.js";
@@ -113,7 +116,7 @@ const worldChangeCoalesceMs = 1_500;
 const maintenanceCheckIntervalMs = 5_000;
 const messageLimit = 2_000;
 const defaultMemoryContextLimit = 12;
-const automaticPickupSuppressionLimit = 32;
+
 const ownerReplyUnavailable =
   "現在の状況は確認したけれど、返答を確定できなかったよ。詳しい理由はまだ分からないよ。";
 const ownerReplyFailed =
@@ -127,18 +130,15 @@ const ownerDamageInterruption =
 const ownerDamageObservationFailed =
   "ダメージ対応を優先して元の返答を中断したよ。現在の状態と返答はまだ確認できていないよ。詳しい原因はまだ分からないよ。";
 const equipmentChestReach = 4.5;
-const equipmentSearchRange = 32;
-const equipmentSweepMissCooldownMs = 10 * 60_000;
+
 const equipmentChestMoveRange = 2.5;
-const equipmentChestSearchLimit = 4;
-const equipmentChestSuppressionLimit = 64;
-const equipmentUpkeepStepLimit = 5;
+
 const outcomeReasonCodeSet: ReadonlySet<string> = new Set(
   companionOutcomeReasonCodes,
 );
-const damageReflexAttackRange = 3.2;
+
 const waterRiskObservationCooldownMs = 1_000;
-const escapeDuration = 6500;
+
 const unsafePickupDuration = 5 * 60_000;
 const waterRecoveryDryMinimumIntervalMs = 2_000;
 const waterRecoveryDryMaximumAgeMs = 10_000;
@@ -177,12 +177,6 @@ interface EquipmentStepResult {
   readonly observation: PlayerBodyObservation | null;
   readonly confirmed: boolean;
   readonly lookSweep?: PlayerOperationResult["lookSweep"] | undefined;
-}
-
-interface EquipmentSweepChestCandidate {
-  readonly name: string;
-  readonly position: BodyVisibleBlock["position"];
-  readonly distance: number;
 }
 
 interface FoodUpkeepResult extends EquipmentStepResult {
@@ -272,12 +266,6 @@ export interface CompanionDecisionPort {
   status?(): CompanionAgentStatus;
 }
 
-/**
- * Serializes all state-writing judgments and Body operations. Read-only owner
- * replies may run alongside one active goal turn. Durable stop is written
- * before cancellation; successful plans continue only after Body confirms the
- * operation and a fresh observation still matches its result.
- */
 export interface Progress {
   active: boolean;
   health: number;
@@ -305,6 +293,11 @@ export interface Expedition {
   progress?(): Progress;
   run(signal: AbortSignal, report: (stage: string) => void): Promise<void>;
 }
+/**
+ * Serializes state-writing judgments and Body operations. Read-only owner
+ * replies may overlap a goal turn. Stop fences and cancels work before
+ * attempting persistence. Continuing a plan requires fresh Body evidence.
+ */
 export class CompanionRuntime {
   #expedition: AbortController | undefined;
   #stage = "";
@@ -366,12 +359,7 @@ export class CompanionRuntime {
   #ownerFollowRequested = false;
   #returnTrail = new ReturnTrail();
   #defense = new FieldDefense();
-  #respawnAt = 0;
-  #escapeUntil = 0;
-  #blastExitUntil = 0;
-  #blastOrigin: PlayerBodyObservation["self"]["position"] | undefined;
-  #recentMelee: (() => boolean) | undefined;
-  #lastRetreat: PlayerBodyObservation["self"]["position"] | undefined;
+  readonly #escape = new EscapePolicy();
   #pursuit:
     | undefined
     | {
@@ -399,21 +387,14 @@ export class CompanionRuntime {
         from: PlayerBodyObservation["self"]["position"];
         to: BodyBlockCoordinates;
       };
-  #fatalExit:
-    | undefined
-    | {
-        from: PlayerBodyObservation["self"]["position"];
-        to: BodyBlockCoordinates;
-        until: number;
-      };
+
   #escapingSince = 0;
-  #projectileUntil = 0;
-  #lastWound = 0;
+
   #lavaBurnUntil = 0;
   #sealAfter = 0;
   #coverAfter = 0;
   #freshDigUntil = 0;
-  #failedExits: { x: number; z: number }[] = [];
+
   #damageReflexPending = false;
   #waterRecoveryActive = false;
   #waterRecoveryAttempted = false;
@@ -434,15 +415,9 @@ export class CompanionRuntime {
     until: number;
   }[] = [];
   #automaticPickupSuppressed = new Map<string, true>();
-  #foodPickupSuppressed = new Set<string>();
-  #foodPickupSuppressedAtFood: number | undefined;
-  #equipmentChestSuppressed = new Set<string>();
-  #equipmentSweepCooldown:
-    { readonly fingerprint: string; readonly expiresAt: number } | undefined;
-  #foodChestSuppressed = new Set<string>();
-  #failedEquipmentCandidateFingerprint: string | undefined;
-  #failedFoodAttemptFingerprint: string | undefined;
-  #foodUseSuppressedFingerprint: string | undefined;
+  readonly #meals: MealUpkeep;
+  readonly #equipmentSearch = new EquipmentSearch();
+
   #cachedKnowledge: PlayerKnowledge | undefined;
   #wakeAt: string | null = null;
   #wakeReason: string | null = null;
@@ -453,6 +428,11 @@ export class CompanionRuntime {
     this.#recorder = options.recorder;
     this.#ownerUsername = options.ownerUsername;
     this.#body = options.body;
+    this.#meals = new MealUpkeep(
+      options.body,
+      options.ownerUsername,
+      options.room,
+    );
     this.#store = options.store;
     this.#agent = options.agent;
     this.#say = options.say;
@@ -832,7 +812,7 @@ export class CompanionRuntime {
     this.#damagedCollectionCandidate = undefined;
     this.#damageReflexContext = undefined;
     this.#equipmentUpkeepQueued = false;
-    this.#equipmentSweepCooldown = undefined;
+    this.#equipmentSearch.resetSweep();
     this.#generation += 1;
     this.#pendingWake = undefined;
     this.#clearMaintenanceTimer();
@@ -879,7 +859,7 @@ export class CompanionRuntime {
     this.#runtimeStopLatched = false;
     this.#body.setWaterRecoveryEnabled?.(true);
     this.#stopPersistenceFailed = false;
-    this.#equipmentSweepCooldown = undefined;
+    this.#equipmentSearch.resetSweep();
     this.#armMaintenanceTimer();
     if (
       ownerMessageSequence !== undefined &&
@@ -1222,7 +1202,7 @@ export class CompanionRuntime {
     this.#waterRecoveryTargetBlock = undefined;
     this.#damagedCollectionCandidate = undefined;
     this.#equipmentUpkeepQueued = false;
-    this.#equipmentSweepCooldown = undefined;
+    this.#equipmentSearch.resetSweep();
     this.#generation += 1;
     this.#pendingWake = undefined;
     this.#clearMaintenanceTimer();
@@ -1426,7 +1406,7 @@ export class CompanionRuntime {
     return (
       (v.self.health ?? 20) < 12 &&
       !!entity.droppedItem &&
-      this.#isRoutineFood(entity.droppedItem.name) &&
+      this.#meals.isRoutineFood(entity.droppedItem.name) &&
       this.#unsafePickups.some(
         (z) =>
           z.dimension === v.dimension &&
@@ -1438,8 +1418,8 @@ export class CompanionRuntime {
 
   #riskyPickup(entity: BodyVisibleEntity, dimension: string) {
     if (
-      this.#respawnAt &&
-      Date.now() - this.#respawnAt < 60000 &&
+      this.#escape.respawnAt &&
+      Date.now() - this.#escape.respawnAt < 60000 &&
       entity.distance > 16
     )
       return true;
@@ -1746,8 +1726,7 @@ export class CompanionRuntime {
       !this.#damageReflexPending &&
       !this.#waterRecoveryTrigger &&
       !this.#waterRecoveryActive &&
-      now >= this.#escapeUntil &&
-      now >= this.#blastExitUntil &&
+      !this.#escape.active(now) &&
       !(
         pursuit?.dimension === view.dimension &&
         pursuit.until > now &&
@@ -1772,31 +1751,8 @@ export class CompanionRuntime {
       this.#waterRecoveryTrigger
     )
       return;
-    let checkEmergencyMeal = false;
-    if (observation.self.food !== null && observation.self.food < 20) {
-      const meals = this.#knownFoodInventory(observation);
-      const ordinary = meals.some((i) => this.#isRoutineFood(i.name));
-      const emergency =
-        !ordinary &&
-        criticalFoodGap(observation) &&
-        meals.some((i) => i.name === "rotten_flesh") &&
-        !this.#mealExposed(observation) &&
-        room.permits(
-          { kind: "consume", item: "rotten_flesh" },
-          observation.dimension,
-        );
-      if (ordinary || emergency) {
-        const key = foodAttemptFingerprint(observation, meals);
-        if (
-          key !== this.#failedFoodAttemptFingerprint &&
-          key !== this.#foodUseSuppressedFingerprint
-        ) {
-          if (ordinary) return;
-          checkEmergencyMeal = true;
-        }
-      }
-    }
-    const covered = this.#indoorSupplies(observation);
+    const priority = this.#meals.priority(observation, room);
+    if (priority === "eat") return;
     return room.provision(
       observation,
       (p) =>
@@ -1807,8 +1763,8 @@ export class CompanionRuntime {
             Math.hypot(p.x - a.x, p.y - a.y, p.z - a.z) < 16,
         ),
       stage,
-      covered,
-      checkEmergencyMeal,
+      this.#indoorSupplies(observation),
+      priority === "check-reserve",
     );
   }
 
@@ -1895,7 +1851,13 @@ export class CompanionRuntime {
         const food = await this.#runFoodUpkeep(observation, generation);
         if (this.#recheckMealDanger(food, generation)) return;
         if (!this.#isCurrent(generation) || this.#isStopped()) return;
-        observation = food.observation ?? observation;
+        if (
+          !food.observation ||
+          !canContinuePlan(observation, food.observation, undefined) ||
+          !canPerformUpkeep(food.observation)
+        )
+          return;
+        observation = food.observation;
         if (this.#hasActiveBodyRun() || this.#store.snapshot().plan !== null)
           return;
         if (await this.#closeIndoorDoor(observation, generation)) return;
@@ -2011,7 +1973,7 @@ export class CompanionRuntime {
       return false;
     const now = Date.now(),
       s = v.self;
-    const freshLife = now - this.#respawnAt < 15000;
+    const freshLife = now - this.#escape.respawnAt < 15000;
     const mobs = visibleThreats(v, this.#ownerUsername);
     const near = mobs[0];
     const retry = () =>
@@ -2023,25 +1985,13 @@ export class CompanionRuntime {
     // A spawn packet can arrive before the new entities, health and terrain.
     if (
       freshLife &&
-      now - this.#respawnAt < 1300 &&
+      now - this.#escape.respawnAt < 1300 &&
       (!near || (s.health ?? 0) <= 0)
     ) {
       retry();
       return true;
     }
-    const chase =
-      now < this.#escapeUntil &&
-      !!near &&
-      (continuingBlastPursuit(mobs, now < this.#blastExitUntil) ||
-        (near.name === "witch" && near.distance < 16) ||
-        (near.distance < (s.inWater ? 16 : 15) &&
-          (freshLife ||
-            hurt ||
-            s.inWater === true ||
-            !clearForTravel(v, mobs))));
-    // Loss of contact ends the spawn-specific tactics even when this
-    // observation needs no action. Keep the ordinary escape timer intact.
-    if (!chase) this.#spawnPursuit = false;
+    const chase = this.#escape.isPursued(v, mobs, now, freshLife, hurt);
     if (s.sleeping || s.mountedEntityId !== null || (s.health ?? 0) <= 0)
       return false;
     const map = this.#body.worksite();
@@ -2060,7 +2010,8 @@ export class CompanionRuntime {
         map.cell({ ...blockage, y: blockage.y + 1 }),
       );
       const exit =
-        stacked && burialExit(v, blockage, map, permitted, this.#failedExits);
+        stacked &&
+        burialExit(v, blockage, map, permitted, this.#escape.failedExits);
       if (exit) {
         this.#escapingSince = now;
         try {
@@ -2082,11 +2033,11 @@ export class CompanionRuntime {
             (Math.abs(pos.x - blockage.x - 0.5) >= 0.74 ||
               Math.abs(pos.z - blockage.z - 0.5) >= 0.74)
           ) {
-            this.#failedExits = [];
+            this.#escape.clearFailures();
             retry();
             return true;
           }
-          this.#failedExits = [...this.#failedExits.slice(-2), exit];
+          this.#escape.noteFailedExit(exit);
           // A failed move can still change the overlapping cell. Dig only
           // after reading the actual obstruction again.
           const fresh = after ?? (await this.#body.observe());
@@ -2151,7 +2102,7 @@ export class CompanionRuntime {
       v,
       map,
       permitted,
-      this.#failedExits,
+      this.#escape.failedExits,
       now < this.#lavaBurnUntil ||
         now < this.#freshDigUntil ||
         hurt ||
@@ -2247,7 +2198,9 @@ export class CompanionRuntime {
     ) {
       if (
         (s.food ?? 20) < 20 &&
-        s.inventory.some((i) => i.count > 0 && this.#isRoutineFood(i.name)) &&
+        s.inventory.some(
+          (i) => i.count > 0 && this.#meals.isRoutineFood(i.name),
+        ) &&
         (!this.#room || this.#room.permits({ kind: "consume" }, v.dimension))
       )
         await this.#runFoodUpkeep(v, generation);
@@ -2306,7 +2259,7 @@ export class CompanionRuntime {
       !near &&
       !freshLife &&
       !runway &&
-      (hurt || now < this.#projectileUntil) &&
+      (hurt || this.#escape.projectileRecent(now)) &&
       this.#body.poisoned?.() &&
       (this.#indoorSupplies(v) ||
         (seen?.dimension === v.dimension &&
@@ -2321,270 +2274,42 @@ export class CompanionRuntime {
       }
       return false;
     }
-    const repeated = hurt && !lava && now - this.#lastWound < 6000;
-    if (hurt && !lava) this.#lastWound = now;
-    // A hit during a stationary meal is enough to try a different footing.
-    // Only this damage wake can request the move. With no usable exit the
-    // normal damage response still runs and eating can resume.
-    const mealHit =
-      this.#damageReflexContext?.interruptedMeal === true &&
-      !s.inWater &&
-      !s.onFire &&
-      !s.suffocating &&
-      (s.food ?? 0) > 6;
-    const unseen =
-      hurt && !lava && !near && (mealHit || repeated || (s.health ?? 20) <= 12);
-    if (unseen) this.#projectileUntil = now + 6000;
-    const missiles =
-      now < this.#projectileUntil || hurt || freshLife
-        ? (map.rangedHazards?.() ?? [])
-        : [];
-    // A nearby drowned also appears in rangedHazards without a trident.
-    // In water use the contact assessment to decide, and the full set of
-    // hazards for the direction of the swim.
-    const rangedDanger =
-      !s.inWater &&
-      missiles.length > 0 &&
-      (hurt || now < this.#projectileUntil);
-    const throwing = mobs.find(
-      (m) =>
-        m.name === "witch" &&
-        (m.distance <= 12 ||
-          (m.id === seen?.id &&
-            seen.dimension === v.dimension &&
-            seen.until > now &&
-            seen.nearby())),
+    const context = {
+      v,
+      mobs,
+      map,
+      room,
+      now,
+      hurt,
+      freshLife,
+      chase,
+      lava,
+      travelThreat,
+      permitted,
+      runway,
+      pursuit: seen,
+      patrolExit: () => this.#patrolExit(v, mobs),
+    };
+    const danger = this.#escape.assess(
+      context,
+      this.#meals,
+      this.#damageReflexContext?.interruptedMeal === true,
+      () =>
+        room &&
+        room.wakeAtHutEntrance() &&
+        !this.#store.snapshot().plan &&
+        this.#store.work()?.status !== "active"
+          ? this.#dailySupplies(room, v, "preview")?.hutStep
+          : undefined,
     );
-    if (
-      !hurt &&
-      !lava &&
-      !freshLife &&
-      !rangedDanger &&
-      this.#patrolExit(v, mobs)
-    )
-      return false;
-    // A navigation interrupt is not damage. Reacquire the same visible
-    // contact before committing to an escape, even when still at full health.
-    const intercepted =
-      travelThreat !== undefined &&
-      mobs.some(
-        (m) => m.id === travelThreat && (m.distance <= 10 || m === throwing),
-      );
-    // A bend can hide a close pursuer for the first observation after
-    // escape. Clear the bend once before eating or turning back for
-    // supplies while wounded. The tracker proves proximity in this life,
-    // never a direction: steer away from our own previous footing.
-    const recentMelee = this.#recentMelee;
-    this.#recentMelee = undefined;
-    const arc =
-      !near &&
-      !lava &&
-      !hurt &&
-      !s.inWater &&
-      !v.window &&
-      now < this.#blastExitUntil &&
-      this.#blastOrigin &&
-      (v.dimension === "overworld" || v.dimension === "minecraft:overworld")
-        ? finishBlastTurn(v, this.#room?.landmarks?.home, this.#blastOrigin)
-        : undefined;
-    if (!arc) this.#blastOrigin = undefined;
-    const bend =
-      arc ??
-      (!near &&
-      !lava &&
-      !s.inWater &&
-      !v.window &&
-      now < this.#escapeUntil &&
-      this.#lastRetreat?.dimension === v.dimension &&
-      recentMelee?.() &&
-      (freshLife ||
-        ((s.food ?? 20) < 20 &&
-          ((s.health ?? 20) < 16 ||
-            s.inventory.some(
-              (i) => i.count > 0 && this.#isRoutineFood(i.name),
-            ))))
-        ? this.#lastRetreat
-        : undefined);
-    // A closed refuge is a better escape than an open-field turn when the
-    // whole crossing leads directly away from the single pursuer. Leave the
-    // damage reflex, new threats and hazardous terrain in control.
-    if (
-      this.#room &&
-      !hurt &&
-      !intercepted &&
-      !lava &&
-      !freshLife &&
-      !chase &&
-      !bend &&
-      !s.inWater &&
-      !s.onFire &&
-      !s.suffocating &&
-      !rangedDanger &&
-      mobs.length === 1 &&
-      near &&
-      closingMelee(v, mobs, true) &&
-      !outmatched(v, mobs) &&
-      this.#room.wakeAtHutEntrance() &&
-      !this.#store.snapshot().plan &&
-      this.#store.work()?.status !== "active"
-    ) {
-      const cover = this.#dailySupplies(this.#room, v, "preview")?.hutStep;
-      if (cover?.closed) return false;
-      if (cover?.entering) {
-        const { inside } = cover.hut;
-        const dx = inside.x + 0.5 - s.position.x,
-          dz = inside.z + 0.5 - s.position.z;
-        if (
-          dx * (near.position.x - s.position.x) +
-            dz * (near.position.z - s.position.z) <
-          0
-        )
-          return false;
-      }
-    }
-    // A clear shot prevents using the reserve. Decide whether to seek
-    // cover without requiring the meal to be safe already.
-    const mealToProtect = () =>
-      (s.food ?? 20) < 20 &&
-      this.#knownFoodInventory(v).some(
-        (item) =>
-          item.name !== "rotten_flesh" ||
-          (canUseRottenFleshLastResort(v) &&
-            room?.permits(
-              { kind: "consume", item: "rotten_flesh" },
-              v.dimension,
-            )),
-      );
-    const crisis =
-      intercepted ||
-      (!!this.#room &&
-        !s.inWater &&
-        closingMelee(v, mobs, hurt || now - this.#lastWound < 2500)) ||
-      (!!room &&
-        !!mealThreat(mobs) &&
-        (s.health ?? 20) < 16 &&
-        mealToProtect()) ||
-      (outmatched(v, mobs) && (hurt || !!this.#room || mobs.length > 1)) ||
-      (hurt &&
-        near &&
-        near.distance <= damageReflexAttackRange &&
-        (s.inWater === true || (s.health ?? 20) <= 17 || repeated) &&
-        unarmed(v));
-    if (
-      !lava &&
-      !chase &&
-      !runway &&
-      !bend &&
-      !crisis &&
-      !(freshLife && near && near.distance <= 12) &&
-      !unseen &&
-      !rangedDanger
-    )
-      return false;
-    if (now >= this.#escapeUntil) {
-      this.#lastRetreat = undefined;
-      this.#retreatTrail = [];
-      this.#failedExits = [];
+    if (!danger) return false;
+    if (this.#escape.begin(now, freshLife))
       this.#rememberRisk(s.position, v.dimension, now + unsafePickupDuration);
-    }
-    const hazards = [...mobs.map((m) => m.position), ...missiles];
-    // If no source can be seen, leave the location of the repeated hit.
-    // This never supplies a target for an attack.
-    if (!hazards.length) hazards.push(bend ?? s.position);
-    if (freshLife) this.#spawnPursuit = true;
-    this.#escapeUntil = now + escapeDuration;
-    const fatal = this.#fatalExit;
-    const sameSpawn =
-      freshLife &&
-      fatal &&
-      now < fatal.until &&
-      fatal.from.dimension === v.dimension &&
-      Math.hypot(
-        fatal.from.x - s.position.x,
-        fatal.from.y - s.position.y,
-        fatal.from.z - s.position.z,
-      ) < 1.5;
-    // The first turn must clear the spawn enclosure. Once outside, do
-    // not spend the entire spawn grace period running away from home.
-    const home =
-      (intercepted || chase || arc) &&
-      ["overworld", "minecraft:overworld"].includes(v.dimension)
-        ? this.#room?.landmarks?.home
-        : undefined;
-    const breakArc =
-      !!home &&
-      chase &&
-      !freshLife &&
-      !s.inWater &&
-      !lava &&
-      !missiles.length &&
-      circlingPack(v, mobs, home, this.#retreatTrail, now);
-    const clearOfSpawn =
-      home &&
-      now - this.#respawnAt >= 4000 &&
-      Math.hypot(s.position.x - home.x, s.position.z - home.z) >= 14;
-    let clearance: number | undefined;
-    const bank = s.inWater
-      ? bankExit(
-          v,
-          map,
-          hazards,
-          (p) => !this.#room?.excludes(p, v.dimension),
-          this.#failedExits,
-        )
-      : undefined;
-    const deep =
-      s.inWater &&
-      map.cell({
-        x: Math.floor(s.position.x),
-        y: Math.floor(s.position.y) - 1,
-        z: Math.floor(s.position.z),
-      }) === "water";
-    // Escape is a move, not an expedition. Unrelated inventory locks
-    // do not veto it. Check the destination and each intermediate cell.
-    const safeBank = () =>
-      bankExit(v, map, hazards, permitted, this.#failedExits);
-    const wading =
-      bank?.kind === "move_to" &&
-      bank.position.y === Math.floor(s.position.y) &&
-      map.cell({
-        x: Math.floor(bank.position.x),
-        y: bank.position.y,
-        z: Math.floor(bank.position.z),
-      }) === "water";
-    const swim =
-      lava ??
-      (!v.window &&
-      this.#room &&
-      bank?.kind === "move_to" &&
-      (wading || (deep && bank.position.y === Math.floor(s.position.y) + 1))
-        ? {
-            op: bank,
-            guard: () => {
-              const fresh = safeBank();
-              return (
-                fresh?.kind === "move_to" &&
-                fresh.position.x === bank.position.x &&
-                fresh.position.z === bank.position.z &&
-                fresh.position.y === bank.position.y
-              );
-            },
-          }
-        : s.inWater &&
-            !bank &&
-            !v.window &&
-            (hurt || chase) &&
-            near &&
-            this.#room
-          ? swimClear(v, map, hazards, permitted, this.#failedExits)
-          : undefined);
-    // New lives still need to recognise pursuit, even though melee
-    // counterattacks are deferred until the spawn escape is over.
-    const pursuer =
-      this.#room && !s.inWater && !lava
-        ? mobs.find((m) => meleeInReach(v, [m]))
-        : undefined;
-    const melee = !!pursuer && !freshLife;
+    const { throwing, rangedDanger, missiles, mealToProtect } = danger;
+    const { swim, pursuer, melee, hazards, exit } = this.#escape.route(
+      context,
+      danger,
+    );
     if (melee) this.#defense.noteAttacker(mobs, this.#body, now);
     const response =
       melee && !rangedDanger && !throwing && !missiles.length
@@ -2619,53 +2344,7 @@ export class CompanionRuntime {
     const recordRetreat = melee
       ? this.#defense.trackRetreat(mobs, this.#body)
       : undefined;
-    const op: PlayerOperation | undefined = v.window
-      ? { kind: "window_close" }
-      : lava
-        ? lava.op
-        : s.inWater
-          ? (bank ?? swim?.op)
-          : (runway ??
-            escapeRoute(
-              v,
-              map,
-              hazards,
-              (p) => !this.#room?.excludes(p, v.dimension),
-              this.#failedExits,
-              !breakArc && (!freshLife || clearOfSpawn) ? home : undefined,
-              sameSpawn ? fatal.to : undefined,
-              (gap) => {
-                clearance = gap;
-              },
-              this.#spawnPursuit,
-              hurt,
-              melee && this.#lastRetreat?.dimension === v.dimension
-                ? this.#lastRetreat
-                : undefined,
-              throwing || now - this.#lastWound < 10000
-                ? this.#retreatTrail.filter(
-                    (t) =>
-                      t.dimension === v.dimension &&
-                      now - t.at < (throwing ? 12000 : 30000),
-                  )
-                : now < this.#blastExitUntil
-                  ? this.#retreatTrail
-                      .slice(-1)
-                      .filter(
-                        (t) =>
-                          t.dimension === v.dimension &&
-                          now - t.at < escapeDuration,
-                      )
-                  : [],
-            ));
-    const blast = blastThreat(mobs);
-    const creeper =
-      blast ??
-      (chase || intercepted
-        ? mobs.find(
-            (m) => m.name === "creeper" && (chase || m.id === travelThreat),
-          )
-        : undefined);
+    const { op, clearance, blast, creeper, sprint, stillInReach } = exit();
     // Reaching the centre of the same block does not break a line of fire.
     // Prefer a real exit. If placement fails, let other responses run.
     if (
@@ -2751,7 +2430,7 @@ export class CompanionRuntime {
               !blast &&
               sheltered?.dimension === v.dimension &&
               screen.position.y === Math.floor(s.position.y) + 1 &&
-              !this.#mealExposed(sheltered) &&
+              !this.#meals.mealExposed(sheltered) &&
               room.permits({ kind: "consume" }, v.dimension)
             )
               await this.#runFoodUpkeep(sheltered, generation);
@@ -2763,17 +2442,7 @@ export class CompanionRuntime {
     }
     // A single step along the wall can leave both endpoints in reach.
     // Keep the walk as a fallback if the target cannot be struck.
-    const stillInReach =
-      op?.kind === "move_to" &&
-      near &&
-      op.position.y === Math.floor(s.position.y) &&
-      Math.hypot(op.position.x - s.position.x, op.position.z - s.position.z) <
-        1.5 &&
-      Math.hypot(
-        op.position.x - near.position.x,
-        op.position.z - near.position.z,
-        op.position.y - near.position.y,
-      ) <= 2.95;
+
     if (
       (!op || stillInReach) &&
       melee &&
@@ -2814,41 +2483,20 @@ export class CompanionRuntime {
       }
     }
     if (!op || (this.#room && !this.#room.permits(op, v.dimension))) {
-      this.#failedExits = [];
+      this.#escape.clearFailures();
       // With no walkable exit, allow the normal contact / damage defence.
       if (
         !hurt &&
         (!near || near.distance > 3) &&
         freshLife &&
-        now - this.#respawnAt < 1800
+        now - this.#escape.respawnAt < 1800
       ) {
         retry();
         return true;
       }
       return false;
     }
-    const sprint =
-      (s.food ?? 0) > 6 &&
-      op.kind === "move_to" &&
-      !!(
-        !!runway ||
-        breakArc ||
-        bend !== undefined ||
-        !!creeper ||
-        !!throwing ||
-        (chase && mobs.some((m) => m.name === "witch")) ||
-        (melee &&
-          (chase ||
-            now - this.#lastWound < 2500 ||
-            (near?.distance ?? Infinity) <= 4)) ||
-        (near &&
-          ((freshLife && near.distance <= 8) ||
-            (this.#spawnPursuit &&
-              chase &&
-              near.distance <= 6 &&
-              (s.health ?? 20) < 16 &&
-              (s.food ?? 0) >= 12)))
-      );
+
     const stillClose = pursuer
       ? this.#body.trackContact?.(pursuer.id, 7)
       : undefined;
@@ -2856,7 +2504,11 @@ export class CompanionRuntime {
     // contact. Otherwise the next walk can immediately re-enter range.
     const nearby = throwing && this.#body.trackContact?.(throwing.id, 23);
     this.#escapingSince = now;
-    if (freshLife && now - this.#respawnAt < 4000 && op.kind === "move_to") {
+    if (
+      freshLife &&
+      now - this.#escape.respawnAt < 4000 &&
+      op.kind === "move_to"
+    ) {
       this.#spawnMove = { from: { ...s.position }, to: op.position };
     }
     try {
@@ -2900,18 +2552,7 @@ export class CompanionRuntime {
       );
       if (this.#isBodyDispatchAllowed(generation)) {
         if (!lava && !s.inWater && op.kind === "move_to" && result.confirmed) {
-          if (creeper) {
-            this.#blastExitUntil = this.#escapeUntil;
-            // Keep the recent stretch of our own path as the inside
-            // of the turn. A single step can already point away from
-            // the approach while the route still cuts back across it.
-            const trail = this.#retreatTrail;
-            const from = trail.at(-2) ?? trail.at(-1);
-            this.#blastOrigin =
-              from?.dimension === v.dimension && now - from.at < escapeDuration
-                ? { x: from.x, y: from.y, z: from.z, dimension: from.dimension }
-                : { ...s.position };
-          }
+          if (creeper) this.#escape.blastTurn(v, now);
           // A witnessed pursuit can outlast line of sight at a closed door.
           // Keep only the last sighting. Never renew it from behind a wall.
           if (nearby) {
@@ -2933,21 +2574,15 @@ export class CompanionRuntime {
               await this.#closeIndoorDoor(result.observation, generation);
             if (!this.#isBodyDispatchAllowed(generation)) return true;
           }
-          this.#retreatTrail.push({
-            ...s.position,
-            dimension: v.dimension,
-            at: now,
-          });
-          if (this.#retreatTrail.length > 16) this.#retreatTrail.shift();
+          this.#escape.recordStep(v, now);
         }
         if (pursuer && op.kind === "move_to" && result.confirmed) {
-          this.#lastRetreat = { ...s.position };
-          this.#recentMelee = stillClose;
+          this.#escape.recordContact(v, stillClose);
           recordRetreat?.();
         }
         if (op.kind === "move_to" && !result.confirmed)
-          this.#failedExits = [...this.#failedExits.slice(-2), op.position];
-        else this.#failedExits = [];
+          this.#escape.noteFailedExit(op.position);
+        else this.#escape.clearFailures();
         retry();
       }
     } finally {
@@ -3001,13 +2636,13 @@ export class CompanionRuntime {
           break;
         } catch (error) {
           if (
-            !this.#respawnAt ||
-            Date.now() - this.#respawnAt >= 5000 ||
+            !this.#escape.respawnAt ||
+            Date.now() - this.#escape.respawnAt >= 5000 ||
             !this.#isBodyDispatchAllowed(generation)
           )
             throw error;
           await delay(
-            Date.now() - this.#respawnAt < 1500 ? 35 : 150,
+            Date.now() - this.#escape.respawnAt < 1500 ? 35 : 150,
             undefined,
             { signal: controller.signal },
           );
@@ -3377,9 +3012,7 @@ export class CompanionRuntime {
                     ...(stock?.op === op && stock.workshopDoor
                       ? { workshopDoor: stock.workshopDoor }
                       : {}),
-                    ...(stock?.op === op &&
-                    "resumeFace" in stock &&
-                    stock.resumeFace
+                    ...(stock?.op === op && stock.survey && stock.resumeFace
                       ? {
                           stopOnStall: "resumeFace" as const,
                           onReachableIron: (position: {
@@ -3420,7 +3053,7 @@ export class CompanionRuntime {
                       : {}),
                     ...(!job?.urgent && this.#body.worksite
                       ? {
-                          ...(Date.now() < this.#blastExitUntil &&
+                          ...(this.#escape.avoidingBlast(Date.now()) &&
                           sprintHome(latest, op.position, room.landmarks?.home)
                             ? { escapeSprint: true }
                             : {}),
@@ -3610,37 +3243,35 @@ export class CompanionRuntime {
           return;
         }
       }
-      const nearbyDroppedItems = visibleDroppedItems(observation);
       const protectedArea = this.#indoorSupplies(observation);
-      const automaticPickupRange =
-        observation.perception.nearbyDroppedItems?.maxDistance ??
-        observation.perception.maxDistance;
-      const automaticEquipmentEligible =
+      const automaticUpkeep =
         wake.mode === undefined &&
         wake.ownerMessage === undefined &&
         snapshot.plan === null &&
         snapshot.activeOperation === null &&
-        !this.#maintenanceActionInFlight &&
-        observation.self.health !== null &&
-        observation.self.health > 0 &&
-        canPerformUpkeep(observation);
-      if (
-        wake.mode === undefined &&
-        wake.ownerMessage === undefined &&
-        snapshot.plan === null &&
-        snapshot.activeOperation === null &&
-        !this.#maintenanceActionInFlight &&
-        canPerformUpkeep(observation)
-      ) {
+        !this.#maintenanceActionInFlight;
+      if (automaticUpkeep && canPerformUpkeep(observation)) {
         const food = await this.#runFoodUpkeep(observation, generation);
         if (this.#recheckMealDanger(food, generation)) return;
-        if (food.handled) {
+        if (!this.#isBodyDispatchAllowed(generation)) return;
+        // Even an unsuccessful food search may have moved the player or
+        // closed a window. Re-evaluate equipment and pickups from that view.
+        const fresh = food.observation;
+        if (
+          food.handled ||
+          !fresh ||
+          !canContinuePlan(observation, fresh, undefined) ||
+          !canPerformUpkeep(fresh)
+        ) {
           this.#setWakeTimer(this.#minWaitMs, {
             reason: "food upkeep completed; continue after a fresh observation",
           });
           return;
         }
+        observation = fresh;
       }
+      const automaticEquipmentEligible =
+        automaticUpkeep && canPerformUpkeep(observation);
       if (
         automaticEquipmentEligible &&
         (!this.#room || (observation.self.food ?? 0) < 8) &&
@@ -3669,7 +3300,10 @@ export class CompanionRuntime {
         observation.self.health !== null &&
         observation.self.health > 0
       ) {
-        const target = nearbyDroppedItems
+        const automaticPickupRange =
+          observation.perception.nearbyDroppedItems?.maxDistance ??
+          observation.perception.maxDistance;
+        const target = visibleDroppedItems(observation)
           .filter(
             (entity) =>
               entity.droppedItem !== undefined &&
@@ -4257,7 +3891,7 @@ export class CompanionRuntime {
       return;
     if (
       (view.self.food ?? 20) < 14 &&
-      view.self.inventory.some((item) => this.#isRoutineFood(item.name))
+      view.self.inventory.some((item) => this.#meals.isRoutineFood(item.name))
     ) {
       this.#store.saveWork(work, { goal: goalFor(work), plan: null });
       const food = await this.#runFoodUpkeep(view, generation);
@@ -4464,8 +4098,7 @@ export class CompanionRuntime {
     }
 
     // A new explicit request is a deliberate retry of previously inspected chests.
-    this.#equipmentChestSuppressed.clear();
-    this.#failedEquipmentCandidateFingerprint = undefined;
+    this.#equipmentSearch.explicitRequest();
     try {
       await this.#runEquipmentUpkeep(observation, generation, true);
     } finally {
@@ -4482,20 +4115,6 @@ export class CompanionRuntime {
         true,
       );
     return true;
-  }
-
-  #knownFoodInventory(current: PlayerBodyObservation) {
-    return current.self.inventory.filter(
-      (item) =>
-        item.slot >= 9 &&
-        item.slot < 45 &&
-        item.count > 0 &&
-        this.#isKnownFood(item.name),
-    );
-  }
-
-  #mealExposed(observation: PlayerBodyObservation) {
-    return !!mealThreat(visibleThreats(observation, this.#ownerUsername));
   }
 
   async #runFoodUpkeep(
@@ -4520,39 +4139,14 @@ export class CompanionRuntime {
 
     // Reassess a newly exposed retrieval once, without repeatedly
     // withholding food when there is no defensive action available.
-    const wasExposed = this.#mealExposed(observation);
-    const newExposure = () => !wasExposed && this.#mealExposed(observation);
+    const wasExposed = this.#meals.mealExposed(observation);
+    const newExposure = () =>
+      !wasExposed && this.#meals.mealExposed(observation);
 
-    if (
-      this.#foodPickupSuppressedAtFood !== undefined &&
-      this.#foodPickupSuppressedAtFood !== food
-    ) {
-      this.#foodPickupSuppressed.clear();
-      this.#foodChestSuppressed.clear();
-    }
-    this.#foodPickupSuppressedAtFood = food;
-
-    const knownFoodInventory = (view: PlayerBodyObservation) =>
-      this.#knownFoodInventory(view);
-    const ordinaryFoodInventory = (
-      current: PlayerBodyObservation,
-    ): BodyItemStack[] =>
-      knownFoodInventory(current).filter((item) =>
-        this.#isRoutineFood(item.name),
-      );
-    let edibleItems = ordinaryFoodInventory(observation);
-    let foodInventory = knownFoodInventory(observation);
-    let fingerprint = foodAttemptFingerprint(observation, foodInventory);
-    if (this.#foodUseSuppressedFingerprint === fingerprint) {
-      return {
-        observation,
-        confirmed: false,
-        handled: false,
-      };
-    }
-    if (this.#foodUseSuppressedFingerprint !== undefined)
-      this.#foodUseSuppressedFingerprint = undefined;
-    if (this.#failedFoodAttemptFingerprint === fingerprint)
+    const active = () => this.#isCurrent(generation) && !this.#isStopped();
+    this.#meals.begin(food);
+    let { edibleItems, fingerprint } = this.#meals.inspect(observation);
+    if (this.#meals.skip(fingerprint))
       return {
         observation,
         confirmed: false,
@@ -4560,51 +4154,19 @@ export class CompanionRuntime {
       };
 
     if (edibleItems.length === 0) {
-      const maxDistance =
-        observation.perception.nearbyDroppedItems?.maxDistance ??
-        observation.perception.maxDistance;
-      const covered = this.#indoorSupplies(observation);
-      const eligibleFoodDrop = (entity: BodyVisibleEntity): boolean =>
-        (!covered || covered(entity.position)) &&
-        !this.#room?.contestedPickup(observation, entity.position) &&
-        !this.#injuredFoodPickup(observation, entity) &&
-        entity.droppedItem !== undefined &&
-        entity.droppedItem.count > 0 &&
-        canReceive(observation.self.inventory, entity.droppedItem.name) &&
-        this.#isRoutineFood(entity.droppedItem.name) &&
-        Number.isFinite(entity.distance) &&
-        entity.distance <= maxDistance;
-      const foodDropKey = (entity: BodyVisibleEntity): string | undefined => {
-        const item = entity.droppedItem;
-        if (item === undefined) return undefined;
-        return JSON.stringify([
-          food,
-          automaticPickupFingerprint(
-            observation.dimension,
-            entity.id,
-            item.name,
-            item.count,
-          ),
-        ]);
-      };
-      const foodDrops = (nearby: boolean): BodyVisibleEntity[] =>
-        visibleDroppedItems(observation)
-          .filter(
-            (entity) =>
-              eligibleFoodDrop(entity) &&
-              !this.#foodPickupSuppressed.has(foodDropKey(entity) ?? "") &&
-              (nearby
-                ? entity.distance <= equipmentSearchRange
-                : entity.distance > equipmentSearchRange),
-          )
-          .sort(
-            (left, right) =>
-              this.#comparePickup(observation.dimension, left, right) ||
-              left.distance - right.distance,
-          )
-          .slice(0, equipmentUpkeepStepLimit);
+      const search = this.#meals.search(
+        food,
+        observation,
+        (v, e) => {
+          const covered = this.#indoorSupplies(v);
+          return (
+            this.#injuredFoodPickup(v, e) || !!(covered && !covered(e.position))
+          );
+        },
+        (dimension, a, b) => this.#comparePickup(dimension, a, b),
+      );
       const collectFoodDrop = async (nearby: boolean): Promise<void> => {
-        for (const candidate of foodDrops(nearby)) {
+        for (const candidate of search.foodDrops(observation, nearby)) {
           const collected = await this.#collectObservedDrop(
             observation,
             candidate,
@@ -4624,125 +4186,58 @@ export class CompanionRuntime {
       });
       await collectFoodDrop(true);
       if (newExposure()) return exposed();
-      if (ordinaryFoodInventory(observation).length === 0) {
-        for (const block of visibleEquipmentChests(observation)) {
-          const chestKey = JSON.stringify([
-            food,
-            equipmentChestFingerprint(observation.dimension, block),
-          ]);
-          if (
-            this.#room?.observedMissing(
-              block.position,
-              observation.dimension,
-              (name) => this.#isRoutineFood(name),
-            ) ||
-            this.#foodChestSuppressed.has(chestKey) ||
-            this.#foodChestSuppressed.size >= equipmentChestSuppressionLimit
-          )
-            continue;
-          this.#foodChestSuppressed.add(chestKey);
+      if (this.#meals.ordinary(observation).length === 0) {
+        // Keep the original search budget, but choose each next chest from
+        // the view after moving and closing the previous window.
+        const limit = visibleEquipmentChests(observation).length;
+        for (let inspected = 0; inspected < limit; inspected++) {
+          const block = visibleEquipmentChests(observation).find(
+            (b) => !search.skipChest(observation, b),
+          );
+          if (!block) break;
           const chest = await this.#withdrawFromVisibleChest(
             observation,
             block,
             generation,
             1,
-            (fresh) => {
-              if (!isChestEquipmentWindow(fresh.window)) return null;
-              const item = fresh.window.slots
-                .slice(0, fresh.window.inventoryStart)
-                .find(
-                  (candidate) =>
-                    candidate !== null &&
-                    candidate.count > 0 &&
-                    this.#isRoutineFood(candidate.name),
-                );
-              return item === undefined || item === null ? null : { item };
-            },
+            (fresh) => this.#meals.chestItem(fresh),
             (before, after, candidate) =>
               inventoryCount(after, candidate.item.name) >
               inventoryCount(before, candidate.item.name),
           );
+          this.#meals.rememberPeer(food, chest.peerKey);
           if (
-            chest.peerKey &&
-            this.#foodChestSuppressed.size < equipmentChestSuppressionLimit
-          )
-            this.#foodChestSuppressed.add(
-              JSON.stringify([food, chest.peerKey]),
-            );
+            chest.stale ||
+            !chest.cleanupConfirmed ||
+            !canContinuePlan(observation, chest.observation, undefined) ||
+            !canPerformUpkeep(chest.observation) ||
+            chest.observation.window !== null
+          ) {
+            this.#meals.allowRetry();
+            return { observation: null, confirmed: false, handled: true };
+          }
           observation = chest.observation;
           if (newExposure()) return exposed();
-          if (!chest.cleanupConfirmed || observation.window !== null) {
-            this.#failedFoodAttemptFingerprint = undefined;
-            return { observation, confirmed: false, handled: true };
-          }
           if (!chest.confirmed) break;
           if (chest.withdrawn.length > 0) break;
         }
       }
-      if (ordinaryFoodInventory(observation).length === 0)
+      if (this.#meals.ordinary(observation).length === 0)
         await collectFoodDrop(false);
       if (newExposure()) return exposed();
-      edibleItems = ordinaryFoodInventory(observation);
-      foodInventory = knownFoodInventory(observation);
-      fingerprint = foodAttemptFingerprint(observation, foodInventory);
+      const fresh = this.#meals.inspect(observation);
+      ({ edibleItems, fingerprint } = fresh);
       if (edibleItems.length === 0) {
-        const hasUntriedFoodDrop = visibleDroppedItems(observation).some(
-          (entity) =>
-            eligibleFoodDrop(entity) &&
-            !this.#foodPickupSuppressed.has(foodDropKey(entity) ?? ""),
+        if (search.deferReserve(observation, fingerprint))
+          return { observation, confirmed: false, handled: false };
+        const reserve = this.#meals.reserve(
+          observation,
+          fresh.foodInventory,
+          fingerprint,
+          active,
         );
-        const hasUntriedFoodChest = visibleEquipmentChests(observation).some(
-          (block) =>
-            !this.#room?.observedMissing(
-              block.position,
-              observation.dimension,
-              (name) => this.#isRoutineFood(name),
-            ) &&
-            !this.#foodChestSuppressed.has(
-              JSON.stringify([
-                food,
-                equipmentChestFingerprint(observation.dimension, block),
-              ]),
-            ),
-        );
-        if (
-          (hasUntriedFoodDrop &&
-            this.#foodPickupSuppressed.size <
-              automaticPickupSuppressionLimit) ||
-          (hasUntriedFoodChest &&
-            this.#foodChestSuppressed.size < equipmentChestSuppressionLimit)
-        ) {
-          this.#failedFoodAttemptFingerprint = undefined;
-          return { observation, confirmed: false, handled: false };
-        }
-        if (hasUntriedFoodDrop || hasUntriedFoodChest) {
-          this.#failedFoodAttemptFingerprint = fingerprint;
-          return { observation, confirmed: false, handled: false };
-        }
-
-        const heldRottenFlesh = foodInventory.filter(
-          (item) => item.name === "rotten_flesh",
-        );
-        if (
-          heldRottenFlesh.length &&
-          criticalFoodGap(observation) &&
-          (this.#mealExposed(observation) ||
-            this.#room?.permits(
-              { kind: "consume", item: "rotten_flesh" },
-              observation.dimension,
-            ) === false)
-        )
-          return { observation, confirmed: false, handled: false };
-        if (
-          heldRottenFlesh.length === 0 ||
-          !canUseRottenFleshLastResort(observation) ||
-          !this.#isCurrent(generation) ||
-          this.#isStopped()
-        ) {
-          this.#failedFoodAttemptFingerprint = fingerprint;
-          return { observation, confirmed: false, handled: false };
-        }
-        edibleItems = heldRottenFlesh;
+        if (!reserve) return { observation, confirmed: false, handled: false };
+        edibleItems = reserve;
       }
     }
 
@@ -4769,33 +4264,10 @@ export class CompanionRuntime {
       }
     }
 
-    const useRottenFleshLastResort =
-      edibleItems.length > 0 &&
-      edibleItems.every((item) => item.name === "rotten_flesh");
-    const operation: PlayerOperation = useRottenFleshLastResort
-      ? { kind: "consume", item: "rotten_flesh" }
-      : { kind: "consume" };
-    const expectedOutcome = useRottenFleshLastResort
-      ? rottenFleshLastResortReason(
-          observation,
-          visibleDroppedItems(observation).filter((entity) => {
-            const item = entity.droppedItem;
-            const maxDistance =
-              observation.perception.nearbyDroppedItems?.maxDistance ??
-              observation.perception.maxDistance;
-            return (
-              item !== undefined &&
-              item.count > 0 &&
-              this.#isRoutineFood(item.name) &&
-              Number.isFinite(entity.distance) &&
-              entity.distance <= maxDistance
-            );
-          }).length,
-          visibleEquipmentChests(observation).length,
-          this.#foodPickupSuppressed.size,
-          this.#foodChestSuppressed.size,
-        )
-      : "Consume one ordinary known food item while hunger is below full, then verify the Body result and fresh observation.";
+    const { operation, expectedOutcome } = this.#meals.consumption(
+      observation,
+      edibleItems,
+    );
     const contact = { approached: false };
     const step = await this.#executeLocalAction(
       operation,
@@ -4824,7 +4296,7 @@ export class CompanionRuntime {
         : undefined,
     );
     if (contact.approached && !step.confirmed) {
-      this.#failedFoodAttemptFingerprint = undefined;
+      this.#meals.allowRetry();
       return { observation, confirmed: false, handled: true, exposed: true };
     }
     let after = step.observation;
@@ -4833,7 +4305,7 @@ export class CompanionRuntime {
         after = await this.#body.observe({ ownerPositionException: true });
       } catch (error) {
         this.#logError(error, "Food result could not be observed");
-        this.#failedFoodAttemptFingerprint = fingerprint;
+        this.#meals.failed(fingerprint);
         return {
           observation,
           confirmed: false,
@@ -4841,67 +4313,18 @@ export class CompanionRuntime {
         };
       }
     }
-    const inventoryChanged = edibleItems.some(
-      (item) =>
-        inventoryCount(after, item.name) <
-        inventoryCount(observation, item.name),
+    const confirmed = this.#meals.confirm(
+      observation,
+      after,
+      food,
+      edibleItems,
+      step.confirmed,
+      active,
+      () =>
+        this.#pendingWake?.mode === "damage_reflex" &&
+        !this.#isCurrent(generation),
     );
-    const foodIncreased = after.self.food !== null && after.self.food > food;
-    if (
-      !step.confirmed ||
-      !inventoryChanged ||
-      !foodIncreased ||
-      !this.#isCurrent(generation) ||
-      this.#isStopped()
-    ) {
-      if (
-        step.confirmed &&
-        inventoryChanged &&
-        !foodIncreased &&
-        after.self.food !== null
-      )
-        this.#foodUseSuppressedFingerprint = foodAttemptFingerprint(
-          after,
-          knownFoodInventory(after),
-        );
-      // Food and inventory can be identical before and after a hit.
-      // Let a fresh, safe observation retry that interrupted meal. Keep
-      // suppressing ordinary failures and consumed-but-unverified items.
-      const hurtWhileEating =
-        !step.confirmed &&
-        !inventoryChanged &&
-        // The entity hurt packet may precede the health update. Only
-        // accept a damage wake that superseded this particular attempt.
-        ((this.#pendingWake?.mode === "damage_reflex" &&
-          !this.#isCurrent(generation)) ||
-          (after.self.health !== null &&
-            observation.self.health !== null &&
-            after.self.health < observation.self.health));
-      this.#failedFoodAttemptFingerprint = hurtWhileEating
-        ? undefined
-        : foodAttemptFingerprint(after, knownFoodInventory(after));
-      return { observation: after, confirmed: false, handled: false };
-    }
-    this.#failedFoodAttemptFingerprint = undefined;
-    this.#foodUseSuppressedFingerprint = undefined;
-    return { observation: after, confirmed: true, handled: true };
-  }
-
-  #isKnownFood(name: string): boolean {
-    if (name !== "rotten_flesh" && !routineFood(name)) return false;
-    return this.#body
-      .knowledge(name)
-      .facts.some(
-        (fact) =>
-          fact.kind === "item" &&
-          fact.name === name &&
-          fact.food !== null &&
-          fact.food.foodPoints > 0,
-      );
-  }
-
-  #isRoutineFood(name: string): boolean {
-    return name !== "rotten_flesh" && this.#isKnownFood(name);
+    return { observation: after, confirmed, handled: confirmed };
   }
 
   async #collectObservedDrop(
@@ -4934,11 +4357,11 @@ export class CompanionRuntime {
     const suppressed =
       foodState === undefined
         ? this.#automaticPickupSuppressed.has(key)
-        : this.#foodPickupSuppressed.has(key);
+        : this.#meals.tried(key);
     const suppressionCount =
       foodState === undefined
         ? this.#automaticPickupSuppressed.size
-        : this.#foodPickupSuppressed.size;
+        : this.#meals.pickupCount;
     if (suppressed || suppressionCount >= automaticPickupSuppressionLimit)
       return { observation: null, confirmed: false };
     const current = visibleDroppedItems(observation).find(
@@ -4959,7 +4382,7 @@ export class CompanionRuntime {
     )
       return { observation: null, confirmed: false };
     if (foodState === undefined) this.#automaticPickupSuppressed.set(key, true);
-    else this.#foodPickupSuppressed.add(key);
+    else this.#meals.recordPickup(key);
     const beforeCount = inventoryCount(observation, item.name);
     const step = await this.#executeLocalAction(
       { kind: "collect_item", entityId: current.id },
@@ -4995,6 +4418,7 @@ export class CompanionRuntime {
     readonly withdrawn: readonly T[];
     readonly confirmed: boolean;
     readonly cleanupConfirmed: boolean;
+    readonly stale?: true;
   }> {
     let observation = initialObservation;
     const withdrawn: T[] = [];
@@ -5002,6 +4426,7 @@ export class CompanionRuntime {
     let confirmed = true;
     let cleanupConfirmed = true;
     const targetBlock = block;
+    const chest: { opened?: PlayerBodyObservation } = {};
 
     if (block.distance > equipmentChestReach) {
       const moved = await this.#executeLocalAction(
@@ -5030,6 +4455,7 @@ export class CompanionRuntime {
           withdrawn,
           confirmed: false,
           cleanupConfirmed,
+          stale: true,
         };
       observation = moved.observation;
       const reachable = visibleEquipmentChests(observation).find(
@@ -5076,11 +4502,19 @@ export class CompanionRuntime {
         generation,
         undefined,
         observation,
+        undefined,
+        undefined,
+        chest,
       );
       if (
         !opened.confirmed ||
         opened.observation === null ||
-        !isChestEquipmentWindow(opened.observation.window)
+        !chest.opened?.window ||
+        chest.opened.dimension !== opened.observation.dimension ||
+        !sameEquipmentChestWindow(
+          chest.opened.window,
+          opened.observation.window,
+        )
       ) {
         confirmed = false;
       } else {
@@ -5106,6 +4540,7 @@ export class CompanionRuntime {
             generation,
             undefined,
             before,
+            { upkeepWindow: chest.opened.window },
           );
           if (
             !transfer.confirmed ||
@@ -5128,7 +4563,7 @@ export class CompanionRuntime {
       this.#logError(error, "Chest inspection failed");
       confirmed = false;
     } finally {
-      const closed = await this.#closeEquipmentWindow(generation);
+      const closed = await this.#closeEquipmentWindow(generation, chest.opened);
       if (!closed.confirmed || closed.observation === null) {
         confirmed = false;
         cleanupConfirmed = false;
@@ -5166,11 +4601,8 @@ export class CompanionRuntime {
     let uncertain = false;
     let cleanupConfirmed = true;
     let swept = false;
-    let sweepAttempted = false;
-    let sweepChestCandidates: EquipmentSweepChestCandidate[] = [];
-    let automaticSweepFingerprint: string | undefined;
-    const attemptedSweepChestCandidates = new Set<string>();
-    let sweepChestCandidateChecks = 0;
+    const search = this.#equipmentSearch;
+    const survey = search.survey(explicit, this.#room);
     let equipmentChanges = 0;
     let equipmentDropsCollected = 0;
     const confirmedItems: string[] = [];
@@ -5180,7 +4612,9 @@ export class CompanionRuntime {
       if (!canPerformUpkeep(observation) || observation.window !== null) {
         uncertain = explicit;
       } else {
-        const equipInventoryUpgrades = async (): Promise<boolean> => {
+        const equipInventoryUpgrades = async (
+          withdrawn?: readonly EquipmentUpgradeCandidate[],
+        ): Promise<boolean> => {
           while (
             equipmentChanges + equipmentDropsCollected <
               equipmentUpkeepStepLimit &&
@@ -5188,18 +4622,13 @@ export class CompanionRuntime {
             !this.#isStopped() &&
             canPerformUpkeep(observation)
           ) {
-            const upgrade = findInventoryEquipmentUpgrade(observation);
-            if (upgrade === null) return true;
-            const candidateFingerprint = equipmentCandidateFingerprint(
-              observation,
-              upgrade,
-            );
-            if (
-              this.#failedEquipmentCandidateFingerprint === candidateFingerprint
-            ) {
+            const result = search.upgrade(observation, withdrawn);
+            if (result.kind === "done") return true;
+            if (result.kind === "blocked") {
               uncertain = true;
               return false;
             }
+            const { upgrade } = result;
             attemptedGearWork = true;
             const before = observation;
             const step = await this.#executeLocalAction(
@@ -5208,7 +4637,9 @@ export class CompanionRuntime {
                 item: upgrade.item.name,
                 destination: upgrade.destination,
               },
-              "Equip a strictly better observed armor or combat weapon item.",
+              withdrawn
+                ? "Equip the observed chest item only after the chest is closed and inventory transfer was confirmed."
+                : "Equip a strictly better observed armor or combat weapon item.",
               generation,
               undefined,
               before,
@@ -5219,24 +4650,15 @@ export class CompanionRuntime {
               !sameItemQuality(
                 step.observation.self.equipment[upgrade.destination] ?? null,
                 upgrade.item,
-              )
+              ) ||
+              !canContinuePlan(before, step.observation, undefined)
             ) {
-              this.#failedEquipmentCandidateFingerprint =
-                equipmentCandidateFingerprint(
-                  step.observation ?? before,
-                  upgrade,
-                );
-              uncertain = true;
-              return false;
-            }
-            if (!canContinuePlan(before, step.observation, undefined)) {
-              this.#failedEquipmentCandidateFingerprint =
-                equipmentCandidateFingerprint(step.observation, upgrade);
+              search.recordUpgrade(step.observation ?? before, upgrade, false);
               uncertain = true;
               return false;
             }
             observation = step.observation;
-            this.#failedEquipmentCandidateFingerprint = undefined;
+            search.recordUpgrade(observation, upgrade, true);
             confirmedItems.push(upgrade.item.name);
             equipmentChanges += 1;
           }
@@ -5260,48 +4682,32 @@ export class CompanionRuntime {
           const covered = explicit
             ? undefined
             : this.#indoorSupplies(observation);
-          const ordered = explicit
-            ? candidates
-            : [...candidates].sort((a, b) =>
-                this.#comparePickup(observation.dimension, a, b),
-              );
-          for (const candidate of ordered) {
-            if (covered && !covered(candidate.position)) continue;
-            if (
-              !explicit &&
-              this.#room?.contestedPickup(observation, candidate.position)
-            )
-              continue;
-            const item = candidate.droppedItem;
-            if (
-              item === undefined ||
-              (!explicit && !canReceive(observation.self.inventory, item.name))
-            )
-              continue;
-            const targetKey = automaticPickupFingerprint(
-              observation.dimension,
-              candidate.id,
-              item.name,
-              item.count,
-            );
-            if (this.#automaticPickupSuppressed.has(targetKey)) continue;
-            attemptedGearWork = true;
-            const step = await this.#collectObservedDrop(
-              observation,
-              candidate,
-              generation,
-              undefined,
-              explicit,
-            );
-            if (!step.confirmed || step.observation === null) {
-              uncertain = true;
-              return false;
-            }
-            observation = step.observation;
-            equipmentDropsCollected += 1;
-            return true;
+          const candidate = search.selectDrop(
+            observation,
+            covered
+              ? candidates.filter((e) => covered(e.position))
+              : candidates,
+            explicit,
+            this.#room,
+            this.#automaticPickupSuppressed,
+            (a, b) => this.#comparePickup(observation.dimension, a, b),
+          );
+          if (!candidate) return false;
+          attemptedGearWork = true;
+          const step = await this.#collectObservedDrop(
+            observation,
+            candidate,
+            generation,
+            undefined,
+            explicit,
+          );
+          if (!step.confirmed || step.observation === null) {
+            uncertain = true;
+            return false;
           }
-          return false;
+          observation = step.observation;
+          equipmentDropsCollected += 1;
+          return true;
         };
 
         let equipmentUpgradesConfirmed = await equipInventoryUpgrades();
@@ -5309,9 +4715,7 @@ export class CompanionRuntime {
           equipmentUpgradesConfirmed &&
           equipmentChanges + equipmentDropsCollected < equipmentUpkeepStepLimit
         ) {
-          const nearbyEquipmentDrops = equipmentDropCandidates(
-            observation,
-          ).filter((entity) => entity.distance <= equipmentSearchRange);
+          const nearbyEquipmentDrops = search.drops(observation, true);
           if (!(await collectEquipmentDrop(nearbyEquipmentDrops))) break;
           equipmentUpgradesConfirmed = await equipInventoryUpgrades();
         }
@@ -5325,7 +4729,7 @@ export class CompanionRuntime {
           !this.#isStopped()
         ) {
           swept = true;
-          sweepAttempted = true;
+
           const sweep = await this.#executeLocalAction(
             { kind: "look_sweep" },
             "Complete one bounded look sweep before searching its received views for nearby chests.",
@@ -5337,10 +4741,7 @@ export class CompanionRuntime {
             uncertain = true;
           } else {
             observation = sweep.observation;
-            sweepChestCandidates = equipmentSweepChestCandidates(
-              sweep.lookSweep,
-              observation.dimension,
-            );
+            survey.record(sweep.lookSweep, observation.dimension);
           }
         }
 
@@ -5357,9 +4758,7 @@ export class CompanionRuntime {
             equipmentChanges + equipmentDropsCollected <
               equipmentUpkeepStepLimit
           ) {
-            const nearbyEquipmentDrops = equipmentDropCandidates(
-              observation,
-            ).filter((entity) => entity.distance <= equipmentSearchRange);
+            const nearbyEquipmentDrops = search.drops(observation, true);
             if (
               nearbyEquipmentDrops.length > 0 &&
               (await collectEquipmentDrop(nearbyEquipmentDrops))
@@ -5369,85 +4768,33 @@ export class CompanionRuntime {
             }
             // A passive gear sweep can immediately follow a supply check.
             // Explicit requests still inspect the contents afresh.
-            const block = visibleEquipmentChests(observation).find(
-              (candidate) =>
-                (explicit ||
-                  !this.#room?.observedMissing(
-                    candidate.position,
-                    observation.dimension,
-                    (name) => equipmentDestinationForName(name) !== undefined,
-                  )) &&
-                !this.#equipmentChestSuppressed.has(
-                  equipmentChestFingerprint(observation.dimension, candidate),
-                ),
-            );
+            const block = search.chest(observation, explicit, this.#room);
             if (block === undefined) {
-              if (!explicit && !sweepAttempted) {
-                const fingerprint = equipmentSearchGapFingerprint(observation);
-                const cooldown = this.#equipmentSweepCooldown;
-                if (
-                  fingerprint !== null &&
-                  (cooldown?.fingerprint !== fingerprint ||
-                    cooldown.expiresAt <= Date.now())
-                ) {
-                  sweepAttempted = true;
-                  swept = true;
-                  const sweep = await this.#executeLocalAction(
-                    { kind: "look_sweep" },
-                    "Complete one bounded look sweep for nearby gear while equipment is missing.",
-                    generation,
-                    undefined,
-                    observation,
-                  );
-                  if (!sweep.confirmed || sweep.observation === null) {
-                    attemptedGearWork = true;
-                    uncertain = true;
-                    break;
-                  }
-                  observation = sweep.observation;
-                  sweepChestCandidates = equipmentSweepChestCandidates(
-                    sweep.lookSweep,
-                    observation.dimension,
-                  );
-                  if (sweep.lookSweep?.complete === true)
-                    automaticSweepFingerprint = fingerprint;
-                  continue;
+              const fingerprint = survey.due(observation);
+              if (fingerprint !== undefined) {
+                swept = true;
+                const sweep = await this.#executeLocalAction(
+                  { kind: "look_sweep" },
+                  "Complete one bounded look sweep for nearby gear while equipment is missing.",
+                  generation,
+                  undefined,
+                  observation,
+                );
+                if (!sweep.confirmed || sweep.observation === null) {
+                  attemptedGearWork = true;
+                  uncertain = true;
+                  break;
                 }
-              }
-
-              const candidate = sweepChestCandidates.find((sweepCandidate) => {
-                if (sweepCandidate.position.dimension !== observation.dimension)
-                  return false;
-                if (
-                  !explicit &&
-                  this.#room?.observedMissing(
-                    sweepCandidate.position,
-                    observation.dimension,
-                    (name) => equipmentDestinationForName(name) !== undefined,
-                  )
-                )
-                  return false;
-                const key = equipmentChestFingerprint(
+                observation = sweep.observation;
+                survey.record(
+                  sweep.lookSweep,
                   observation.dimension,
-                  sweepCandidate,
+                  fingerprint,
                 );
-                return (
-                  !attemptedSweepChestCandidates.has(key) &&
-                  !this.#equipmentChestSuppressed.has(key)
-                );
-              });
-              if (
-                candidate === undefined ||
-                sweepChestCandidateChecks >= equipmentChestSearchLimit
-              )
-                break;
-
-              const candidateKey = equipmentChestFingerprint(
-                observation.dimension,
-                candidate,
-              );
-              attemptedSweepChestCandidates.add(candidateKey);
-              sweepChestCandidateChecks += 1;
+                continue;
+              }
+              const candidate = survey.next(observation);
+              if (!candidate) break;
               const looked = await this.#executeLocalAction(
                 {
                   kind: "look",
@@ -5470,17 +4817,8 @@ export class CompanionRuntime {
               continue;
             }
             inspected += 1;
-            const chestKey = equipmentChestFingerprint(
-              observation.dimension,
-              block,
-            );
-            if (
-              this.#equipmentChestSuppressed.size >=
-              equipmentChestSuppressionLimit
-            )
-              break;
-            // Suppress before travel so a failed or interrupted approach is bounded.
-            this.#equipmentChestSuppressed.add(chestKey);
+            const chestKey = search.beginChest(observation, block);
+            if (!chestKey) break;
             attemptedGearWork = true;
             const chest = await this.#withdrawFromVisibleChest(
               observation,
@@ -5493,94 +4831,25 @@ export class CompanionRuntime {
               (_before, after, candidate) =>
                 hasMatchingInventoryItem(after, candidate.item),
             );
-            if (
-              chest.peerKey &&
-              this.#equipmentChestSuppressed.size <
-                equipmentChestSuppressionLimit
-            )
-              this.#equipmentChestSuppressed.add(chest.peerKey);
+            search.rememberChest(chestKey, chest.peerKey);
             observation = chest.observation;
             const withdrawn = chest.withdrawn;
             if (!chest.cleanupConfirmed) cleanupConfirmed = false;
             const chestFailed = !chest.confirmed;
 
-            if (!cleanupConfirmed || !this.#isCurrent(generation)) break;
+            if (!cleanupConfirmed || !this.#isCurrent(generation)) {
+              uncertain = true;
+              break;
+            }
             if (chestFailed) {
-              this.#equipmentChestSuppressed.add(chestKey);
               uncertain = true;
               break;
             }
             if (withdrawn.length === 0) {
-              this.#equipmentChestSuppressed.add(chestKey);
               continue;
             }
 
-            this.#equipmentChestSuppressed.add(chestKey);
-            while (
-              equipmentChanges + equipmentDropsCollected <
-                equipmentUpkeepStepLimit &&
-              this.#isCurrent(generation) &&
-              !this.#isStopped() &&
-              canPerformUpkeep(observation)
-            ) {
-              const upgrade = findInventoryEquipmentUpgrade(observation);
-              if (upgrade === null) break;
-              if (
-                !withdrawn.some(
-                  (candidate) =>
-                    candidate.destination === upgrade.destination &&
-                    sameItemQuality(candidate.item, upgrade.item),
-                )
-              ) {
-                uncertain = true;
-                break;
-              }
-              const candidateFingerprint = equipmentCandidateFingerprint(
-                observation,
-                upgrade,
-              );
-              if (
-                this.#failedEquipmentCandidateFingerprint ===
-                candidateFingerprint
-              ) {
-                uncertain = true;
-                break;
-              }
-              const before = observation;
-              const step = await this.#executeLocalAction(
-                {
-                  kind: "equip",
-                  item: upgrade.item.name,
-                  destination: upgrade.destination,
-                },
-                "Equip the observed chest item only after the chest is closed and inventory transfer was confirmed.",
-                generation,
-                undefined,
-                before,
-              );
-              if (
-                !step.confirmed ||
-                step.observation === null ||
-                !sameItemQuality(
-                  step.observation.self.equipment[upgrade.destination] ?? null,
-                  upgrade.item,
-                ) ||
-                !canContinuePlan(before, step.observation, undefined)
-              ) {
-                this.#failedEquipmentCandidateFingerprint =
-                  equipmentCandidateFingerprint(
-                    step.observation ?? before,
-                    upgrade,
-                  );
-                uncertain = true;
-                break;
-              }
-              observation = step.observation;
-              this.#failedEquipmentCandidateFingerprint = undefined;
-              confirmedItems.push(upgrade.item.name);
-              equipmentChanges += 1;
-            }
-            if (uncertain) break;
+            if (!(await equipInventoryUpgrades(withdrawn))) break;
           }
         }
 
@@ -5588,35 +4857,14 @@ export class CompanionRuntime {
           !uncertain &&
           equipmentChanges + equipmentDropsCollected <
             equipmentUpkeepStepLimit &&
-          !visibleEquipmentChests(observation).some(
-            (block) =>
-              (explicit ||
-                !this.#room?.observedMissing(
-                  block.position,
-                  observation.dimension,
-                  (name) => equipmentDestinationForName(name) !== undefined,
-                )) &&
-              !this.#equipmentChestSuppressed.has(
-                equipmentChestFingerprint(observation.dimension, block),
-              ),
-          )
+          !search.chest(observation, explicit, this.#room)
         ) {
-          const distantEquipmentDrops = equipmentDropCandidates(
-            observation,
-          ).filter((entity) => entity.distance > equipmentSearchRange);
+          const distantEquipmentDrops = search.drops(observation, false);
           if (await collectEquipmentDrop(distantEquipmentDrops))
             await equipInventoryUpgrades();
         }
 
-        if (
-          automaticSweepFingerprint !== undefined &&
-          equipmentSearchGapFingerprint(observation) ===
-            automaticSweepFingerprint
-        )
-          this.#equipmentSweepCooldown = {
-            fingerprint: automaticSweepFingerprint,
-            expiresAt: Date.now() + equipmentSweepMissCooldownMs,
-          };
+        survey.finish(observation);
       }
     } catch (error) {
       this.#logError(error, "Equipment upkeep failed");
@@ -5666,6 +4914,7 @@ export class CompanionRuntime {
     beforeObservation?: PlayerBodyObservation,
     checks?: FieldActionChecks,
     origin?: number,
+    inspection?: { opened?: PlayerBodyObservation },
   ): Promise<EquipmentStepResult> {
     if (!this.#isBodyDispatchAllowed(generation))
       return { observation: null, confirmed: false };
@@ -5719,6 +4968,7 @@ export class CompanionRuntime {
         undefined,
         beforeObservation,
         checks,
+        inspection,
       );
     } catch (error) {
       this.#logError(error, "Local action step failed");
@@ -5783,57 +5033,45 @@ export class CompanionRuntime {
 
   async #closeEquipmentWindow(
     generation: number,
+    opened: PlayerBodyObservation | undefined,
   ): Promise<EquipmentStepResult> {
-    let observation: PlayerBodyObservation;
-    try {
-      observation = await this.#body.observe({
-        ownerPositionException: true,
-      });
-    } catch (error) {
-      this.#logError(error, "Equipment window state could not be observed");
-      return { observation: null, confirmed: false };
-    }
-    if (observation.window === null) return { observation, confirmed: true };
-    if (this.#isCurrent(generation) && !this.#isStopped()) {
+    // A close can succeed without acknowledgement. Re-read before retrying,
+    // but never adopt a different window as the one this operation owns.
+    for (let attempt = 0; attempt < 2; attempt++) {
+      if (!this.#isBodyDispatchAllowed(generation)) break;
+      let observation: PlayerBodyObservation;
+      try {
+        observation = await this.#body.observe({
+          ownerPositionException: true,
+        });
+      } catch (error) {
+        this.#logError(error, "Equipment window state could not be observed");
+        break;
+      }
+      if (!this.#isBodyDispatchAllowed(generation)) break;
+      if (observation.window === null) return { observation, confirmed: true };
+      if (
+        !opened?.window ||
+        observation.dimension !== opened.dimension ||
+        !sameEquipmentChestWindow(opened.window, observation.window)
+      )
+        return { observation, confirmed: false };
       const closed = await this.#executeLocalAction(
         { kind: "window_close" },
-        "Close the chest after equipment inspection and verify the window is gone.",
+        attempt === 0
+          ? "Close the chest after equipment inspection and verify the window is gone."
+          : "Close the equipment window after inspection and verify it is gone.",
         generation,
-        undefined,
+        attempt === 0
+          ? undefined
+          : "Close the equipment window after inspection and record the cleanup Body result.",
         observation,
+        { upkeepWindow: opened.window },
       );
       if (closed.confirmed && closed.observation?.window === null)
         return closed;
     }
-    return this.#forceCloseEquipmentWindow(generation);
-  }
-
-  async #forceCloseEquipmentWindow(
-    generation: number,
-  ): Promise<EquipmentStepResult> {
-    if (!this.#isBodyDispatchAllowed(generation))
-      return { observation: null, confirmed: false };
-
-    let observation: PlayerBodyObservation;
-    try {
-      observation = await this.#body.observe({
-        ownerPositionException: true,
-      });
-    } catch (error) {
-      if (this.#isBodyDispatchAllowed(generation))
-        this.#logError(error, "Equipment cleanup observation failed");
-      return { observation: null, confirmed: false };
-    }
-    if (!this.#isBodyDispatchAllowed(generation))
-      return { observation: null, confirmed: false };
-    if (observation.window === null) return { observation, confirmed: true };
-    return this.#executeLocalAction(
-      { kind: "window_close" },
-      "Close the equipment window after inspection and verify it is gone.",
-      generation,
-      "Close the equipment window after inspection and record the cleanup Body result.",
-      observation,
-    );
+    return { observation: null, confirmed: false };
   }
 
   async #followOwner(generation: number): Promise<void> {
@@ -6158,7 +5396,9 @@ export class CompanionRuntime {
             ? checks
               ? this.#body.execute(operation, controller.signal, true, checks)
               : this.#body.execute(operation, controller.signal, true)
-            : this.#body.execute(operation, controller.signal),
+            : checks?.upkeepWindow
+              ? this.#body.execute(operation, controller.signal, false, checks)
+              : this.#body.execute(operation, controller.signal),
       };
       this.#activeBody = run;
       let result: PlayerOperationResult;
@@ -6403,9 +5643,12 @@ export class CompanionRuntime {
       this.#spawnMove &&
       Date.now() - this.#escapingSince < 4000
     ) {
-      this.#fatalExit = { ...this.#spawnMove, until: Date.now() + 30000 };
+      this.#escape.fatalExit = {
+        ...this.#spawnMove,
+        until: Date.now() + 30000,
+      };
     }
-    if (event.type === "disconnected") this.#fatalExit = undefined;
+    if (event.type === "disconnected") this.#escape.fatalExit = undefined;
     if (
       event.type === "bot_death" ||
       event.type === "bot_respawn" ||
@@ -6441,7 +5684,7 @@ export class CompanionRuntime {
       }
     }
     if (!this.#started) {
-      if (event.type === "bot_respawn") this.#respawnAt = Date.now();
+      if (event.type === "bot_respawn") this.#escape.respawnAt = Date.now();
       return;
     }
     if (this.#expedition || this.#awaitingLife || this.#awaitingConnection) {
@@ -6451,7 +5694,7 @@ export class CompanionRuntime {
       if (event.type === "disconnected") this.#awaitingConnection = true;
       if (event.type === "bot_respawn" || event.type === "reconnected") {
         if (event.type === "reconnected") this.#awaitingConnection = false;
-        if (this.#awaitingLife) this.#respawnAt = Date.now();
+        if (this.#awaitingLife) this.#escape.respawnAt = Date.now();
         this.#awaitingLife = false;
       }
       if (this.#awaitingLife || this.#awaitingConnection)
@@ -6465,7 +5708,7 @@ export class CompanionRuntime {
         event.type === "bot_death_cause_updated") &&
       /\.(?:trident|arrow)(?:\.|$)/u.test(event.cause?.causeKey ?? "")
     )
-      this.#projectileUntil = Date.now() + 18000;
+      this.#escape.noteProjectile(Date.now());
     if (
       event.type === "bot_respawn" &&
       this.#body.worksite &&
@@ -6476,16 +5719,7 @@ export class CompanionRuntime {
       this.#coverAfter = 0;
       this.#freshDigUntil = 0;
       this.#pursuit = undefined;
-      this.#recentMelee = undefined;
-      this.#respawnAt = Date.now();
-      this.#escapeUntil = 0;
-      this.#blastExitUntil = 0;
-      this.#blastOrigin = undefined;
-      this.#lastRetreat = undefined;
-      this.#retreatTrail = [];
-      this.#lastWound = 0;
-      this.#spawnPursuit = false;
-      this.#failedExits = [];
+      this.#escape.newLife(Date.now());
       if (!this.#pendingWake?.ownerMessage)
         this.#fireWake({ reason: "Observe new life immediately for threats" });
       return;
@@ -6513,8 +5747,7 @@ export class CompanionRuntime {
         return;
       if (exit) {
         // Superseding the current wake skips its ordinary failure handler.
-        this.#failedExits = [...this.#failedExits.slice(-2), exit];
-        this.#escapeUntil = now + escapeDuration;
+        this.#escape.noteFailedExit(exit, now);
       }
       this.#damagedCollectionCandidate = undefined;
       if (this.#activeOwnerReplyGeneration === this.#generation) {
@@ -6567,13 +5800,13 @@ export class CompanionRuntime {
       event.type === "bot_death" ||
       event.type === "bot_death_cause_updated"
     ) {
-      this.#equipmentSweepCooldown = undefined;
+      this.#equipmentSearch.resetSweep();
       this.#fireWake({ reason: `urgent Body event: ${event.type}` });
       return;
     }
     if (event.type === "disconnected") {
       this.#waterRecoveryDryCandidate = undefined;
-      this.#equipmentSweepCooldown = undefined;
+      this.#equipmentSearch.resetSweep();
       if (this.#activeBody?.operation.kind === "follow_owner") {
         this.#ownerFollowRequested = false;
         this.#activeBody.controller.abort(
@@ -6585,7 +5818,7 @@ export class CompanionRuntime {
       return;
     }
     if (event.type === "reconnected") {
-      this.#equipmentSweepCooldown = undefined;
+      this.#equipmentSearch.resetSweep();
       this.#fireWake({ reason: "Body reconnected; observe before acting" });
       return;
     }
@@ -7480,155 +6713,10 @@ function unknownBodyObservationEvidence(): CompanionBodyObservationEvidence {
   };
 }
 
-function automaticPickupFingerprint(
-  dimension: string,
-  entityId: number,
-  itemName: string,
-  count: number,
-): string {
-  return JSON.stringify([dimension, entityId, itemName, count]);
-}
-
 function isOwnerEquipmentCommand(message: string): boolean {
   return /^(?:(?:自分で)?装備を(?:探して|整えて|見直して|確認して)|装備を自分で(?:探して|整えて|見直して)|(?:防具|武器)を(?:探して|整えて)|装備して|gear up|find gear|equip yourself)[。！!]*$/iu.test(
     message.trim(),
   );
-}
-
-function canPerformUpkeep(observation: PlayerBodyObservation): boolean {
-  return (
-    observation.self.health !== null &&
-    observation.self.health > 0 &&
-    !observation.self.sleeping
-  );
-}
-
-// The existing starvation policy still applies at six or below. Above
-// that, use the reserve only when major wounds cannot heal on their own.
-function criticalFoodGap(v: PlayerBodyObservation) {
-  const s = v.self;
-  return (
-    s.health !== null &&
-    s.health > 0 &&
-    s.health < recoveryHealth &&
-    s.food !== null &&
-    s.food > 6 &&
-    s.food < 18 &&
-    !s.inWater &&
-    !s.inLava &&
-    !s.onFire &&
-    !s.suffocating &&
-    !s.sleeping &&
-    (s.oxygen ?? 20) > 5 &&
-    v.window === null
-  );
-}
-
-function canUseRottenFleshLastResort(
-  observation: PlayerBodyObservation,
-): boolean {
-  return (
-    observation.self.food !== null &&
-    (observation.self.food <= 6 || criticalFoodGap(observation)) &&
-    canPerformUpkeep(observation) &&
-    observation.window === null
-  );
-}
-
-function rottenFleshLastResortReason(
-  observation: PlayerBodyObservation,
-  ordinaryDropCandidates: number,
-  visibleChestCandidates: number,
-  attemptedDropCandidates: number,
-  attemptedChestCandidates: number,
-): string {
-  const truncated =
-    observation.perception.candidateSearchMayBeTruncated ||
-    observation.perception.nearbyDroppedItems?.candidateSearchMayBeTruncated ===
-      true;
-  return [
-    "Use only held rotten_flesh as a bounded ordinary-food search last resort",
-    `food=${observation.self.food}; health=${observation.self.health}`,
-    `inWater=${observation.self.inWater}; oxygen=${observation.self.oxygen}; inLava=${observation.self.inLava}; onFire=${observation.self.onFire}; suffocating=${observation.self.suffocating}`,
-    `visibleOrdinaryDrops=${ordinaryDropCandidates}; visibleChests=${visibleChestCandidates}; attemptedDrops=${attemptedDropCandidates}; attemptedChests=${attemptedChestCandidates}; truncated=${truncated}`,
-    "This bounded visible observation does not establish world-wide ordinary-food absence.",
-  ].join("; ");
-}
-
-function visibleEquipmentChests(
-  observation: PlayerBodyObservation,
-): BodyVisibleBlock[] {
-  return observation.perception.blocks
-    .filter(
-      (block) =>
-        /(?:^|:)(?:trapped_)?chest$/u.test(block.name) &&
-        Number.isFinite(block.distance) &&
-        block.distance <= equipmentSearchRange,
-    )
-    .sort((left, right) => left.distance - right.distance);
-}
-
-function equipmentSweepChestCandidates(
-  sweep: PlayerOperationResult["lookSweep"],
-  dimension: string,
-): EquipmentSweepChestCandidate[] {
-  if (sweep?.complete !== true) return [];
-  const candidates = new Map<string, EquipmentSweepChestCandidate>();
-  for (const view of [sweep.current, ...sweep.directions]) {
-    if (view.dimension !== dimension) continue;
-    for (const block of view.visibleBlocks) {
-      if (
-        !isChestBlockName(block.name) ||
-        !Number.isFinite(block.distance) ||
-        block.distance > equipmentSearchRange
-      )
-        continue;
-      const candidate: EquipmentSweepChestCandidate = {
-        name: block.name,
-        position: { ...block.position, dimension: view.dimension },
-        distance: block.distance,
-      };
-      const key = equipmentChestFingerprint(dimension, candidate);
-      const previous = candidates.get(key);
-      if (previous === undefined || candidate.distance < previous.distance)
-        candidates.set(key, candidate);
-    }
-  }
-  return [...candidates.values()].sort(
-    (left, right) => left.distance - right.distance,
-  );
-}
-
-function equipmentSearchGapFingerprint(
-  observation: PlayerBodyObservation,
-): string | null {
-  const armorGaps = (["head", "torso", "legs", "feet"] as const).filter(
-    (destination) => {
-      const item = observation.self.equipment[destination];
-      return item === null || item?.durability === 0;
-    },
-  );
-  const hand = observation.self.equipment.hand;
-  const handNeedsWeapon =
-    (hand === null ||
-      hand === undefined ||
-      (hand.durability === 0 &&
-        equipmentDestinationForName(hand.name) === "hand")) &&
-    findRetaliationWeaponUpgrade(observation) === null;
-  const gaps = [...armorGaps, ...(handNeedsWeapon ? ["hand"] : [])];
-  if (gaps.length === 0) return null;
-  const position = observation.self.position;
-  return JSON.stringify([
-    observation.dimension,
-    Math.floor(position.x),
-    Math.floor(position.y),
-    Math.floor(position.z),
-    gaps,
-  ]);
-}
-
-function isChestBlockName(name: string): boolean {
-  return /(?:^|:)(?:trapped_)?chest$/u.test(name);
 }
 
 function isBedBlockName(name: string): boolean {
@@ -7666,34 +6754,6 @@ function sameBlockAtPosition(
   );
 }
 
-function visibleDroppedItems(
-  observation: PlayerBodyObservation,
-): readonly BodyVisibleEntity[] {
-  return (
-    observation.perception.nearbyDroppedItems?.entities ??
-    observation.perception.entities.filter(
-      (entity) => entity.droppedItem !== undefined,
-    )
-  );
-}
-
-function equipmentDropCandidates(
-  observation: PlayerBodyObservation,
-): BodyVisibleEntity[] {
-  const maxDistance =
-    observation.perception.nearbyDroppedItems?.maxDistance ??
-    observation.perception.maxDistance;
-  return visibleDroppedItems(observation)
-    .filter(
-      (entity) =>
-        entity.droppedItem?.count === 1 &&
-        equipmentDestinationForName(entity.droppedItem.name) !== undefined &&
-        Number.isFinite(entity.distance) &&
-        entity.distance <= maxDistance,
-    )
-    .sort((left, right) => left.distance - right.distance);
-}
-
 function sameBlockPosition(
   left: Pick<BodyVisibleBlock, "position">,
   right: Pick<BodyVisibleBlock, "position">,
@@ -7702,93 +6762,6 @@ function sameBlockPosition(
     Math.floor(left.position.x) === Math.floor(right.position.x) &&
     Math.floor(left.position.y) === Math.floor(right.position.y) &&
     Math.floor(left.position.z) === Math.floor(right.position.z)
-  );
-}
-
-function inventoryCount(
-  observation: PlayerBodyObservation,
-  name: string,
-): number {
-  return observation.self.inventory
-    .filter((item) => item.slot >= 9 && item.slot < 45 && item.name === name)
-    .reduce((total, item) => total + item.count, 0);
-}
-
-function foodAttemptFingerprint(
-  observation: PlayerBodyObservation,
-  items: readonly BodyItemStack[],
-): string {
-  const visibleFoods = visibleDroppedItems(observation)
-    .flatMap((entity) =>
-      entity.droppedItem === undefined
-        ? []
-        : [[entity.id, entity.droppedItem.name, entity.droppedItem.count]],
-    )
-    .sort(([leftId], [rightId]) => Number(leftId) - Number(rightId));
-  const visibleChests = visibleEquipmentChests(observation).map((block) =>
-    equipmentChestFingerprint(observation.dimension, block),
-  );
-  return JSON.stringify([
-    observation.self.food,
-    items.some((i) => i.name === "rotten_flesh") &&
-      criticalFoodGap(observation),
-    items
-      .map((item) => [item.name, inventoryCount(observation, item.name)])
-      .sort(([left], [right]) => String(left).localeCompare(String(right))),
-    visibleFoods,
-    visibleChests,
-  ]);
-}
-
-function equipmentChestFingerprint(
-  dimension: string,
-  block: Pick<BodyVisibleBlock, "position">,
-): string {
-  return JSON.stringify([
-    dimension,
-    Math.floor(block.position.x),
-    Math.floor(block.position.y),
-    Math.floor(block.position.z),
-  ]);
-}
-
-function equipmentCandidateFingerprint(
-  observation: PlayerBodyObservation,
-  candidate: EquipmentUpgradeCandidate,
-): string {
-  return JSON.stringify([
-    candidate.destination,
-    candidate.item,
-    observation.self.equipment[candidate.destination] ?? null,
-  ]);
-}
-
-function sameItemQuality(
-  left: BodyItemStack | null,
-  right: BodyItemStack,
-): boolean {
-  if (left === null) return false;
-  const leftEnchantments = [...left.enchantments]
-    .map(({ name, level }) => [name, level] as const)
-    .sort(
-      ([leftName, leftLevel], [rightName, rightLevel]) =>
-        leftName.localeCompare(rightName) || leftLevel - rightLevel,
-    );
-  const rightEnchantments = [...right.enchantments]
-    .map(({ name, level }) => [name, level] as const)
-    .sort(
-      ([leftName, leftLevel], [rightName, rightLevel]) =>
-        leftName.localeCompare(rightName) || leftLevel - rightLevel,
-    );
-  return (
-    left.itemId === right.itemId &&
-    left.name === right.name &&
-    left.count === right.count &&
-    left.metadata === right.metadata &&
-    left.durability === right.durability &&
-    left.maxDurability === right.maxDurability &&
-    left.customName === right.customName &&
-    JSON.stringify(leftEnchantments) === JSON.stringify(rightEnchantments)
   );
 }
 

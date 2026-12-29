@@ -1,10 +1,18 @@
 import { runResult } from "./behavior-proof.js";
 import { spawnSync } from "node:child_process";
 import { z } from "zod";
-import { parseProbe, cases } from "../tests/e2e/probe-cases.js";
+import {
+  parseProbe,
+  cases,
+  pickupFailureStage,
+} from "../tests/e2e/probe-cases.js";
 const args = process.argv.slice(2);
 const probe = parseProbe(args);
-if (!probe) {
+if (args.length === 1 && args[0] === "--list") {
+  const { probeIndex } = await import("./ordeal-index.js");
+  for (const [id, targets] of probeIndex())
+    console.log([id, ...targets].join("\t"));
+} else if (!probe) {
   console.error(
     "Choose one action: " +
       cases.join(", ") +
@@ -61,6 +69,10 @@ if (!probe) {
       repeat,
       passed,
       code,
+      stage:
+        code === "ITEM_COLLECTION_NOT_CONFIRMED"
+          ? pickupFailureStage(run.stdout)
+          : undefined,
       elapsedMs: Math.round(performance.now() - start),
     }),
   );

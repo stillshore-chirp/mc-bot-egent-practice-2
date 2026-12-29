@@ -2597,6 +2597,23 @@ it("uses nearby light off the branch axis and down a newly cut step", () => {
   expect(next()?.kind).toBe("light");
 });
 
+it.each([
+  [80, 25, true],
+  [80, 16, true],
+  [80, 15, false],
+  [66, 14, true],
+  [66, 11, false],
+] as const)(
+  "keeps usable landings from base %i at height %i",
+  (y, level, allowed) => {
+    const home = { x: 0, y, z: 0 };
+    const e = initial("overworld", 1);
+    e.galleries = [{ y: level, alongX: true, line: 0, low: 1, high: 4 }];
+    const c = { dimension: e.dimension, position: home } as Context;
+    expect(ironLandings(c, home, e, 10)).toHaveLength(allowed ? 2 : 0);
+  },
+);
+
 it("ranks only walked iron landings and skips failed or unproductive visits", () => {
   const e = initial("overworld", 1);
   e.depart = 1;

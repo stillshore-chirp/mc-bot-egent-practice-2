@@ -48,18 +48,19 @@ Minecraftを起動せずに、ブラウザからBotの様子を見たり、作�
 
 ## 動作の流れ
 
+会話、継続作業、制御室の依頼は同じRuntimeで実行を調整します。[設定別の動作と調査の入口](docs/architecture.md)を参照してください。
+
 ```mermaid
-flowchart LR
-    Chat["ownerのチャット"] --> Runtime["CompanionRuntime"]
-    Events["Body観測・結果"] --> Runtime
-    Runtime --> Work["継続作業の次の一手"]
-    Work --> Runtime
-    Runtime --> Agent["CompanionAgent"]
-    Agent --> Runtime
-    Runtime <--> Store["CompanionStore / SQLite"]
-    Runtime --> Body["PlayerBody"]
-    Body --> World["Minecraft"]
-    World --> Events
+flowchart TD
+    Chat[ownerのチャット] --> R[CompanionRuntime]
+    R <--> A[CompanionAgent]
+    R <--> W[継続作業]
+    R <--> S[CompanionStore / SQLite]
+    R <-->|制御有効時| C[ControlRoom]
+    C <-->|自動補給| P[Provisioner]
+    R --> B[PlayerBody]
+    B <--> M[Minecraft]
+    B -->|観測結果| R
 ```
 
 `CompanionAgent` は会話、継続する目標、最大3件の型付き操作を一つの応答で提案します。`CompanionRuntime` はowner認証、停止、永続状態、実行の順序を管理し、`PlayerBody` は操作を検証してMinecraftの観測結果を返します。モデルの発話や操作受付だけから、ゲーム内の成功を断定しません。

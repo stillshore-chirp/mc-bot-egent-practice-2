@@ -1,3 +1,4 @@
+import type { Action } from "./provision-action.js";
 import { rememberStump } from "./reforestation.js";
 import { canLight } from "./lighting.js";
 import { RiverTravel } from "./river.js";
@@ -38,7 +39,7 @@ import {
   quickPickup,
   type SupplyTrace,
 } from "./provision.js";
-import { canReceive } from "../minecraft/pickup-space.js";
+import { canReceiveCraft } from "../minecraft/pickup-space.js";
 import { Stores, type Trip } from "./storage.js";
 import { fertilizer } from "./farm.js";
 import { placedName } from "../minecraft/planting.js";
@@ -292,7 +293,7 @@ export class ControlRoom {
     stage: "preview" | "selection" = "selection",
     indoors?: (point: Point) => boolean,
     checkEmergencyMeal = false,
-  ) {
+  ): Action | undefined {
     if (
       !this.provisionDue ||
       this.running ||
@@ -548,7 +549,7 @@ export class ControlRoom {
         const site =
           "survey" in action && action.returning && !action.via
             ? "home/return"
-            : "survey" in action && !action.returning
+            : action.survey && !action.returning
               ? address(
                   action.gallery
                     ? "gallery"
@@ -2462,10 +2463,7 @@ export class ControlRoom {
         const recipe = this.world.recipe(j.intent.item, c.stock);
         if (
           recipe?.missing === 0 &&
-          !canReceive(view.self.inventory, j.intent.item, recipe.count) &&
-          !Object.entries(recipe.input).some(
-            ([name, count]) => c.stock[name] === count,
-          )
+          !canReceiveCraft(view.self.inventory, j.intent.item, recipe)
         ) {
           this.stores.refresh(s, this.world, c);
           const space = this.stores.makeRoom(

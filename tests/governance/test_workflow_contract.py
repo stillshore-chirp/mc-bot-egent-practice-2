@@ -117,6 +117,10 @@ def test_parallel_steps_preserve_coverage_and_prerequisites():
     commands = [step.get("run") for step in product]
     assert commands.index("python3 scripts/behavior_ci.py") < commands.index("npm test")
     assert product[commands.index("npm test")]["if"] == code
+    docs = next(step for step in product if "architecture-docs.test.ts" in step.get("run", ""))
+    assert "companion-dashboard.test.ts" in docs["run"]
+    assert docs["if"] == ("needs.verification_scope.outputs.code != 'true' && "
+                          "needs.verification_scope.outputs.reuse != 'true'")
     assert "if" not in product[commands.index("npm run format:check")]
     for command in ("npm run lint", "npm run typecheck"):
         assert command not in commands

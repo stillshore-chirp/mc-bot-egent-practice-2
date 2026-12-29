@@ -1,0 +1,1201 @@
+import { visibleThreats } from "../../src/player/field-defense.js";
+import type { Execute } from "../../src/control/room.js";
+import { timberStep } from "../../src/control/planning.js";
+import { setTimeout as delay } from "node:timers/promises";
+import { key, type Point } from "../../src/minecraft/survey.js";
+import { roomSchema } from "../../src/control/model.js";
+import type { MineflayerClient } from "../../src/minecraft/mineflayer-client.js";
+import type { PlayerBody } from "../../src/minecraft/player-body.js";
+import { CompanionStore } from "../../src/player/store.js";
+import type { LocalRcon } from "./local-rcon.js";
+import {
+  expectRconSuccess,
+  readInventoryCount,
+  readScore,
+  readServerPosition,
+  SmokeError,
+} from "./server-checks.js";
+import {
+  type Create,
+  checkpoint,
+  executeRepairStep,
+  makeRoom,
+} from "./ordeal-shared.js";
+
+// The crop lies outside the recovery radius and is not a saved field.
+// All supplies are present before dispatch. A blind return loses the meal.
+export async function recoveryCropTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+  owner: string,
+  create: Create,
+  mode: boolean | "harvest" | "bone-meal" = false,
+) {
+  const fertilize = mode === "bone-meal";
+  const distant = mode === "bone-meal" ? false : mode;
+  const counters = [
+    ["mealPickup", "picked_up:minecraft.bone_meal"],
+    ["mealApplied", "used:minecraft.bone_meal"],
+    ["mealWheat", "picked_up:minecraft.wheat"],
+    ["mealBread", "crafted:minecraft.bread"],
+    ["mealEaten", "used:minecraft.bread"],
+  ] as const;
+  const added: string[] = [];
+  const store = CompanionStore.open(":memory:", { ownerUsername: owner });
+  const home = { x: 12, y: 208, z: -16 };
+  const crop = { x: -5, y: 208, z: -16 };
+  const anchor = { ...crop, y: crop.y - 1 };
+  store.writeRoom(
+    roomSchema.parse(
+      distant
+        ? {
+            garden: {
+              dimension: client.survey.context().dimension,
+              anchor,
+              plots: [0, 1, 2, 3].map((z) => ({ ...anchor, z: anchor.z + z })),
+            },
+          }
+        : { landmarks: { home } },
+    ),
+  );
+  const room = makeRoom(client, store);
+  const runtime = create(body, owner, store, room);
+  try {
+    for (const cmd of [
+      ...(distant
+        ? [
+            "forceload add -10 -20 127 -12",
+            "fill -10 207 -20 127 207 -12 grass_block",
+          ]
+        : ["fill -10 207 -20 18 207 -12 grass_block"]),
+      "setblock -5 207 -15 water",
+      "setblock -5 207 -16 farmland[moisture=7]",
+      fertilize
+        ? "setblock -5 208 -16 wheat[age=6]"
+        : "setblock -5 208 -16 wheat[age=7]",
+      "setblock -2 208 -14 crafting_table",
+      "tp " +
+        bot +
+        (distant === "harvest"
+          ? " 120.5 208 -15.5 -90 20"
+          : distant
+            ? " 122.5 208 -15.5 90 10"
+            : " 1.5 208 -15.5 90 10"),
+      "clear " + bot,
+      "give " + bot + " wheat 2",
+      // Replanting should not depend on the random seed yield.
+      ...(fertilize ? ["give " + bot + " wheat_seeds 1"] : []),
+      ...(distant === "harvest"
+        ? [
+            "fill 123 208 -16 123 211 -16 birch_log",
+            "setblock 123 212 -16 birch_leaves[persistent=true]",
+            "give " + bot + " stone_axe",
+          ]
+        : []),
+    ])
+      await r.command(cmd);
+    await delay(2500);
+    const w = client.survey;
+    if (distant === "harvest") {
+      const root = { x: 123, y: 208, z: -16 };
+      await body.execute({
+        kind: "look",
+        target: { x: 123.5, y: 208.5, z: -15.5 },
+      });
+      const cut = timberStep(
+        w,
+        w.context(),
+        "採木",
+        (p) => key(p) === key(root),
+      );
+      if (w.context().health !== 20 || cut?.op?.kind !== "dig" || !cut.harvest)
+        throw new SmokeError("WORLD_FIXTURE_FAILED");
+      const dispatch: Execute = async (op, _phase, _expected, guard) => {
+        const result = await body.execute(
+          op,
+          undefined,
+          true,
+          guard ? { confirmDig: guard } : undefined,
+        );
+        if (result.status !== "successful")
+          throw new SmokeError("JOURNEY_INCOMPLETE");
+        return body.observe();
+      };
+      await room.supply(cut, dispatch, () => true);
+      await delay(800);
+      const preview = async () =>
+        room.provision(await body.observe(), () => false, "preview");
+      let healthy = await preview();
+      if (healthy?.op?.kind === "collect_item") {
+        await room.supply(healthy, dispatch, () => true);
+        await delay(400);
+        healthy = await preview();
+      }
+      if (
+        w.block(root) !== "air" ||
+        healthy?.op?.kind !== "dig" ||
+        healthy.harvest !== cut.harvest ||
+        healthy.expectedBlock !== "birch_log"
+      )
+        throw new SmokeError("WORLD_FIXTURE_FAILED");
+      checkpoint("harvest-would-continue");
+    }
+    if (fertilize) {
+      for (const [name, stat] of counters) {
+        await expectRconSuccess(
+          r,
+          `scoreboard objectives add ${name} minecraft.${stat}`,
+        );
+        added.push(name);
+        await r.command(`scoreboard players set ${bot} ${name} 0`);
+        if ((await readScore(r, bot, name)) !== 0)
+          throw new SmokeError("WORLD_FIXTURE_FAILED");
+      }
+      await r.command(
+        "execute store success score #unripe fixture run execute if block -5 208 -16 wheat[age=6]",
+      );
+      if ((await readScore(r, "#unripe", "fixture")) !== 1)
+        throw new SmokeError("WORLD_FIXTURE_FAILED");
+    }
+    await r.command("effect give " + bot + " minecraft:hunger 2 180 true");
+    await delay(2250);
+    await r.command("damage " + bot + " 13 minecraft:generic");
+    if (fertilize)
+      await r.command(
+        'summon item -0.5 208 -15.5 {Item:{id:"minecraft:bone_meal",count:1},Motion:[0.0d,0.0d,0.0d]}',
+      );
+    await delay(600);
+    const start = await body.observe();
+    const drop = start.perception.nearbyDroppedItems?.entities.find(
+      (d) => d.droppedItem?.name === "bone_meal" && d.droppedItem.count === 1,
+    );
+    if (
+      fertilize &&
+      (!drop ||
+        w.context().stock.bone_meal ||
+        w.context().stock.bread ||
+        w.context().stock.wheat_seeds !== 1 ||
+        w.cropAge(crop) !== 6)
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    if (
+      start.self.health !== 7 ||
+      start.self.food !== 16 ||
+      w.context().stock.wheat !== 2 ||
+      Boolean(distant) === w.foodCrops().some((p) => key(p) === key(crop))
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    const first = room.provision(start, () => false, "preview");
+    checkpoint("crop-first-" + (first?.op?.kind ?? "none"));
+    if (fertilize) {
+      if (first?.op?.kind !== "collect_item" || first.op.entityId !== drop?.id)
+        return false;
+    } else if (
+      first?.op?.kind !== "move_to" ||
+      (distant
+        ? first.visitField !== false ||
+          first.op.position.x < 99 ||
+          first.op.position.x > 117
+        : first.expectedBlock !== "wheat")
+    )
+      return false;
+    const from = new Date().toISOString();
+    await runtime.start();
+    let last = "";
+    for (let i = 0; i < (distant ? 240 : 120); i++) {
+      await delay(250);
+      const c = w.context();
+      const ops = store.readOutcomeHistory({
+        from,
+        to: new Date().toISOString(),
+        limit: 60,
+      }).records;
+      const op = ops.at(-1)?.operation.kind;
+      if (op && op !== last) {
+        checkpoint("crop-" + op);
+        last = op;
+      }
+      if (c.health <= 0 || (c.food < 18 && c.position.x > (distant ? 123 : 3)))
+        return false;
+      if (
+        c.food >= 18 &&
+        c.health > 7 &&
+        ops.some(
+          (e) =>
+            e.status === "successful" &&
+            e.operation.kind === "dig" &&
+            key(e.operation.position) === key(crop),
+        ) &&
+        ops.some(
+          (e) =>
+            e.status === "successful" &&
+            e.operation.kind === "craft" &&
+            e.operation.item === "bread",
+        ) &&
+        ops.some(
+          (e) => e.status === "successful" && e.operation.kind === "consume",
+        )
+      ) {
+        await r.command(
+          "execute store result score #meal fixture run data get entity " +
+            bot +
+            " foodLevel",
+        );
+        await r.command(
+          "execute store result score #healed fixture run data get entity " +
+            bot +
+            " Health 10",
+        );
+        if (fertilize) {
+          if (ops.some((e) => !e.bodyEvidence.sameLife)) return false;
+          const actions = ops
+            .filter((e) => e.status === "successful")
+            .map((e) => e.operation);
+          const order = [
+            actions.findIndex(
+              (a) => a.kind === "collect_item" && a.entityId === drop?.id,
+            ),
+            actions.findIndex(
+              (a) =>
+                a.kind === "use" &&
+                a.target.kind === "block" &&
+                key(a.target.position) === key(crop),
+            ),
+            actions.findIndex(
+              (a) => a.kind === "dig" && key(a.position) === key(crop),
+            ),
+            actions.findIndex(
+              (a) =>
+                a.kind === "place" &&
+                a.item === "wheat_seeds" &&
+                key(a.position) === key(crop),
+            ),
+            actions.findIndex((a) => a.kind === "craft" && a.item === "bread"),
+            actions.findIndex(
+              (a) => a.kind === "consume" && (!a.item || a.item === "bread"),
+            ),
+          ];
+          checkpoint("crop-order-" + order.join("-"));
+          if (order.some((n, i) => n <= (order[i - 1] ?? -1))) return false;
+          // With random growth disabled, the third grain must come from
+          // the treated crop. Counters survive actions between observations.
+          for (const [name] of counters) {
+            const count = await readScore(r, bot, name);
+            checkpoint("crop-" + name + "-" + String(count));
+            if (count !== 1) return false;
+          }
+          await r.command(
+            "execute store success score #replanted fixture run execute if block -5 208 -16 wheat[age=0] if block -5 207 -16 farmland",
+          );
+          if (
+            (await readScore(r, "#replanted", "fixture")) !== 1 ||
+            (await readInventoryCount(
+              r,
+              bot,
+              "bone_meal",
+              "#mealLeft",
+              "fixture",
+            )) !== 0
+          )
+            return false;
+        }
+        const hp = await readScore(r, "#healed", "fixture");
+        const fed = await readScore(r, "#meal", "fixture");
+        checkpoint("crop-fed-" + String(fed) + "-hp-" + String(hp));
+        if (distant === "harvest") {
+          await r.command(
+            "execute store success score #uncut fixture run execute if block 123 208 -16 air if block 123 209 -16 birch_log if block 123 210 -16 birch_log if block 123 211 -16 birch_log",
+          );
+          if ((await readScore(r, "#uncut", "fixture")) !== 1) return false;
+          checkpoint("harvest-paused");
+        }
+        if (distant) {
+          const at = await readServerPosition(r, bot);
+          checkpoint("garden-arrival-" + String(Math.floor(at.x)));
+          if (Math.abs(at.x - crop.x) > 8) return false;
+        }
+        return (
+          fed >= 18 &&
+          hp > 70 &&
+          w.block(crop) === "wheat" &&
+          w.cropAge(crop) !== 7
+        );
+      }
+    }
+    return false;
+  } finally {
+    await runtime.shutdown();
+    store.close();
+    for (const name of added)
+      await r.command("scoreboard objectives remove " + name);
+    if (distant) await r.command("forceload remove -10 -20 127 -12");
+  }
+}
+
+export async function mealReturnTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+  owner: string,
+  create: Create,
+  source:
+    | "bread"
+    | "berries"
+    | "reserve"
+    | "recovering"
+    | "choice"
+    | "second"
+    | "work" = "bread",
+) {
+  const wild = source !== "bread",
+    work = source === "work",
+    recovering = source === "recovering",
+    reserve = source === "reserve" || recovering,
+    second = source === "second",
+    held = reserve || source === "choice" || second;
+  const store = CompanionStore.open(":memory:", { ownerUsername: owner });
+  const home = { x: wild ? 10 : 16, y: 208, z: -16 },
+    anchor = { x: 18, y: 207, z: -16 };
+  store.writeRoom(
+    roomSchema.parse({
+      landmarks: { home },
+      repairs: work
+        ? [
+            {
+              dimension: client.survey.context().dimension,
+              position: { x: -6, y: 207, z: -16 },
+              at: Date.now(),
+              item: "dirt",
+              evidence: "design",
+            },
+          ]
+        : [],
+      garden: wild
+        ? undefined
+        : {
+            dimension: client.survey.context().dimension,
+            anchor,
+            plots: [0, 1, 2, 3].map((z) => ({ ...anchor, z: anchor.z + z })),
+          },
+    }),
+  );
+  const room = makeRoom(client, store);
+  const runtime = create(body, owner, store, room);
+  try {
+    for (const cmd of [
+      "fill -18 207 -20 22 207 -12 cobblestone",
+      ...(wild
+        ? [
+            second
+              ? "setblock 0 208 -16 crafting_table"
+              : "setblock 1 208 -16 crafting_table",
+            ...(work
+              ? [
+                  "setblock -6 207 -16 air",
+                  "setblock -6 206 -16 dirt",
+                  "setblock 13 208 -16 chest",
+                  "item replace block 13 208 -16 container.0 with bread 5",
+                ]
+              : reserve
+                ? []
+                : [
+                    "fill 13 207 -18 13 207 -14 grass_block",
+                    "fill 13 208 -18 13 208 -14 sweet_berry_bush[age=3]",
+                  ]),
+          ]
+        : [
+            "setblock -12 208 -16 chest",
+            "setblock -13 208 -16 crafting_table",
+          ]),
+      "tp " +
+        bot +
+        (work ? " -2.5 208 -15.5 -90 10" : " 10.5 208 -15.5 -90 10"),
+      "clear " + bot,
+      ...(work ? ["give " + bot + " dirt 1"] : []),
+      ...(held ? ["give " + bot + " rotten_flesh 6"] : []),
+      ...(wild
+        ? [
+            "give " + bot + " iron_ingot 3",
+            "give " + bot + " stick 2",
+            "give " + bot + " torch 16",
+          ]
+        : []),
+    ])
+      await r.command(cmd);
+    await delay(2500);
+    await r.command(
+      "effect give " +
+        bot +
+        (held
+          ? " minecraft:hunger 2 205 true"
+          : " minecraft:hunger 2 180 true"),
+    );
+    await delay(2250);
+    await r.command(
+      "damage " +
+        bot +
+        (recovering
+          ? " 11 minecraft:generic"
+          : held
+            ? " 16 minecraft:generic"
+            : " 13 minecraft:generic"),
+    );
+    if (second)
+      await r.command(
+        'summon item 12.5 208 -15.5 {Item:{id:"minecraft:sweet_berries",count:1},Motion:[0.0d,0.0d,0.0d]}',
+      );
+    if (!wild)
+      await r.command(
+        'summon item 16.5 208 -15.5 {Item:{id:"minecraft:bread",count:5},Motion:[0.0d,0.0d,0.0d]}',
+      );
+    await delay(600);
+    const start = await body.observe();
+    if (
+      (start.self.health ?? 20) >= 12 ||
+      (start.self.food ?? 20) >= 18 ||
+      (held &&
+        (start.self.food !== 15 ||
+          start.self.health !== (recovering ? 9 : 4) ||
+          client.survey.context().stock.rotten_flesh !== 6)) ||
+      (wild
+        ? client.survey.ripeBerries().length > 0 === (reserve || work)
+        : !start.perception.nearbyDroppedItems?.entities.some(
+            (d) => d.droppedItem?.name === "bread",
+          ) || !client.survey.baseChests().some((p) => p.x === -12))
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    if (work) {
+      const back = room.provision(start, () => false);
+      if (!back?.retreat || back.op?.kind !== "move_to") return false;
+      await executeRepairStep(room, body, start.dimension, back, "recover");
+      const here = client.survey.context();
+      if (here.position.x < 8 || here.stock.dirt !== 1 || here.food >= 18)
+        return false;
+      checkpoint("recover-home-wounded");
+    }
+    if (!reserve) {
+      const first = room.provision(
+        work ? await body.observe() : start,
+        () => false,
+        "preview",
+      );
+      checkpoint(
+        "recover-first-" +
+          (first && "storage" in first
+            ? "inspect"
+            : (first?.op?.kind ?? "none")),
+      );
+      if (
+        work
+          ? !(first && "storage" in first)
+          : first?.op?.kind !== (wild && !second ? "use" : "collect_item")
+      )
+        return false;
+    } else checkpoint("recover-reserve-start");
+    const from = new Date().toISOString();
+    await runtime.start();
+    let fed = false,
+      craftedAtTable = false,
+      priorHealth = start.self.health ?? 20,
+      injuries = 0;
+    let hurtBeforeReserve = false;
+    for (let i = 0; i < 120; i++) {
+      await delay(250);
+      const c = client.survey.context();
+      const ops = store.readOutcomeHistory({
+        from,
+        to: new Date().toISOString(),
+        limit: 60,
+      }).records;
+      if (held && c.health <= 0) return false;
+      if (held && c.health < priorHealth) {
+        if (++injuries > 1) return false;
+        if (
+          second &&
+          fed &&
+          c.food === 17 &&
+          c.stock.rotten_flesh === 6 &&
+          ops.some(
+            (e) => e.operation.kind === "use" && e.status === "successful",
+          )
+        ) {
+          hurtBeforeReserve = true;
+          checkpoint("recover-hurt-after-fruit");
+        }
+      }
+      priorHealth = c.health;
+      if (!fed) {
+        if (c.position.x < (work ? 8 : 9) || c.health <= 0) return false;
+        if (
+          !ops.some(
+            (e) => e.operation.kind === "consume" && e.status === "successful",
+          )
+        )
+          continue;
+        if (
+          (work &&
+            !ops.some(
+              (e) =>
+                e.operation.kind === "window_transfer" &&
+                e.operation.item === "bread" &&
+                e.operation.direction === "window_to_inventory" &&
+                e.status === "successful",
+            )) ||
+          (!reserve &&
+            !work &&
+            !ops.some(
+              (e) =>
+                e.operation.kind === "collect_item" &&
+                e.status === "successful",
+            )) ||
+          (wild &&
+            !work &&
+            !second &&
+            !reserve &&
+            !ops.some(
+              (e) => e.operation.kind === "use" && e.status === "successful",
+            )) ||
+          c.food <= (start.self.food ?? 20)
+        )
+          return false;
+        await r.command(
+          "execute store result score #meal fixture run data get entity " +
+            bot +
+            " foodLevel",
+        );
+        if ((await readScore(r, "#meal", "fixture")) <= (start.self.food ?? 20))
+          return false;
+        if (
+          second &&
+          (Math.floor(c.position.x) <= 10 ||
+            c.food !== 17 ||
+            c.stock.rotten_flesh !== 6 ||
+            ops.some((e) => e.operation.kind === "use"))
+        )
+          return false;
+        fed = true;
+        checkpoint(second ? "recover-one-berry-17" : "recover-fed");
+      }
+      // Regeneration may cross the starting health after leaving the table.
+      if (
+        wild &&
+        c.position.x < 4 &&
+        ops.some(
+          (e) => e.operation.kind === "craft" && e.status === "successful",
+        )
+      )
+        craftedAtTable = true;
+      if (
+        c.health > (start.self.health ?? 20) &&
+        (wild
+          ? craftedAtTable
+          : c.position.x < -8 &&
+            ops.some(
+              (e) =>
+                e.operation.kind === "open_window" && e.status === "successful",
+            ))
+      ) {
+        if (wild) {
+          await r.command(
+            "execute store result score #healed fixture run data get entity " +
+              bot +
+              " Health 10",
+          );
+          const hp = await readScore(r, "#healed", "fixture");
+          if (hp <= 10 * (start.self.health ?? 20)) return false;
+          checkpoint(
+            "recover-vitals-" +
+              String(start.self.food) +
+              "-" +
+              String(c.food) +
+              "-" +
+              String(start.self.health) +
+              "-" +
+              String(hp),
+          );
+        }
+        if (held) {
+          await r.command(
+            "execute store result score #remaining fixture run clear " +
+              bot +
+              " rotten_flesh 0",
+          );
+          const left = await readScore(r, "#remaining", "fixture");
+          checkpoint("recover-reserve-left-" + String(left));
+          if (
+            (left !== 6 && !(left === 5 && (reserve || hurtBeforeReserve))) ||
+            (reserve && left !== 5) ||
+            (second &&
+              (!ops.some(
+                (e) => e.operation.kind === "use" && e.status === "successful",
+              ) ||
+                ops.filter(
+                  (e) =>
+                    e.operation.kind === "consume" && e.status === "successful",
+                ).length < 2)) ||
+            (reserve &&
+              (ops.filter((e) => e.operation.kind === "consume").length !== 1 ||
+                ops.some((e) => e.operation.kind === "collect_item")))
+          )
+            return false;
+        }
+        if (
+          work &&
+          (client.survey.block({ x: -6, y: 207, z: -16 }) !== "air" ||
+            c.stock.dirt !== 1)
+        )
+          return false;
+        checkpoint("recover-resumed");
+        return true;
+      }
+    }
+    return false;
+  } finally {
+    await runtime.shutdown();
+    store.close();
+  }
+}
+
+export async function mealContactTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+  owner: string,
+  create: Create,
+) {
+  const store = CompanionStore.open(":memory:", { ownerUsername: owner });
+  const runtime = create(body, owner, store, makeRoom(client, store));
+  const from = new Date().toISOString();
+  const history = () =>
+    store.readOutcomeHistory({ from, to: new Date().toISOString(), limit: 40 })
+      .records;
+  const bread = () => readInventoryCount(r, bot, "bread", "#loaves", "fixture");
+  const food = async () => {
+    await r.command(
+      "execute store result score #fed fixture run data get entity " +
+        bot +
+        " foodLevel",
+    );
+    return readScore(r, "#fed", "fixture");
+  };
+  try {
+    for (const cmd of [
+      "fill -4 230 -1 1 233 4 stone",
+      "fill -2 231 0 0 232 0 air",
+      "fill 0 231 1 0 232 1 air",
+      "fill -2 231 3 -2 232 3 air",
+      "clear " + bot,
+      "tp " + bot + " 0.5 231 0.5",
+      "effect give " + bot + " instant_health 1 4 true",
+      "give " + bot + " bread 5",
+      "effect give " + bot + " hunger 2 180 true",
+    ])
+      await r.command(cmd);
+    await delay(2600);
+    const hungry = await food();
+    if (hungry <= 6 || hungry >= 18 || (await bread()) !== 5)
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    await runtime.start();
+    for (
+      let i = 0;
+      i < 100 && store.snapshot().activeOperation?.operation.kind !== "consume";
+      i++
+    )
+      await delay(40);
+    await delay(250);
+    if (store.snapshot().activeOperation?.operation.kind !== "consume")
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    checkpoint("meal-start-" + String(hungry));
+    // Bring a stationary enemy into reach without an attack or damage wake.
+    await expectRconSuccess(
+      r,
+      'summon husk -1.5 231 0.5 {NoAI:1b,PersistenceRequired:1b,DeathLootTable:"minecraft:empty",Tags:["meal_contact_fixture"]}',
+    );
+    let hit = false;
+    for (let i = 0; i < 150; i++) {
+      await delay(80);
+      const ops = history();
+      const meal = ops.find(
+        (a) => a.operation.kind === "consume" && a.status === "successful",
+      );
+      if (!hit) {
+        if (meal) {
+          checkpoint("meal-exposed");
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
+        }
+        if (
+          !ops.some(
+            (a) => a.operation.kind === "attack" && a.status === "successful",
+          )
+        )
+          continue;
+        await r.command(
+          "execute store result score #mob fixture run data get entity @e[tag=meal_contact_fixture,limit=1] Health 10",
+        );
+        const hp = await readScore(r, "#mob", "fixture");
+        if (
+          hp <= 0 ||
+          hp >= 200 ||
+          !ops.some(
+            (a) => a.operation.kind === "consume" && a.status === "interrupted",
+          ) ||
+          (await bread()) !== 5 ||
+          (await food()) !== hungry
+        )
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
+        checkpoint("meal-push-" + String(hp));
+        hit = true;
+        await r.command("tp @e[tag=meal_contact_fixture] -1.5 231 3.5");
+      } else if (meal) {
+        const fed = await food();
+        if (
+          (await bread()) !== 4 ||
+          fed < 19 ||
+          ops.some((a) => !a.bodyEvidence.sameLife) ||
+          client.survey.context().health !== 20
+        )
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
+        checkpoint("meal-resumed-" + String(fed));
+        return true;
+      }
+    }
+    throw new SmokeError("SERVER_READBACK_MISMATCH");
+  } finally {
+    await runtime.shutdown();
+    store.close();
+    await r.command("kill @e[tag=meal_contact_fixture]");
+    await r.command("tp " + bot + " 0.5 70 0.5");
+    await r.command("clear " + bot);
+    await r.command("fill -4 230 -1 1 233 4 air");
+  }
+}
+
+export async function blindMealTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+  owner: string,
+  create: Create,
+  empty = false,
+) {
+  const store = CompanionStore.open(":memory:", { ownerUsername: owner });
+  const runtime = create(body, owner, store, makeRoom(client, store));
+  try {
+    for (const cmd of [
+      "fill -4 230 -1 3 233 17 stone",
+      "fill -3 231 0 2 232 0 air",
+      "fill 2 231 0 2 232 16 air",
+      "clear " + bot,
+      "tp " + bot + " 0.5 231 0.5",
+      "effect give " + bot + " instant_health 1 4 true",
+      empty
+        ? 'summon item 2.5 231 12.5 {Tags:["bend_fixture"],Item:{id:"minecraft:bread",count:5},Motion:[0.0d,0.0d,0.0d]}'
+        : "give " + bot + " bread 5",
+      "effect give " + bot + " hunger 2 180 true",
+    ])
+      await r.command(cmd);
+    await delay(2600);
+    await expectRconSuccess(
+      r,
+      'summon husk -1.5 231 0.5 {NoAI:1b,PersistenceRequired:1b,DeathLootTable:"minecraft:empty",Tags:["bend_fixture"]}',
+    );
+    await expectRconSuccess(
+      r,
+      "damage " +
+        bot +
+        " 8 minecraft:mob_attack by @e[tag=bend_fixture,limit=1]",
+    );
+    await delay(500);
+    const start = await body.observe();
+    const contact = visibleThreats(start, owner).find((m) => m.name === "husk");
+    if (
+      !contact ||
+      (empty && start.self.inventory.length > 0) ||
+      contact.distance > 4 ||
+      (start.self.food ?? 20) >= 18 ||
+      (start.self.health ?? 20) > 13
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    const close = body.trackContact?.(contact.id, 7);
+    const from = new Date().toISOString();
+    checkpoint("bend-contact");
+    await runtime.start();
+    let screened = false;
+    for (let i = 0; i < 160; i++) {
+      await delay(100);
+      const ops = store.readOutcomeHistory({
+        from,
+        to: new Date().toISOString(),
+        limit: 20,
+      }).records;
+      const legs = ops.filter(
+        (a) => a.operation.kind === "move_to" && a.status === "successful",
+      );
+      if (
+        empty &&
+        ops.some(
+          (o) =>
+            o.operation.kind === "collect_item" ||
+            (o.operation.kind === "move_to" &&
+              o.purpose !== "包囲・復活地点の危険から離脱"),
+        ) &&
+        legs.filter((o) => o.purpose === "包囲・復活地点の危険から離脱")
+          .length < 2
+      ) {
+        checkpoint("bend-early-supply");
+        throw new SmokeError("SERVER_READBACK_MISMATCH");
+      }
+      if (!screened && legs.length === 1) {
+        const view = await body.observe();
+        if (visibleThreats(view, owner).length || !close?.())
+          throw new SmokeError("WORLD_FIXTURE_FAILED");
+        checkpoint("bend-hidden-" + String(Math.floor(view.self.position.z)));
+        screened = true;
+      }
+      if (
+        store.snapshot().activeOperation?.operation.kind === "consume" &&
+        legs.length < 2
+      ) {
+        checkpoint("bend-early");
+        throw new SmokeError("SERVER_READBACK_MISMATCH");
+      }
+      const meal = ops.find(
+        (a) => a.operation.kind === "consume" && a.status === "successful",
+      );
+      if (!meal) continue;
+      const p = await readServerPosition(r, bot);
+      const bread = await readInventoryCount(
+        r,
+        bot,
+        "bread",
+        "#loaves",
+        "fixture",
+      );
+      await r.command(
+        "execute store result score #fed fixture run data get entity " +
+          bot +
+          " foodLevel",
+      );
+      const fed = await readScore(r, "#fed", "fixture");
+      if (
+        !screened ||
+        legs.length < 2 ||
+        (meal.bodyEvidence.before.position?.z ?? 0) < 10 ||
+        p.z < 10 ||
+        bread !== 4 ||
+        fed < 19 ||
+        ops.some((a) => !a.bodyEvidence.sameLife)
+      )
+        throw new SmokeError("SERVER_READBACK_MISMATCH");
+      if (client.survey.context().health <= (start.self.health ?? 20)) continue;
+      checkpoint(
+        "bend-fed-" +
+          String(fed) +
+          "-health-" +
+          String(Math.floor(client.survey.context().health)),
+      );
+      return true;
+    }
+    throw new SmokeError("SERVER_READBACK_MISMATCH");
+  } finally {
+    await runtime.shutdown();
+    store.close();
+    await r.command("kill @e[tag=bend_fixture]");
+    await r.command("tp " + bot + " 0.5 70 0.5");
+    await r.command("clear " + bot);
+    await r.command("fill -4 230 -1 3 233 17 air");
+  }
+}
+
+// Two scripted hits from stationary mobs isolate cancellation from natural
+// attack timing. Paper holds the player at the start of the first retreat,
+// then releases them just before the second hit. All walks use real navigation.
+// An attack can interrupt eating before a source is visible. Damage is
+// injected only during distinct meals, never during the intervening walk.
+export async function interruptedMealTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+  owner: string,
+  create: Create,
+  stairs = false,
+) {
+  const store = CompanionStore.open(":memory:", { ownerUsername: owner });
+  const runtime = create(body, owner, store, makeRoom(client, store));
+  const from = new Date().toISOString();
+  try {
+    for (const cmd of [
+      ...(stairs
+        ? [
+            "fill -1 230 -1 22 255 1 stone",
+            ...Array.from(
+              { length: 22 },
+              (_, x) =>
+                "fill " + [x, 231 + x, 0, x, 233 + x, 0].join(" ") + " air",
+            ),
+          ]
+        : ["fill -26 230 -26 26 230 26 stone"]),
+      "clear " + bot,
+      "tp " + bot + " 0.5 231 0.5",
+      "effect give " + bot + " instant_health 1 4 true",
+      "give " + bot + " bread 5",
+      "effect give " + bot + " hunger 2 180 true",
+    ])
+      await r.command(cmd);
+    await delay(2600);
+    const start = await body.observe();
+    if (
+      (start.self.food ?? 20) >= 18 ||
+      (start.self.food ?? 0) <= 6 ||
+      visibleThreats(start, owner).length
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    checkpoint("hit-hunger-" + String(start.self.food));
+    await runtime.start();
+    let lastId: string | undefined;
+    let previous: Point | undefined;
+    const hits = 3;
+    let count = 0;
+    const end = Date.now() + 30000;
+    while (Date.now() < end) {
+      await delay(60);
+      const live = store.snapshot().activeOperation;
+      if (live?.operation.kind === "consume" && live.operationId !== lastId) {
+        const p = await readServerPosition(r, bot);
+        const moved = previous
+          ? Math.hypot(p.x - previous.x, p.z - previous.z)
+          : 0;
+        checkpoint(
+          "hit-attempt-" +
+            String(count + 1) +
+            "-distance-" +
+            String(Math.floor(moved)) +
+            "-level-" +
+            String(Math.floor(p.y)),
+        );
+        if (previous && (moved < 2 || (stairs && p.y <= previous.y)))
+          throw new SmokeError("MOVE_NOT_CONFIRMED");
+        previous = p;
+        lastId = live.operationId;
+        if (count < hits) {
+          await delay(350);
+          if (store.snapshot().activeOperation?.operationId !== lastId)
+            throw new SmokeError("WORLD_FIXTURE_FAILED");
+          await expectRconSuccess(r, "damage " + bot + " 2 minecraft:generic");
+          count++;
+        }
+      }
+      if (count < hits) continue;
+      const ops = store.readOutcomeHistory({
+        from,
+        to: new Date().toISOString(),
+        limit: 40,
+      }).records;
+      const ate = ops.find(
+        (o) => o.operation.kind === "consume" && o.status === "successful",
+      );
+      if (!ate) continue;
+      const health = client.survey.context().health;
+      if (health <= (ate.bodyEvidence.before.health ?? 20)) continue;
+      const bread = await readInventoryCount(
+        r,
+        bot,
+        "bread",
+        "#hitBread",
+        "fixture",
+      );
+      await r.command(
+        "execute store result score #hitFed fixture run data get entity " +
+          bot +
+          " foodLevel",
+      );
+      const fed = await readScore(r, "#hitFed", "fixture");
+      const interruptions = ops.filter(
+        (o) => o.operation.kind === "consume" && o.status === "interrupted",
+      ).length;
+      const walks = ops.filter(
+        (o) => o.operation.kind === "move_to" && o.status === "successful",
+      ).length;
+      checkpoint(
+        "hit-finish-" +
+          [interruptions, walks, bread, fed, Math.floor(health)].join("-"),
+      );
+      return (
+        interruptions === hits &&
+        walks >= hits &&
+        bread === 4 &&
+        fed >= 18 &&
+        ops.every((o) => o.bodyEvidence.sameLife)
+      );
+    }
+    throw new SmokeError("SERVER_READBACK_MISMATCH");
+  } finally {
+    await runtime.shutdown();
+    store.close();
+    await r.command("tp " + bot + " 0.5 70 0.5");
+    await r.command("clear " + bot);
+    await r.command(
+      stairs ? "fill -1 230 -1 22 255 1 air" : "fill -26 230 -26 26 230 26 air",
+    );
+  }
+}
+
+export async function woundedTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+  owner: string,
+  create: Create,
+) {
+  const store = CompanionStore.open(":memory:", { ownerUsername: owner });
+  const runtime = create(body, owner, store, makeRoom(client, store));
+  const from = new Date().toISOString();
+  const history = () =>
+    store.readOutcomeHistory({ from, to: new Date().toISOString(), limit: 40 })
+      .records;
+  const hit = () =>
+    expectRconSuccess(
+      r,
+      "damage " +
+        bot +
+        " 3 minecraft:mob_attack by @e[tag=wounded_fixture,limit=1]",
+    );
+  try {
+    for (const cmd of [
+      "fill -27 230 -27 27 230 27 stone",
+      "clear " + bot,
+      "tp " + bot + " 0.5 231 0.5",
+      "effect give " + bot + " instant_health 1 4 true",
+      "give " + bot + " bread 5",
+      "effect give " + bot + " hunger 2 180 true",
+    ])
+      await r.command(cmd);
+    await delay(2600);
+    const hungry = client.survey.context().food;
+    if (hungry >= 18) throw new SmokeError("WORLD_FIXTURE_FAILED");
+    checkpoint("wounded-hungry-" + String(hungry));
+    await runtime.start();
+    for (
+      let i = 0;
+      i < 100 && store.snapshot().activeOperation?.operation.kind !== "consume";
+      i++
+    )
+      await delay(40);
+    if (store.snapshot().activeOperation?.operation.kind !== "consume")
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    checkpoint("wounded-eating");
+    for (const z of [-0.5, 1.5])
+      await expectRconSuccess(
+        r,
+        "summon husk -2.5 231 " +
+          String(z) +
+          ' {NoAI:1b,PersistenceRequired:1b,DeathLootTable:"minecraft:empty",Tags:["wounded_fixture"]}',
+      );
+    await hit();
+    checkpoint("wounded-hit");
+    for (
+      let i = 0;
+      i < 50 && store.snapshot().activeOperation?.operation.kind !== "move_to";
+      i++
+    )
+      await delay(40);
+    const first = store.snapshot().activeOperation;
+    const meal = history().find((a) => a.operation.kind === "consume");
+    if (
+      first?.operation.kind !== "move_to" ||
+      meal?.status !== "interrupted" ||
+      meal.bodyEvidence.reasonCode === "recovery_required"
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    checkpoint("wounded-start");
+    const until = Date.now() + 2100;
+    while (Date.now() < until) {
+      await r.command("tp " + bot + " 0.5 231 0.5");
+      await delay(110);
+    }
+    const here = await readServerPosition(r, bot);
+    if (
+      Math.hypot(here.x - 0.5, here.z - 0.5) > 1.5 ||
+      store.snapshot().activeOperation?.operationId !== first.operationId
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    const again = Date.now();
+    await hit();
+    let turned = false;
+    for (let i = 0; i < 100; i++) {
+      await delay(50);
+      const second = store.snapshot().activeOperation;
+      if (
+        second?.operation.kind !== "move_to" ||
+        second.operationId === first.operationId
+      )
+        continue;
+      const a = first.operation.position,
+        b = second.operation.position;
+      if (Math.hypot(a.x - b.x, a.z - b.z) < 1.8 || Date.now() - again > 1500)
+        throw new SmokeError("MOVE_NOT_CONFIRMED");
+      checkpoint("wounded-turn-" + String(Date.now() - again));
+      turned = true;
+      break;
+    }
+    if (
+      !turned ||
+      !history().some(
+        (a) =>
+          a.operationId === first.operationId && a.status === "interrupted",
+      )
+    )
+      throw new SmokeError("MOVE_NOT_CONFIRMED");
+    for (let i = 0; i < 80; i++) {
+      await delay(250);
+      const ops = history();
+      if (
+        !ops.some(
+          (a) => a.operation.kind === "consume" && a.status === "successful",
+        )
+      )
+        continue;
+      const p = await readServerPosition(r, bot);
+      await r.command(
+        "execute store result score #fed fixture run data get entity " +
+          bot +
+          " foodLevel",
+      );
+      const fed = await readScore(r, "#fed", "fixture");
+      if (
+        !ops.some(
+          (a) => a.operation.kind === "move_to" && a.status === "successful",
+        ) ||
+        Math.hypot(p.x + 2.5, p.z - 0.5) < 7 ||
+        fed <= hungry ||
+        ops.some((a) => !a.bodyEvidence.sameLife) ||
+        client.survey.context().health <= 0
+      )
+        throw new SmokeError("SERVER_READBACK_MISMATCH");
+      checkpoint(
+        "wounded-fed-" +
+          String(fed) +
+          "-distance-" +
+          String(Math.floor(Math.hypot(p.x + 2.5, p.z - 0.5))) +
+          "-health-" +
+          String(Math.floor(client.survey.context().health)),
+      );
+      return true;
+    }
+    throw new SmokeError("SERVER_READBACK_MISMATCH");
+  } finally {
+    await runtime.shutdown();
+    store.close();
+    await r.command("kill @e[tag=wounded_fixture]");
+    await r.command("tp " + bot + " 0.5 70 0.5");
+    await r.command("clear " + bot);
+    await r.command("fill -27 230 -27 27 230 27 air");
+  }
+}

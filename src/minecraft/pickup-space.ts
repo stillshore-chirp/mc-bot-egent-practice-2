@@ -22,3 +22,20 @@ export function canReceive(
   }
   return used < 36;
 }
+
+// One recipe execution can free a slot even in a full pack. Count actual
+// carried stacks, including reserved items, not just unallocated materials.
+export function canReceiveCraft(
+  inventory: readonly BodyItemStack[],
+  item: string,
+  recipe: { count: number; input: Record<string, number> },
+) {
+  if (canReceive(inventory, item, recipe.count)) return true;
+  return Object.entries(recipe.input).some(([name, needed]) => {
+    let held = 0;
+    for (const stack of inventory)
+      if (stack.slot >= 9 && stack.slot < 45 && stack.name === name)
+        held += stack.count;
+    return held === needed;
+  });
+}

@@ -1,6 +1,6 @@
 import { oreTier } from "../minecraft/ore.js";
 import type { Point } from "../minecraft/survey.js";
-import { cell, type Branch } from "./gallery.js";
+import { cell, ironLevel, type Branch } from "./gallery.js";
 import { offset, distance } from "./homestead.js";
 import type { Context, World } from "./planning.js";
 
@@ -38,7 +38,7 @@ export function grassDescent(
     !ground(offset(q, 0, -1)) ||
     !passable(q) ||
     !passable(offset(q)) ||
-    q.y <= Math.max(16, home.y - 54)
+    q.y <= ironLevel
   )
     return;
   if (

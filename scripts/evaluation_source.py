@@ -19,38 +19,83 @@ else:
     from evaluation_checkpoints import record_activity
 
 # Use the compiler already pinned by the project. Names are syntactic, not type resolution.
-INDEX = """
+INDEX = r"""
 import ts from 'typescript';
 import fs from 'node:fs';
-const file=ts.createSourceFile('input.ts',fs.readFileSync(0,'utf8'),ts.ScriptTarget.Latest,true);
-if(file.parseDiagnostics.length) process.exit(2);
-const functions=[], calls=[];
-const line=p=>file.getLineAndCharacterOfPosition(p).line+1;
-function walk(node,owner) {
- if (ts.isFunctionLike(node) && node.body) {
-   const id=node.name || (ts.isVariableDeclaration(node.parent) ? node.parent.name : undefined);
-   if (id && ts.isIdentifier(id)) {
-     owner=id.text;
-     functions.push([owner,line(node.getStart(file)),line(node.getEnd())]);
+function scan(name,text,queue) {
+  const file=ts.createSourceFile(name,text,ts.ScriptTarget.Latest,true);
+  if(file.parseDiagnostics.length) process.exit(2);
+  if(queue) for(const node of file.statements) {
+    if(!ts.isImportDeclaration(node) && !ts.isExportDeclaration(node)) continue;
+    const clause=node.importClause ?? node.exportClause;
+    const bindings=clause?.namedBindings ?? clause;
+    if(node.isTypeOnly || clause?.isTypeOnly ||
+       (!clause?.name && bindings?.elements?.every(item=>item.isTypeOnly))) continue;
+    const match=node.moduleSpecifier?.text?.match(/^\.\/(provision-[a-z0-9-]+)\.js$/u);
+    if(match) queue.add(match[1]+'.ts');
+  }
+  const functions=[], calls=[];
+  const line=p=>file.getLineAndCharacterOfPosition(p).line+1;
+  function walk(node,owner) {
+   if (ts.isFunctionLike(node) && node.body) {
+     const id=node.name || (ts.isVariableDeclaration(node.parent) ? node.parent.name : undefined);
+     if (id && ts.isIdentifier(id)) {
+       owner=id.text;
+       functions.push([owner,line(node.getStart(file)),line(node.getEnd())]);
+     }
    }
- }
- if (ts.isCallExpression(node)) {
-   const target=node.expression;
-   const id=ts.isPropertyAccessExpression(target) ? target.name : target;
-   if(ts.isIdentifier(id)) calls.push([owner,id.text,line(node.getStart(file))]);
- }
- ts.forEachChild(node,n=>walk(n,owner));
+   if (ts.isCallExpression(node)) {
+     const target=node.expression;
+     const id=ts.isPropertyAccessExpression(target) ? target.name : target;
+     if(ts.isIdentifier(id)) calls.push([owner,id.text,line(node.getStart(file))]);
+   }
+   ts.forEachChild(node,n=>walk(n,owner));
+  }
+  walk(file,'<module>');
+  return [functions,calls];
 }
-walk(file,'<module>');
-console.log(JSON.stringify([functions,calls]));
+const input=fs.readFileSync(0,'utf8');
+if(process.argv[1]==='decisions') {
+  const files=JSON.parse(input);
+  const queue=new Set(['provision.ts']), calls=[];
+  const utf8=new TextDecoder('utf-8',{fatal:true});
+  for(const name of queue) {
+    if(!files[name]) process.exit(2);
+    const text=utf8.decode(fs.readFileSync(files[name]));
+    if(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/u.test(text)) process.exit(2);
+    for(const [owner,target,line] of scan(name,text,queue)[1])
+      calls.push([owner,target,`src/control/${name}:${line}`]);
+  }
+  console.log(JSON.stringify(calls));
+} else console.log(JSON.stringify(scan('input.ts',input)));
 """
+
+
+def typescript(text, *args):
+    result = subprocess.run(["node", "--input-type=module", "-e", INDEX, *args],
+                            input=text, text=True, capture_output=True, check=True,
+                            cwd=Path(__file__).resolve().parents[1], timeout=15)
+    return json.loads(result.stdout)
+
+
+def provision_calls(path):
+    if Path(path).as_posix() != "src/control/provision.ts":
+        raise ValueError
+    root = repository_file(path)
+    files = {root.name: str(root.resolve())}
+    # Only approved local paths can be opened by the syntax walker. Missing
+    # or rejected imports fail the scan, unused siblings are never parsed.
+    for candidate in root.parent.glob("provision-*.ts"):
+        try:
+            files[candidate.name] = str(repository_file(candidate).resolve())
+        except ValueError:
+            continue
+    return typescript(json.dumps(files), "decisions")
 
 
 def index(text, suffix):
     if suffix == ".ts":
-        result = subprocess.run(["node", "--input-type=module", "-e", INDEX],
-                                input=text, text=True, capture_output=True, check=True, timeout=15)
-        return json.loads(result.stdout)
+        return typescript(text)
     functions, calls = [], []
 
     def walk(node, owner):
@@ -71,13 +116,13 @@ def index(text, suffix):
 
 # Direct call sites in Provisioner. A missing edge means the guide needs review.
 DECISIONS = (
-    ("調達", "shortages", "grow"),
-    ("採掘", "quarryStands", "dig"),
+    ("調達", "shortages", "grow", "ripeBerries", "resolveMaterial"),
+    ("採掘", "quarryStands", "dig", "oreTier", "branchStep"),
     ("装備", "findInventoryEquipmentUpgrade", "tool"),
     ("収納", "take", "allocate"),
     ("修繕", "repairStep", "canPatch"),
     ("照明", "lightStep", "canLight"),
-    ("帰宅", "retreat", "daylight"),
+    ("帰宅", "retreat", "retrace", "shelterLeg"),
     ("探索", "plan", "recordResult"),
     ("再計画", "replan", "fieldExit"),
     ("共通", "candidatePolicy", "allowed"),
@@ -207,19 +252,19 @@ def open_db():
 
 def read(db, args):
     path = repository_file(args.path)
+    key = digest(str(path))
+    if args.decisions:
+        if args.full:
+            raise ValueError
+        return decisions(provision_calls(path)), None, key
     text = path.read_bytes().decode()
     if re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", text):
         raise ValueError
-    key = digest(str(path))
     row = db.execute("SELECT value FROM state WHERE file=?", (key,)).fetchone()
     previous = json.loads(row[0]) if row else {}
     first, last = 1, None
-    if args.index or args.symbol or args.calls or args.decisions:
+    if args.index or args.symbol or args.calls:
         functions, calls = index(text, path.suffix)
-        if args.decisions:
-            if path.as_posix() != "src/control/provision.ts" or args.full:
-                raise ValueError
-            return decisions(calls), None, key
         if args.index:
             return "".join(f"{a}-{b} {name}\n" for name,a,b in functions), None, key
         if args.calls:

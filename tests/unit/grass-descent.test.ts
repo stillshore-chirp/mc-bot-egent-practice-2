@@ -28,6 +28,20 @@ function fixture() {
     grassDescent(w, c, home, origin, reject, start ? axis : undefined);
   return { cut, c, cells, w };
 }
+it("keeps lowering the same exposed staircase below a high base until the iron level", () => {
+  const { cells, w, c } = fixture();
+  const high = { ...home, y: 80 };
+  for (const y of [26, 25, 17, 16]) {
+    const x = 20 + origin.y - y;
+    c.position = { x: x + 0.5, y, z: 0.5 };
+    for (let dy = 0; dy < 4; dy++)
+      cells.set(key({ x, y: y + dy, z: 0 }), "air");
+    const step = grassDescent(w, c, high, origin, () => false, axis);
+    if (y === 16) expect(step).toBeUndefined();
+    else expect(step).toMatchObject({ kind: "dig" });
+  }
+});
+
 it("opens each tread from the side, clears return headroom and never digs the player's support", () => {
   const { cut, c, cells, w } = fixture();
   let started = false;

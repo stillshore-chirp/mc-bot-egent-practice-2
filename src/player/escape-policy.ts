@@ -1,0 +1,563 @@
+import type { ControlRoom } from "../control/room.js";
+import type { HutStep } from "../control/field-hut.js";
+import type {
+  BodyBlockCoordinates,
+  BodyVisibleEntity,
+} from "../minecraft/player-body-observation.js";
+import type {
+  PlayerOperation,
+  PlayerBodyObservation,
+} from "../minecraft/player-body.js";
+import type { Worksite } from "../minecraft/worksite.js";
+import { type MealUpkeep, canUseRottenFleshLastResort } from "./meal-upkeep.js";
+import {
+  clearForTravel,
+  continuingBlastPursuit,
+  finishBlastTurn,
+  closingMelee,
+  circlingPack,
+  meleeInReach,
+  blastThreat,
+  escapeRoute,
+  bankExit,
+  swimClear,
+  unarmed,
+  mealThreat,
+  outmatched,
+  type lavaExit,
+} from "./field-defense.js";
+export const damageReflexAttackRange = 3.2;
+const escapeDuration = 6500;
+interface Encounter {
+  readonly v: PlayerBodyObservation;
+  readonly mobs: readonly BodyVisibleEntity[];
+  readonly map: Worksite;
+  readonly room: ControlRoom | undefined;
+  readonly now: number;
+  readonly hurt: boolean;
+  readonly freshLife: boolean;
+  readonly chase: boolean;
+  readonly lava: ReturnType<typeof lavaExit>;
+  readonly runway?: PlayerOperation | undefined;
+  readonly pursuit?:
+    | { id: number; dimension: string; until: number; nearby: () => boolean }
+    | undefined;
+  readonly patrolExit?: () => boolean;
+  readonly travelThreat: number | undefined;
+  readonly permitted: (position: BodyBlockCoordinates) => boolean;
+}
+
+// Only observations and short-lived pursuit history. No timers, body
+// dispatch, persistence or generation changes belong in the policy.
+export class EscapePolicy {
+  respawnAt = 0;
+  #escapeUntil = 0;
+  #blastExitUntil = 0;
+  #blastOrigin: PlayerBodyObservation["self"]["position"] | undefined;
+  #recentMelee: (() => boolean) | undefined;
+  #lastRetreat: PlayerBodyObservation["self"]["position"] | undefined;
+  #retreatTrail: {
+    x: number;
+    y: number;
+    z: number;
+    dimension: string;
+    at: number;
+  }[] = [];
+  #spawnPursuit = false;
+  fatalExit:
+    | undefined
+    | {
+        from: PlayerBodyObservation["self"]["position"];
+        to: BodyBlockCoordinates;
+        until: number;
+      };
+  #projectileUntil = 0;
+  #lastWound = 0;
+  #failedExits: { x: number; z: number }[] = [];
+
+  active(now: number) {
+    return now < this.#escapeUntil || this.avoidingBlast(now);
+  }
+  avoidingBlast(now: number) {
+    return now < this.#blastExitUntil;
+  }
+  projectileRecent(now: number) {
+    return now < this.#projectileUntil;
+  }
+  noteProjectile(now: number) {
+    this.#projectileUntil = now + 18000;
+  }
+  get failedExits(): readonly { x: number; z: number }[] {
+    return this.#failedExits;
+  }
+  clearFailures() {
+    this.#failedExits = [];
+  }
+  noteFailedExit(exit: { x: number; z: number }, interruptedAt?: number) {
+    this.#failedExits = [...this.#failedExits.slice(-2), exit];
+    if (interruptedAt !== undefined)
+      this.#escapeUntil = interruptedAt + escapeDuration;
+  }
+  newLife(now: number) {
+    this.#recentMelee = undefined;
+    this.respawnAt = now;
+    this.#escapeUntil = 0;
+    this.#blastExitUntil = 0;
+    this.#blastOrigin = undefined;
+    this.#lastRetreat = undefined;
+    this.#retreatTrail = [];
+    this.#lastWound = 0;
+    this.#spawnPursuit = false;
+    this.#failedExits = [];
+  }
+  isPursued(
+    v: PlayerBodyObservation,
+    mobs: readonly BodyVisibleEntity[],
+    now: number,
+    freshLife: boolean,
+    hurt: boolean,
+  ) {
+    const near = mobs[0],
+      s = v.self;
+    const chase =
+      now < this.#escapeUntil &&
+      !!near &&
+      ((near.name === "witch" && near.distance < 16) ||
+        continuingBlastPursuit(mobs, now < this.#blastExitUntil) ||
+        (near.distance < (s.inWater ? 16 : 15) &&
+          (freshLife ||
+            hurt ||
+            s.inWater === true ||
+            !clearForTravel(v, mobs))));
+    // Loss of contact ends the spawn-specific tactics even when this
+    // observation needs no action. Keep the ordinary escape timer intact.
+    if (!chase) this.#spawnPursuit = false;
+
+    return chase;
+  }
+  assess(
+    {
+      v,
+      mobs,
+      map,
+      room,
+      now,
+      hurt,
+      freshLife,
+      chase,
+      lava,
+      travelThreat,
+      runway,
+      pursuit,
+      patrolExit,
+    }: Encounter,
+    meals: Pick<MealUpkeep, "knownFoodInventory" | "isRoutineFood">,
+    interruptedMeal: boolean,
+    shelter: () => HutStep | undefined,
+  ) {
+    const near = mobs[0],
+      s = v.self;
+    const repeated = hurt && !lava && now - this.#lastWound < 6000;
+    if (hurt && !lava) this.#lastWound = now;
+    // A hit during a stationary meal is enough to try a different footing.
+    // Only this damage wake can request the move. With no usable exit the
+    // normal damage response still runs and eating can resume.
+    const mealHit =
+      interruptedMeal &&
+      !s.inWater &&
+      !s.onFire &&
+      !s.suffocating &&
+      (s.food ?? 0) > 6;
+    const unseen =
+      hurt && !lava && !near && (mealHit || repeated || (s.health ?? 20) <= 12);
+    if (unseen) this.#projectileUntil = now + 6000;
+    const missiles =
+      now < this.#projectileUntil || hurt || freshLife
+        ? (map.rangedHazards?.() ?? [])
+        : [];
+    // A nearby drowned also appears in rangedHazards without a trident.
+    // In water use the contact assessment to decide, and the full set of
+    // hazards for the direction of the swim.
+    const rangedDanger =
+      !s.inWater &&
+      missiles.length > 0 &&
+      (hurt || now < this.#projectileUntil);
+    const throwing = mobs.find(
+      (m) =>
+        m.name === "witch" &&
+        (m.distance <= 12 ||
+          (pursuit?.id === m.id &&
+            pursuit.dimension === v.dimension &&
+            pursuit.until > now &&
+            pursuit.nearby())),
+    );
+    if (!hurt && !lava && !freshLife && !rangedDanger && patrolExit?.()) return;
+    // A navigation interrupt is not damage. Reacquire the same visible
+    // contact before committing to an escape, even when still at full health.
+    const intercepted =
+      travelThreat !== undefined &&
+      mobs.some(
+        (m) => m.id === travelThreat && (m.distance <= 10 || m === throwing),
+      );
+    // A bend can hide a close pursuer for the first observation after
+    // escape. Clear the bend once before eating or turning back for
+    // supplies while wounded. The tracker proves proximity in this life,
+    // never a direction: steer away from our own previous footing.
+    const recentMelee = this.#recentMelee;
+    this.#recentMelee = undefined;
+    const arc =
+      !near &&
+      !lava &&
+      !hurt &&
+      !s.inWater &&
+      !v.window &&
+      now < this.#blastExitUntil &&
+      this.#blastOrigin &&
+      (v.dimension === "overworld" || v.dimension === "minecraft:overworld")
+        ? finishBlastTurn(v, room?.landmarks?.home, this.#blastOrigin)
+        : undefined;
+    if (!arc) this.#blastOrigin = undefined;
+    const bend =
+      arc ??
+      (!near &&
+      !lava &&
+      !s.inWater &&
+      !v.window &&
+      now < this.#escapeUntil &&
+      this.#lastRetreat?.dimension === v.dimension &&
+      recentMelee?.() &&
+      (freshLife ||
+        ((s.food ?? 20) < 20 &&
+          ((s.health ?? 20) < 16 ||
+            s.inventory.some(
+              (i) => i.count > 0 && meals.isRoutineFood(i.name),
+            ))))
+        ? this.#lastRetreat
+        : undefined);
+    // A closed refuge is a better escape than an open-field turn when the
+    // whole crossing leads directly away from the single pursuer. Leave the
+    // damage reflex, new threats and hazardous terrain in control.
+    if (
+      room &&
+      !hurt &&
+      !intercepted &&
+      !lava &&
+      !freshLife &&
+      !chase &&
+      !bend &&
+      !s.inWater &&
+      !s.onFire &&
+      !s.suffocating &&
+      !rangedDanger &&
+      mobs.length === 1 &&
+      near &&
+      !outmatched(v, mobs)
+    ) {
+      const cover = shelter();
+      if (cover?.closed) return undefined;
+      if (cover?.entering) {
+        const { inside } = cover.hut;
+        const dx = inside.x + 0.5 - s.position.x,
+          dz = inside.z + 0.5 - s.position.z;
+        if (
+          dx * (near.position.x - s.position.x) +
+            dz * (near.position.z - s.position.z) <
+          0
+        )
+          return undefined;
+      }
+    }
+    // A clear shot prevents using the reserve. Decide whether to seek
+    // cover without requiring the meal to be safe already.
+    const mealToProtect = () =>
+      (s.food ?? 20) < 20 &&
+      meals
+        .knownFoodInventory(v)
+        .some(
+          (item) =>
+            item.name !== "rotten_flesh" ||
+            (canUseRottenFleshLastResort(v) &&
+              room?.permits(
+                { kind: "consume", item: "rotten_flesh" },
+                v.dimension,
+              )),
+        );
+    const crisis =
+      intercepted ||
+      (!!room &&
+        !s.inWater &&
+        closingMelee(v, mobs, hurt || now - this.#lastWound < 2500)) ||
+      (!!room &&
+        !!mealThreat(mobs) &&
+        (s.health ?? 20) < 16 &&
+        mealToProtect()) ||
+      (outmatched(v, mobs) && (hurt || !!room || mobs.length > 1)) ||
+      (hurt &&
+        near &&
+        near.distance <= damageReflexAttackRange &&
+        (s.inWater === true || (s.health ?? 20) <= 17 || repeated) &&
+        unarmed(v));
+    if (
+      !lava &&
+      !chase &&
+      !runway &&
+      !bend &&
+      !crisis &&
+      !(freshLife && near && near.distance <= 12) &&
+      !unseen &&
+      !rangedDanger
+    )
+      return undefined;
+
+    return {
+      intercepted,
+      arc,
+      bend,
+      missiles,
+      rangedDanger,
+      throwing,
+      mealToProtect,
+    };
+  }
+  begin(now: number, freshLife: boolean) {
+    const starting = now >= this.#escapeUntil;
+    if (starting) {
+      this.#lastRetreat = undefined;
+      this.#retreatTrail = [];
+      this.#failedExits = [];
+    }
+    if (freshLife) this.#spawnPursuit = true;
+    this.#escapeUntil = now + escapeDuration;
+
+    return starting;
+  }
+  route(
+    {
+      v,
+      mobs,
+      map,
+      room,
+      now,
+      hurt,
+      freshLife,
+      chase,
+      lava,
+      travelThreat,
+      runway,
+      permitted,
+    }: Encounter,
+    danger: NonNullable<ReturnType<EscapePolicy["assess"]>>,
+  ) {
+    const { intercepted, arc, bend, missiles, throwing } = danger;
+    const near = mobs[0],
+      s = v.self;
+    const hazards = [...mobs.map((m) => m.position), ...missiles];
+    // If no source can be seen, leave the location of the repeated hit.
+    // This never supplies a target for an attack.
+    if (!hazards.length) hazards.push(bend ?? s.position);
+    const fatal = this.fatalExit;
+    const sameSpawn =
+      freshLife &&
+      fatal &&
+      now < fatal.until &&
+      fatal.from.dimension === v.dimension &&
+      Math.hypot(
+        fatal.from.x - s.position.x,
+        fatal.from.y - s.position.y,
+        fatal.from.z - s.position.z,
+      ) < 1.5;
+    // The first turn must clear the spawn enclosure. Once outside, do
+    // not spend the entire spawn grace period running away from home.
+    const home =
+      (intercepted || chase || arc) &&
+      ["overworld", "minecraft:overworld"].includes(v.dimension)
+        ? room?.landmarks?.home
+        : undefined;
+    const breakArc =
+      !!home &&
+      chase &&
+      !freshLife &&
+      !s.inWater &&
+      !lava &&
+      !missiles.length &&
+      circlingPack(v, mobs, home, this.#retreatTrail, now);
+    const clearOfSpawn =
+      home &&
+      now - this.respawnAt >= 4000 &&
+      Math.hypot(s.position.x - home.x, s.position.z - home.z) >= 14;
+    const bank = s.inWater
+      ? bankExit(
+          v,
+          map,
+          hazards,
+          (p) => !room?.excludes(p, v.dimension),
+          this.#failedExits,
+        )
+      : undefined;
+    const deep =
+      s.inWater &&
+      map.cell({
+        x: Math.floor(s.position.x),
+        y: Math.floor(s.position.y) - 1,
+        z: Math.floor(s.position.z),
+      }) === "water";
+    // Escape is a move, not an expedition. Unrelated inventory locks
+    // do not veto it. Check the destination and each intermediate cell.
+    const safeBank = () =>
+      bankExit(v, map, hazards, permitted, this.#failedExits);
+    const wading =
+      bank?.kind === "move_to" &&
+      bank.position.y === Math.floor(s.position.y) &&
+      map.cell({
+        x: Math.floor(bank.position.x),
+        y: bank.position.y,
+        z: Math.floor(bank.position.z),
+      }) === "water";
+    const swim =
+      lava ??
+      (!v.window &&
+      room &&
+      bank?.kind === "move_to" &&
+      (wading || (deep && bank.position.y === Math.floor(s.position.y) + 1))
+        ? {
+            op: bank,
+            guard: () => {
+              const fresh = safeBank();
+              return (
+                fresh?.kind === "move_to" &&
+                fresh.position.x === bank.position.x &&
+                fresh.position.z === bank.position.z &&
+                fresh.position.y === bank.position.y
+              );
+            },
+          }
+        : s.inWater && !bank && !v.window && (hurt || chase) && near && room
+          ? swimClear(v, map, hazards, permitted, this.#failedExits)
+          : undefined);
+    // New lives still need to recognise pursuit, even though melee
+    // counterattacks are deferred until the spawn escape is over.
+    const pursuer =
+      room && !s.inWater && !lava
+        ? mobs.find((m) => meleeInReach(v, [m]))
+        : undefined;
+    const melee = !!pursuer && !freshLife;
+
+    // Search only if the immediate counterattack was declined or failed.
+    const exit = () => {
+      let clearance: number | undefined;
+      const op: PlayerOperation | undefined = v.window
+        ? { kind: "window_close" }
+        : lava
+          ? lava.op
+          : s.inWater
+            ? (bank ?? swim?.op)
+            : (runway ??
+              escapeRoute(
+                v,
+                map,
+                hazards,
+                (p) => !room?.excludes(p, v.dimension),
+                this.#failedExits,
+                !breakArc && (!freshLife || clearOfSpawn) ? home : undefined,
+                sameSpawn ? fatal.to : undefined,
+                (gap) => {
+                  clearance = gap;
+                },
+                this.#spawnPursuit,
+                hurt,
+                melee && this.#lastRetreat?.dimension === v.dimension
+                  ? this.#lastRetreat
+                  : undefined,
+                throwing || now - this.#lastWound < 10000
+                  ? this.#retreatTrail.filter(
+                      (t) =>
+                        t.dimension === v.dimension &&
+                        now - t.at < (throwing ? 12000 : 30000),
+                    )
+                  : now < this.#blastExitUntil
+                    ? this.#retreatTrail
+                        .slice(-1)
+                        .filter(
+                          (t) =>
+                            t.dimension === v.dimension &&
+                            now - t.at < escapeDuration,
+                        )
+                    : [],
+              ));
+      const blast = blastThreat(mobs);
+      const creeper =
+        blast ??
+        (chase || intercepted
+          ? mobs.find(
+              (m) => m.name === "creeper" && (chase || m.id === travelThreat),
+            )
+          : undefined);
+      const stillInReach =
+        op?.kind === "move_to" &&
+        near &&
+        op.position.y === Math.floor(s.position.y) &&
+        Math.hypot(op.position.x - s.position.x, op.position.z - s.position.z) <
+          1.5 &&
+        Math.hypot(
+          op.position.x - near.position.x,
+          op.position.z - near.position.z,
+          op.position.y - near.position.y,
+        ) <= 2.95;
+      const sprint =
+        (s.food ?? 0) > 6 &&
+        op?.kind === "move_to" &&
+        !!(
+          breakArc ||
+          bend !== undefined ||
+          !!creeper ||
+          !!throwing ||
+          !!runway ||
+          (chase && mobs.some((m) => m.name === "witch")) ||
+          (melee &&
+            (chase ||
+              now - this.#lastWound < 2500 ||
+              (near?.distance ?? Infinity) <= 4)) ||
+          (near &&
+            ((freshLife && near.distance <= 8) ||
+              (this.#spawnPursuit &&
+                chase &&
+                near.distance <= 6 &&
+                (s.health ?? 20) < 16 &&
+                (s.food ?? 0) >= 12)))
+        );
+
+      return { op, clearance, blast, creeper, stillInReach, sprint };
+    };
+    return { swim, pursuer, melee, hazards, exit };
+  }
+  blastTurn(v: PlayerBodyObservation, now: number) {
+    const s = v.self;
+    this.#blastExitUntil = this.#escapeUntil;
+    // Keep the recent stretch of our own path as the inside
+    // of the turn. A single step can already point away from
+    // the approach while the route still cuts back across it.
+    const trail = this.#retreatTrail;
+    const from = trail.at(-2) ?? trail.at(-1);
+    this.#blastOrigin =
+      from?.dimension === v.dimension && now - from.at < escapeDuration
+        ? { x: from.x, y: from.y, z: from.z, dimension: from.dimension }
+        : { ...s.position };
+  }
+  recordStep(v: PlayerBodyObservation, now: number) {
+    const s = v.self;
+    this.#retreatTrail.push({
+      ...s.position,
+      dimension: v.dimension,
+      at: now,
+    });
+    if (this.#retreatTrail.length > 16) this.#retreatTrail.shift();
+  }
+  recordContact(
+    v: PlayerBodyObservation,
+    stillClose: (() => boolean) | undefined,
+  ) {
+    const s = v.self;
+    this.#lastRetreat = { ...s.position };
+    this.#recentMelee = stillClose;
+  }
+}

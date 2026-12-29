@@ -9,6 +9,7 @@ export const cases = [
   "shallow",
   "entrance",
   "labels",
+  "marker-open",
   "traffic",
   "gallery",
   "second-descent",
@@ -23,6 +24,13 @@ export const cases = [
   "corner-rise",
   "relay-exit",
   "cover",
+  "vanished-chest",
+  "ready-pick",
+  "spare-pick",
+  "iron-depth",
+  "iron-approach",
+  "reserve-face",
+  "continue-stairs",
   "stairs",
   "timber",
   "stump",
@@ -54,6 +62,8 @@ export const cases = [
   "detour",
   "raised",
   "resume-outside",
+  "mine-exit",
+  "signed-exit",
   "survey-door",
   "raised-return",
   "raised-button",
@@ -175,6 +185,13 @@ export const cases = [
   "creeper",
   "husk",
 ] as const;
+
+// No arbitrary progress lines or server text in the diagnostic report.
+export function pickupFailureStage(output: string) {
+  return /^ordeal-stage (pickup-(?:gone|unseen|invalid|path|range|timeout|event|unknown)-(?:unread|none|one|many))$/mu.exec(
+    output,
+  )?.[1];
+}
 
 export function parseProbe(args: string[]) {
   const id = cases.find((name) => name === args[0]);

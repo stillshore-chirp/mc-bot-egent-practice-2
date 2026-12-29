@@ -14,8 +14,18 @@ it("freezes only input files and detects a changed copy without touching the sou
     expect(existsSync(join(root, reportPath))).toBe(false);
     expect(existsSync(join(root, ".env"))).toBe(false);
     expect(fingerprint("full", root)).toBe(initial);
-    appendFileSync(join(root, "tests/e2e/ordeal.ts"), "\n// drift\n");
+    const shared = fingerprint("core", root);
+    const escape = fingerprint("escape", root);
+    appendFileSync(join(root, "tests/e2e/ordeal-escape.ts"), "\n// drift\n");
     expect(fingerprint("full", root)).not.toBe(initial);
+    expect(fingerprint("core", root)).not.toBe(shared);
+    expect(fingerprint("escape", root)).not.toBe(escape);
+    const changed = fingerprint("core", root);
+    appendFileSync(
+      join(root, "tests/e2e/ordeal-new.ts"),
+      "export function newTrial() {}",
+    );
+    expect(fingerprint("core", root)).not.toBe(changed);
     expect(fingerprint()).toBe(initial);
     dispose();
     expect(existsSync(root)).toBe(false);

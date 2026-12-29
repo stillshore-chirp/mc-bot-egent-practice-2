@@ -5,6 +5,9 @@ import {
   nearbyTip,
   localPassageEnd,
   galleryFloor,
+  ironLevel,
+  lowestIronLanding,
+  onIronLevel,
   crosscut,
   overlap,
   retrace,
@@ -54,7 +57,7 @@ export function ironLandings(
   now: number,
 ) {
   if (e.dimension !== c.dimension) return [];
-  const target = Math.max(16, home.y - 54);
+  const target = ironLevel;
   const latestCut = e.sites.find((s) => s.result === "新しい岩面")?.at ?? 0;
   // Returning resets departure, not the evidence that a landing led
   // straight back to camp. Keep it as a fallback if no peer is usable.
@@ -72,7 +75,7 @@ export function ironLandings(
   return (e.galleries ?? [])
     .flatMap((run) => {
       if (
-        run.y < home.y - 54 ||
+        run.y < lowestIronLanding(home) ||
         run.y > home.y - 14 ||
         run.y >= c.position.y ||
         Math.abs(run.y - target) >= Math.abs(c.position.y - target)
@@ -150,7 +153,7 @@ export function nearbyWorkface(
         const cost = overlap(e, p, { origin: p, dx, dz });
         options.push({
           p,
-          score: cost * 10 + distance(here, p) + Math.abs(16 - p.y) * 2,
+          score: cost * 10 + distance(here, p) + Math.abs(ironLevel - p.y) * 2,
         });
       }
     },
@@ -195,7 +198,7 @@ export class Prospect {
     }
     this.opening = { origin: axis.origin, dx: axis.dx, dz: axis.dz };
     const here = cell(c.position);
-    if (here.y <= Math.max(16, this.home.y - 54)) {
+    if (here.y <= ironLevel) {
       this.wallStop = here;
       this.branch = { ...axis, origin: here };
       this.opening = undefined;
@@ -495,7 +498,7 @@ export class Prospect {
       { x, y, z, ground, at: Date.now() },
     ];
   }
-  plan(
+  plan<T extends Step = never>(
     w: World,
     c: Context,
     store: Point | undefined,
@@ -506,7 +509,8 @@ export class Prospect {
     experience?: Experience,
     service?: Point,
     available?: (step: Walk) => boolean,
-  ): Walk | undefined {
+    exit?: () => { outside: Point; step: T } | undefined,
+  ): Walk | NoInfer<T> | undefined {
     if (!["overworld", "minecraft:overworld"].includes(c.dimension)) {
       checks?.reject("探索", "地上の経路確認が利用不可");
       return;
@@ -629,16 +633,25 @@ export class Prospect {
       this.pause();
       return;
     }
-    // Do not turn a longer descent into extra surface excursions. Only
-    // follow connected stairs within the existing trip budget.
     // A surface detour plus two confirmed approaches can spend the three
     // ordinary legs before arrival. The remaining legs are for descent only.
     const onApproach = switchRoute && !!this.attempts.at(-1)?.stairSteps;
     const follow = (deep || onApproach) && seekIron && !this.misses;
-    // Five short marked approaches may still fit a single horizontal
-    // stop inside the original 5 x 30 planned edges. Never grant credit
-    // for an unknown route, a failed walk or an unrelated surface trip.
-    const extra = this.attempts.length === 5;
+    // Keep the original horizontal allowance across short service stops.
+    // A new lower landing is progress, not another surface excursion.
+    const extra = this.attempts.length >= 5;
+    const tread = this.attempts.at(-1);
+    const descending =
+      extra &&
+      follow &&
+      deep &&
+      tread?.stairSteps !== undefined &&
+      tread.stairSteps > 0 &&
+      tread.stairSteps <= 30 &&
+      last &&
+      distance(last, tread) === 0 &&
+      distance(c.position, tread) < 3 &&
+      tread.y < (this.attempts.at(-2)?.y ?? home.y);
     const remaining = extra
       ? this.attempts.reduce((left, leg) => {
           const n = leg.stairSteps;
@@ -650,7 +663,6 @@ export class Prospect {
     if (
       follow &&
       this.attempts.length > 0 &&
-      this.attempts.length <= 5 &&
       remaining > 0 &&
       last &&
       distance(c.position, last) < 3 &&
@@ -686,7 +698,7 @@ export class Prospect {
         };
       }
     }
-    if (this.attempts.length < (follow ? 5 : 3)) {
+    if (this.attempts.length < (follow ? 5 : 3) || descending) {
       // Sample the outer ring after a dry trip. Remember confirmed
       // ground positions across restarts, never the location of unseen ore.
       // Finishing a repair can already put us on the first ring.
@@ -729,8 +741,21 @@ export class Prospect {
           experience,
           service,
         );
-        if (landing) {
-          checks?.add("探索", "既設の照明がある下り道まで陸路を確認");
+        // Beyond the normal survey, each step must beat the deepest
+        // confirmed stop. A flat detour or a return to an old tread
+        // cannot grant more visits. Keep the existing floor search bounds.
+        if (
+          landing &&
+          (!extra ||
+            (landing.end.y < c.position.y &&
+              this.attempts.every((a) => landing.end.y < a.y)))
+        ) {
+          checks?.add(
+            "探索",
+            extra
+              ? "到達済みの足場より深い下段へ続行"
+              : "既設の照明がある下り道まで陸路を確認",
+          );
           return {
             ...plan(landing.end, false),
             // Stop on the working tread. At the ordinary survey radius
@@ -746,6 +771,29 @@ export class Prospect {
             alternativeLanding: landing.alternative,
             phase: "鉄の探索・露出した岩場を調査・既設の照明をたどる",
           };
+        }
+        // An enclosed workshop is not evidence that the mine is gone.
+        // Probe the far side only on departure. Return just the door step:
+        // the actual position after crossing must earn its own survey leg.
+        const gate = !this.attempts.length && !deep ? exit?.() : undefined;
+        if (
+          gate &&
+          markedDescent(
+            w,
+            gate.outside,
+            home,
+            reject,
+            approachHistory,
+            checks,
+            experience,
+            service,
+          )
+        ) {
+          checks?.add(
+            "探索",
+            "作業場の出口から既設の下り道を確認・通過後に再評価",
+          );
+          return gate.step;
         }
         // Don't re-flood the same area on every idle observation.
         this.nextDescent = Date.now() + 20000;
@@ -1031,7 +1079,7 @@ export class Prospect {
       this.dimension !== c.dimension ||
       this.misses ||
       this.home.y - here.y < 14 ||
-      this.home.y - here.y > 54
+      here.y < lowestIronLanding(this.home)
     ) {
       if (this.wallStop) checks?.reject("掘進", "作業高度または到達条件外");
       return;
@@ -1122,7 +1170,7 @@ export class Prospect {
       if (
         !localPassageEnd(c, e) ||
         here.y !== this.branch.origin.y + 1 ||
-        Math.abs(here.y - Math.max(16, this.home.y - 54)) > 6 ||
+        !onIronLevel(this.home, here.y) ||
         c.food < 12 ||
         !galleryFloor(w.block({ ...here, y: here.y - 1 }) ?? "") ||
         nearbyTip(w, c, e, reject)
@@ -1321,7 +1369,7 @@ export class Prospect {
         if (
           (prev === undefined && distance(parent, here) !== 0) ||
           home.y - p.y < 14 ||
-          home.y - p.y > 54 ||
+          p.y < lowestIronLanding(home) ||
           !/^(air|torch)$/u.test(w.block(p) ?? "") ||
           !/^(stone|andesite|granite|diorite|tuff)$/u.test(
             w.block({ ...p, y: p.y - 1 }) ?? "",
@@ -1421,7 +1469,7 @@ export class Prospect {
       this.misses ||
       distance(here, at) > 2 ||
       home.y - here.y < 34 ||
-      home.y - here.y > 54
+      here.y < lowestIronLanding(home)
     )
       return;
     if (reject(here) || !w.visibleFloor) {
@@ -1918,7 +1966,7 @@ function markedDescent(
       prev.set(p, parent);
       if (
         home.y - p.y < 8 ||
-        home.y - p.y > 54 ||
+        p.y < lowestIronLanding(home) ||
         p.y > from.y - 3 ||
         w.block(p) !== "torch" ||
         !/^(stone|andesite|granite|diorite|tuff)$/u.test(

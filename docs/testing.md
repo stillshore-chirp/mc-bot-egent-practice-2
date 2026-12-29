@@ -35,6 +35,20 @@ flowchart TD
 
 [試験選択](../scripts/selected-tests.ts)は `tests/**/*.test.ts` を探索し、相対 import、再エクスポート、試験ヘルパーから利用側をたどる。ソースを直接読む試験は、ファイル内に記したパス（一覧・相対指定を含む）も選択と再利用の入力に含める。描画・操作・行動に関係する回帰試験を加える。設定、権限、共通実行基盤、未知の依存、テストに到達できない変更では全件へ拡大する。外部入力、動的な読込み、実行順依存を導入するときは、選択試験を追加して保守的な判定を維持する。
 
+### 分割後の変更箇所と検査範囲
+
+`npm run test:plan` の部分選択では `tests` が実行対象、`required` が競合などの必須回帰、`inputs` が再利用に必要な入力、`excluded` が除外したファイル数です。除外できるのは、変更から依存・直接読取りをたどって到達せず、必須回帰にも該当しない試験だけです。入力の一つでも試験への経路を確認できなければ全件を選びます。Paper は別に判定します。
+
+| 以前の変更箇所                    | 現在の担当                                                                                                              | 選び方                                                                                                                     |
+| --------------------------------- | ----------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `control/provision.ts`            | [補給候補の分野別一覧](architecture.md)                                                                                 | 確認した候補組立だけ依存先・制御室全群・食事装備と危険対応の競合を検査。未分類の補給処理や共通の方針・状態・選択確定は全件 |
+| `player/runtime.ts`               | [食事](../src/player/meal-upkeep.ts)・[装備](../src/player/equipment-search.ts)・[退避](../src/player/escape-policy.ts) | 利用側と競合を検査。実行管理、共通の観測や停止は全件                                                                       |
+| `minecraft/player-body.ts`        | [操作別の実行と観測](player-body.md#対応操作)                                                                           | 利用側と身体・制御室の回帰を検査。受付・共通の実行基盤とスキーマは全件                                                     |
+| `tests/unit/control-room.test.ts` | 分野別の `control-room-*.test.ts`                                                                                       | その試験だけの変更は単独。共通の準備変更は利用する全試験                                                                   |
+| `tests/e2e/ordeal.ts`             | [場面ごとの診断](ai-player-e2e.md)                                                                                      | 通常の試験選択でサーバーを起動しない。場面の証跡は別途照合                                                                 |
+
+過去に共通ファイルを変更した記録は、変更内容を特定せずに新しい担当へ付け替えません。新しい補給候補を部分選択へ追加する際は、呼出側、共有状態、直接読取りと競合試験を確認し、[選択試験](../tests/unit/selected-tests.test.ts) に追加します。
+
 ローカルでは作業ツリー単位で同種の試験を直列化し、待機後に再判定する。通常の `npm test` は選択範囲・入力内容・依存導入状態・ランタイムと関連設定が一致する24時間以内の成功を再利用する。記録は `data/verification/` に置く。引数付きの実行・提出検査・CIはこの結果に依存しない。CIに手元のキャッシュを送らない。
 
 変更した領域の静的検査を節目に実施する。lint・format は内容ベース、型検査は増分情報を使う。配布内容に影響する変更ではビルドと出力の独立照合を対にする。
@@ -60,6 +74,28 @@ python3.14 -m venv .venv
 ```
 
 `npm run preflight:local -- --server-dir <server-dir> --expected-mode survival --expected-difficulty normal` はloopback限定のserver設定とowner profile metadataをread-onlyで検査します。serverやworldを書き換えません。26.3の保存先と従来の保存先に対応し、サーバー既定値、利用者、Botの保存済みモードを別々に表示します。新しい保存先がある場合は、古いファイルで不明な値を補いません。現在のモードは接続後の観測で確認します。
+
+### 制御室の単体試験
+
+例えば栽培だけを確認するには `npx vitest run tests/unit/control-room-fields.test.ts`、競合を含めた全群は `npx vitest run tests/unit/control-room`。新しい事例は同じ判断を検査する群に加える。別ファイルにする場合も `control-room-<領域>.test.ts` とし、[共通準備](../tests/unit/control-room-fixture.ts) の `setup()` で毎回独立したストアと世界を作る。ストアは試験後に閉じる。時計の差し替えは各試験で解除する。
+
+| 判断の入口                                   | tests/unit/ のファイル名（末尾の .test.ts を省略）  |
+| -------------------------------------------- | --------------------------------------------------- |
+| HTTP・依頼・相談・停止・複数の仕事の競合     | [control-room](../tests/unit/control-room.test.ts)  |
+| 栽培・伐採・収納・中継                       | control-room-fields、-timber、-inventory、-relay    |
+| 食事・採掘、製錬・修繕、種の予約、夜間の帰路 | control-room-priority                               |
+| 補給の型・事前確認と再起動                   | provision-action、control-room-provision-boundaries |
+| 採掘・探索                                   | control-room-ore、-diamond、-prospecting            |
+| 装備・修繕・作業場                           | control-room-equipment、-repairs、-workshop         |
+| 移動・復旧・休息                             | control-room-navigation、-recovery、-rest           |
+
+```mermaid
+flowchart LR
+    A[試験ファイルだけ変更] --> B[その群を実行]
+    C[共通準備を変更] --> D[利用する全群と競合試験]
+    E[control または minecraft の実装変更] --> F[依存先に制御室の全群を追加]
+    G[共有処理・削除・依存不明] --> H[開発試験全体]
+```
 
 ### 開発試験の再利用と再実行の記録
 

@@ -4,16 +4,77 @@
 
 ## 対応操作
 
-操作名の正本はschemaにある32種類です。通常の31操作をLLMへ公開し、`follow_owner` は認証済みownerの追従指示専用です。
-
-- 移動・視線: `move_to`、`move_relative`、`look`、`look_sweep`、`control`
-- 装備・interaction: `equip`、`use`、`attack`
-- ワールド変更: `dig`、`place`、`craft`
-- 画面・inventory: `open_window`、`window_click`、`window_transfer`、`window_close`、`consume`、`toss`、`transfer`
-- 収集・活動: `collect_item`、`fish`、`sleep`、`wake`、`mount`、`dismount`、`move_vehicle`、`elytra_fly`、`trade`、`enchant`、`anvil`、`write_book`、`update_sign`
-- owner指示専用: `follow_owner`
+操作名は `playerOperationNames` の33種類です。`playerDecisionOperationSchema` はLLMが選択できる32種類を定義します。`follow_owner` は認証済みownerの追従指示専用、`place` の `chestSample` 付き入力は収納計画専用です。
 
 いずれも通常プレイヤーの能力であり、対象の可視性、所持品、protocol対応、Minecraftの物理挙動、server権限に従います。任意command、shell、server管理、credential、権限迂回は公開しません。旧Bot専用の木材・建築・action-ledger制限も適用しません。
+
+操作を調べるときは `dispatch` の該当分岐から実行先をたどり、`operationEvidence` で確認条件を照合します。表の秒数は `timeoutFor` が設定する実行期限です。受付待ちと[後処理](#時間切れと中断の後処理)は別に扱います。
+
+実行処理と成功の判定は種類ごとに同じファイルに置きます。追従の継続、攻撃の命中イベント、遠距離接触の確認は共通の入口で扱います。共通の [実行状態と中断処理](../src/minecraft/body-action.ts) は各操作に必要な接続情報や監視処理を渡します。
+
+| 分野                                               | 対応する操作                                         |
+| -------------------------------------------------- | ---------------------------------------------------- |
+| [移動](../src/minecraft/body-travel.ts)            | 目的地・相対移動、追従、移動入力、乗降、乗り物と飛行 |
+| [周囲の観測](../src/minecraft/body-survey.ts)      | 視線、見回し、拠点の調査                             |
+| [ブロック](../src/minecraft/body-blocks.ts)        | 掘削、設置、看板の更新                               |
+| [持ち物と収納](../src/minecraft/body-inventory.ts) | 装備、画面操作、移送、摂食、投棄                     |
+| [拾得](../src/minecraft/body-pickup.ts)            | 落下物への接近と所持数の増加                         |
+| [対象への操作](../src/minecraft/body-contact.ts)   | 使用、攻撃、釣り、就寝と起床                         |
+| [加工と取引](../src/minecraft/body-workshop.ts)    | 工作、取引、エンチャント、金床、本への記入           |
+
+### 移動と観測
+
+| 操作            | 主な実行先                              |   秒 | 成功を確認する観測                                                             |
+| --------------- | --------------------------------------- | ---: | ------------------------------------------------------------------------------ |
+| `move_to`       | `GoalNear`・`doors.travel`              |   90 | 終点と目標をブロック座標に切り下げ、三次元距離が `range` 以内                  |
+| `move_relative` | `tryMoveRelativeLeadInput` → `GoalNear` |   90 | 開始位置に変位を足した目標の範囲内に到達し、実際の変位も0.15ブロック超         |
+| `follow_owner`  | `followOwner` → `GoalFollow`            | なし | 追従を継続し、接近だけで成功を返さない。中断または追跡不能で終了               |
+| `look`          | `bot.lookAt`                            |   15 | 終了時の目の位置から求めた水平角・仰角との差が各0.12ラジアン未満               |
+| `look_sweep`    | `runLookSweep`                          |   15 | 8方向の観測を終え、`lookSweep.complete` が真                                   |
+| `scan_home`     | `scanLoadedHomePois`                    |   15 | 半径128ブロック内の読込済み範囲で `homePoiScan` を取得。候補ゼロでも探索は成立 |
+| `control`       | `bot.setControlState`                   | 可変 | 変位が0.15ブロック超、または終了時の速度の大きさが0.1超                        |
+| `mount`         | `bot.activateEntityAt`・`bot.mount`     |   15 | 騎乗先のIDが指定対象と一致                                                     |
+| `dismount`      | ボートの降車入力・`bot.dismount`        |   15 | 騎乗中から騎乗先なしに変化                                                     |
+| `move_vehicle`  | `paddle`・`bot.moveVehicle`             | 可変 | `control` と同じ変位または速度の条件                                           |
+| `elytra_fly`    | `bot.elytraFly`                         |   45 | `control` と同じ条件。飛行の継続までは判定しない                               |
+
+`control` と `move_vehicle` の期限は指定ティック数 × 50ミリ秒 + 3秒、上限10秒です。
+
+### 道具とワールド操作
+
+| 操作           | 主な実行先                               |      秒 | 成功を確認する観測                                                                      |
+| -------------- | ---------------------------------------- | ------: | --------------------------------------------------------------------------------------- |
+| `equip`        | `bot.equip`                              |      15 | 指定部位の品名が一致。選んだ道具の耐久値や最低耐久の指定があれば照合                    |
+| `use`          | 対象別に下記参照                         |    可変 | 使用・状態変化・命中などを対象別に確認                                                  |
+| `attack`       | `bot.attack`                             |      15 | 自分を攻撃元とする対象の `entityHurt`。その後の同じ対象の `entityDead` は死亡として別記 |
+| `dig`          | `watchContact` → `bot.dig`               | 35〜300 | 対象位置のサーバー更新が空気系で、再読した `stateId` と一致                             |
+| `place`        | `placeBlockCancellable`・`attachDisplay` |      20 | 通常は指定先のサーバー更新が期待ブロック名で、再読した `stateId` と一致。収納表示は下記 |
+| `craft`        | `bot.craft`                              |      35 | プレイヤーの収納スロットで完成品が要求数以上増加                                        |
+| `collect_item` | `collectItem`                            |      45 | 自分と指定IDの `playerCollect` に加え、回収品と同名の所持数が増加                       |
+| `consume`      | `watchContact` → `consumeHeld`           |      15 | 対象の減少に加え、満腹度の増加または本人の食事完了通知。体力回復は別途確認              |
+| `toss`         | `bot.toss`                               |      15 | 同名の所持数が指定数以上減少                                                            |
+| `fish`         | `fishWithCancellation`                   |      60 | 当たりの後に浮き付近で本人が回収し、同名の所持数が回収数以上増加                        |
+| `sleep`        | `sleepOnce`                              |      15 | 終了時に睡眠中                                                                          |
+| `wake`         | `bot.wake`                               |      15 | 終了時に覚醒中                                                                          |
+
+- `use` で持ち物を使う場合（`bot.activateItem`）の期限は保持ティック数 × 50ミリ秒 + 3秒で、通常は使用品の減少を確認します。盾は防御通知か耐久低下、`useAtContact` による遠距離攻撃は対象への命中を確認します。
+- `use` のブロックとエンティティは15秒です。ブロック（`activateBlockCancellable`）はサーバー更新と再読で状態変化を確認するか、新しい画面の表示を確認します。閉扉指定時は状態変化と閉扉の両方が必要です。エンティティ（`activateEntityCancellable` など）は画面変化か使用品の減少、毛刈りは同じ羊が同じ色で刈り取り済みかを確認します。
+- `dig` は採掘時間の見積もりに5秒を加え、表の範囲に収めます。見積もれない場合は35秒です。`place` の収納表示は設置品の消費数（既存の空額縁ならゼロ）に加え、額縁なら種類・見本と見本1個の消費、看板なら壁看板の更新・現物と分類表示を照合します。
+
+### 画面と所持品
+
+| 操作              | 主な実行先                      |  秒 | 成功を確認する観測                                                           |
+| ----------------- | ------------------------------- | --: | ---------------------------------------------------------------------------- |
+| `open_window`     | `openWindowCancellable`         |  15 | 以前と異なるIDの画面が開いた                                                 |
+| `window_click`    | `bot.clickWindow`               |  15 | 対象スロットかカーソル上の品が変化                                           |
+| `window_transfer` | `transferByClicks`              |  15 | [同じ画面で移動元と移動先の個数を照合](#チェストと所持品の移動)              |
+| `window_close`    | `bot.closeWindow`               |  15 | 開いていた画面が閉じた                                                       |
+| `transfer`        | `moveSlotWithClicks`            |  15 | 元のスタックが減少・消失・別品化し、先で同じ品を受領、または両スロットで交換 |
+| `trade`           | `bot.trade`                     |  35 | 取引価格・回数から求めた品目別の純増減が所持数の差と一致                     |
+| `enchant`         | `table.enchant`                 |  35 | 同名の品に以前なかったエンチャント名とレベルの組が出現                       |
+| `anvil`           | `anvil.rename`・`anvil.combine` |  35 | 指定名が新たに出現。名前指定のない合成は耐久の増加かエンチャントの追加・強化 |
+| `write_book`      | `bot.writeBook`                 |  35 | 指定スロットのページが変化し、要求した全ページと一致                         |
+| `update_sign`     | `bot.updateSign`                |  15 | 指定位置の対象面の文字列が変化し、改行を含め要求と一致                       |
 
 ## 自律的な装備更新
 
@@ -35,19 +96,52 @@ Paper 1.21.11で岸のブロックに接するときの位置補正に対応す�
 
 ## 結果と停止
 
-`execute()`は入力を検証し、実行前の観測を記録して、上限付きの操作を実行します。継続する `follow_owner` は通常のaction timeoutとstall monitorを適用せず、中断まで動的な移動目標と目視を更新します。結果`PlayerOperationResult`にはoperation ID、時刻、実行前後の観測、状態が含まれます。
+`execute` は入力を検証し、受付を直列化します。新しい操作は前の操作を中断し、終了を待ちます。同じ接続でのスポーン待ちは最大3秒で、期限を過ぎると元の接続エラーを返します。
 
-- `successful`: 観測したワールド状態、または必要な状態変化と一致するserver eventで効果を確認した。
-- `failed`: 操作を実行できなかった。一部の既知のinventory・registry上の失敗には安定した`failureReason`が付く。
-- `interrupted`: 確認前にcancelされた、またはBotのlife・接続が変化した。
-- `unverified`: 要求は処理されたが、利用できる証拠では効果を確認できなかった。
+実行開始後は `runActive` が次の順で判定します。`operation_dispatched` は実行分岐に入った通知です。`operation_completed` にも中断や未確認が含まれるため、`PlayerOperationResult` の操作ID・時刻・`status`・前後の観測を照合します。
 
-Mineflayerの呼び出しが受理されたことだけでは成功としません。たとえばitem収集は対象一致のpickup eventとinventory増加の両方を確認し、攻撃命中と対象の死亡も別の結果として扱います。`sameLife`がある結果では、操作中にBotのlifeが維持されたかを示します。cancel後もMineflayerの処理が残る場合は`recoveryRequired: true`を返してrecovery eventを発行し、処理が完了するか再接続するまで次の操作を開始しません。
+```mermaid
+flowchart TD
+    A[実行前の観測と監視開始] --> B[操作と効果の確認待ち]
+    B -->|完了・例外・中断・期限| C[監視解除と入力の後処理]
+    C --> D[未終了なら最大2秒待って再観測]
+    D --> E{操作別の成功条件を満たすか}
+    E -->|はい| F[successful]
+    E -->|いいえ| G{移動・追従中の世代変更か}
+    G -->|はい| H[interrupted]
+    G -->|いいえ| I{残る原因}
+    I -->|実行期限または証拠不足| J[unverified]
+    I -->|中断要求| H
+    I -->|実行エラー| K[failed]
+```
 
-`stop()`は待機中のadmissionと実行中の操作をcancelし、移動などの入力を解除して、開いている画面を閉じます。実行中の操作だけを止める`stopActiveOperation()`もあります。ownerによるruntimeの停止・再開と永続停止ラッチは[自律プレイヤー](autonomous-player.md)を参照してください。
+`sameLife` は接続と生存世代が保たれたかを示します。`move_to`、`move_relative`、`follow_owner` は世代をまたぐと中断扱いです。`craft`、遠距離攻撃、ブロックや盾の使用、`window_transfer` の成功にも同じ生存世代が必要です。浮上のために中断された操作の成果に、浮上中の移動は含めません。
+
+効果を確認できない場合、上記の世代変更に続き、実行期限、中断要求、実行エラーの順に判定し、いずれもなければ `unverified` を返します。`failed` の一部には `failureReason` が付きます。例えば経路探索自体の失敗と、Bodyの実行期限切れは区別します。
+
+### 時間切れと中断の後処理
+
+`follow_owner` 以外は実行期限に加え、`startStallMonitor` が5秒ごとに進捗を確認します。通常は20秒の停滞で通知し、`move_to` に `stopOnStall` がある場合だけ停滞で期限切れにします。採掘面への短い登り直しは条件がそろう間、初回5秒で判定します。
+
+`runActive` の `finally` で実行タイマーと停滞監視を止め、操作ごとの証拠収集を解除し、`cleanupAction` を呼びます。個別に登録したリスナーの解除は各処理の終了時まで残る場合があります。
+
+| 対象                     | 中断・終了時に確認する箇所                                                                                                                                   |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 移動・追従・回収         | 経路目標を解除し、各経路の `path_update` を外す。相対移動の先行入力は生存・切断監視と水平入力も解除。回収の `playerCollect` は `runActive` で解除            |
+| 操作入力・乗り物         | `control` の入力を消し、操縦をゼロに戻す。ボートの `paddle` は `vehicle_move`、降車は `set_passengers` と降車入力を解除                                      |
+| 採掘・設置・ブロック使用 | 採掘を停止。`captureServerBlockUpdates` の `dispose` で単一・複数ブロックの更新監視を解除。収納看板は `signOpen` を外す                                      |
+| 攻撃・盾・食事           | 攻撃と遠距離攻撃の `entityHurt`・`entityDead`、盾と食事の `entity_status` を解除。採掘・食事で `watchContact` を使った場合は `physicsTick` も解除            |
+| 使用・釣り・睡眠         | 使用・食事・釣りの継続入力を解除。釣りは浮き・粒子・消失・回収・中断の監視を終了。`sleepOnce` は追加分を1件に特定できた場合にその `sleep` リスナーだけを外す |
+| 画面・加工               | 中断や例外時は開く・クリック・移送・製作・取引・エンチャント・金床・本の書込みで残った画面を閉じる。`window_transfer` の後処理は移送対象の画面に限る         |
+
+`openWindowCancellable` は送信前の中断時に `windowOpen`・`end`・中断監視を解除します。送信後の中断では、遅れて開く画面を閉じるか切断を確認するまで待ちます。接続単位の監視は別に管理し、画面の `updateSlot` は閉じたとき、古いBotの監視は `bindBot` で別のBotに切り替えるときに外します。
+
+最大2秒待っても実行処理が残れば、結果に `recoveryRequired: true` を付け、`operation_recovery_required` を通知します。処理が終了するか、切断後に別のBotへ切り替わるまで次の操作は始めません。`stopActiveOperation` は受付待ちと実行中の操作を取り消し、入力を解除して画面を閉じます。`stop` は水中の自動回復も無効にします。[永続停止と再開](autonomous-player.md) はRuntimeが管理します。
+
+[単体試験](../tests/unit/player-body.test.ts) では、採掘更新の欠落、回収後の所持数不変、遅れて開く画面、未終了の処理が次の操作を妨げる場合を確認できます。
 
 ## 観測の範囲
 
-観測はMineflayerが受信した情報と、Bodyが返す64ブロック以内の上限付き可視subsetを表します。blockやentityが含まれないことは、存在しない証拠にはなりません。近くの敵対entityの集計も、clientが受信した範囲内の値であり、world全体の不在を示しません。不明な値は`null`で返します。ownerの座標はowner-position例外を指定した場合だけ含め、通常runtimeはこの指定を有効にします。受信位置と現在の目視を区別し、未受信の遠方座標は取得しません。`knowledge(query)`はversion付きregistryの事実と推論を分けて返し、server内部の一括取得には使えません。
+通常の観測はMineflayerが受信した情報と、Bodyが返す64ブロック以内の可視範囲の一部を表します。blockやentityが含まれないことは、存在しない証拠にはなりません。近くの敵対entityの集計も、clientが受信した範囲内の値であり、world全体の不在を示しません。不明な値は`null`で返します。ownerの座標はowner-position例外を指定した場合だけ含め、通常runtimeはこの指定を有効にします。受信位置と現在の目視を区別し、未受信の遠方座標は取得しません。`knowledge(query)`はversion付きregistryの事実と推論を分けて返し、server内部の一括取得には使えません。
 
 操作対応は、任意のserverやprotocolで成功する保証ではありません。runtimeはBodyの結果と再観測をもとに次の判断を行います。local testはコード契約を確認し、Minecraft内での受け入れは要求した効果を別途観測して判断します。

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi, onTestFinished } from "vitest";
 import { roomSchema, type Stock } from "../../src/control/model.js";
 import { representative, Stores } from "../../src/control/storage.js";
 import type { World, Context } from "../../src/control/planning.js";
@@ -32,6 +32,7 @@ function scene(stock: Stock, free: Stock) {
   const stores = new Stores();
   return {
     w,
+    stores,
     c,
     s,
     plan: (commit = false, tight = false) =>
@@ -137,6 +138,53 @@ describe("chest displays", () => {
     const marked = scene({ wheat: 40, oak_sign: 2 }, {});
     marked.w.chestDisplay = () => undefined;
     expect(marked.plan()).toBeUndefined();
+  });
+  it.each(["marker", "sample"])(
+    "skips the same failed display open without suppressing supplies (%s)",
+    async (mode) => {
+      const { s, w, c, stores, plan } = scene(
+        { andesite: 40, oak_sign: 2, bread: 4 },
+        mode === "marker" ? {} : { item_frame: 1 },
+      );
+      w.baseChests = () => [p];
+      stores.refresh(s, w, c);
+      const first = plan(true);
+      if (!first || !("storage" in first) || !first.displayUse)
+        throw Error("expected display trip");
+      await stores.run(
+        s,
+        w,
+        first,
+        async () => null,
+        () => true,
+      );
+      stores.refresh(s, w, c);
+      const meal = stores.fetch(c, ["bread"], 1);
+      const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 61000);
+      onTestFinished(() => clock.mockRestore());
+      stores.refresh(s, w, c);
+      expect(plan()).toBeUndefined();
+      expect(meal?.op?.kind).toBe("open_window");
+      const from = c.position;
+      c.position = { ...from, x: from.x + 1 };
+      expect(plan()?.op?.kind).toBe("open_window");
+      c.position = from;
+      expect(plan()).toBeUndefined();
+      const record = s.storageMemory?.[0];
+      if (!record) throw Error();
+      s.storageMemory = [{ ...record, at: Date.now() }];
+      expect(plan()?.op?.kind).toBe("open_window");
+    },
+  );
+  it("uses only a visible side of the connected chest for display supplies", () => {
+    const { w, plan } = scene({ andesite: 40, oak_sign: 2 }, {});
+    w.visibleFloor = (q) => q.x === mate.x;
+    expect(plan()?.op).toMatchObject({
+      kind: "open_window",
+      target: { position: mate },
+    });
+    w.visibleFloor = () => false;
+    expect(plan()).toBeUndefined();
   });
   it("continues with a carried sign if there is no room for a sample", () => {
     expect(

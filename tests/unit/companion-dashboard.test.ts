@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { request as httpRequest } from "node:http";
 import type { OutgoingHttpHeaders } from "node:http";
 import { Script } from "node:vm";
@@ -501,9 +502,33 @@ describe("DashboardHttpServer", () => {
     });
     servers.push(server);
     await server.start();
-    const response = await fetch(
-      "http://127.0.0.1:" + String(boundPort(server)) + "/api/snapshot",
-    );
+    const origin = "http://127.0.0.1:" + String(boundPort(server));
+    const response = await fetch(origin + "/api/snapshot");
+    const history = await fetch(origin + "/api/history");
+    const room = await fetch(origin + "/api/room");
+    const control = (await room.json()) as { enabled: boolean };
+    expect(history.status).toBe(404);
+    expect(control.enabled).toBe(false);
+
+    // The default permits a live snapshot even without history or control.
+    const rows = readFileSync("docs/architecture.md", "utf8")
+      .split("\n")
+      .filter((line) => line.startsWith("|"))
+      .map((line) =>
+        line
+          .split("|")
+          .slice(1, -1)
+          .map((cell) => cell.trim()),
+      )
+      .filter(
+        ([dashboard, access, commands]) =>
+          dashboard === "有効" && access === "なし" && commands === "無効",
+      );
+    expect(rows.map((row) => row.slice(3))).toEqual([
+      [response.ok, history.ok, control.enabled].map((v) =>
+        v ? "可" : "不可",
+      ),
+    ]);
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({
       connectionState: "connected",
