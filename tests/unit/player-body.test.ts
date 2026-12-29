@@ -5774,6 +5774,37 @@ describe("player body", () => {
     expect(clicked.status).toBe("successful");
   });
 
+  it.each([
+    { kind: "window_close" },
+    {
+      kind: "window_transfer",
+      item: "bread",
+      direction: "window_to_inventory",
+      count: 1,
+    },
+  ] as const)(
+    "rejects replacement windows before upkeep $kind",
+    async (operation) => {
+      const fake = makeFakeBot();
+      const window = makeWindow();
+      fake.setWindow(window);
+      fake.emitWindowOpen();
+      const body = new MineflayerPlayerBody(() => fake.bot);
+      const result = await body.execute(operation, undefined, false, {
+        upkeepWindow: {
+          id: window.id + 1,
+          type: String(window.type),
+          inventoryStart: window.inventoryStart,
+          inventoryEnd: window.inventoryEnd,
+        },
+      });
+      expect(result.status).toBe("failed");
+      expect(result.detail).toContain("Upkeep window changed");
+      expect(fake.bot.closeWindow).not.toHaveBeenCalled();
+      expect(fake.bot.clickWindow).not.toHaveBeenCalled();
+    },
+  );
+
   it.each(["id", "type", "cursor"])(
     "protects a changed inspection %s at dispatch",
     async (mode) => {
@@ -6619,8 +6650,20 @@ describe("server-confirmed container transfers", () => {
         count,
         direction: "window_to_inventory",
       });
-    return { bot, window, item, click, run, sync };
+    return { bot, window, item, click, run, sync, fake };
   }
+  it("does not close the replacement when a transfer loses its window mid-click", async () => {
+    const { bot, click, run, fake } = prepareTransfer();
+    const replacement = makeWindow();
+    click.mockImplementationOnce(async () => {
+      fake.setWindow(replacement);
+      fake.emitWindowOpen();
+    });
+    expect((await run()).status).toBe("failed");
+    expect(click).toHaveBeenCalledOnce();
+    expect(bot.closeWindow).not.toHaveBeenCalled();
+    expect(bot.currentWindow).toBe(replacement);
+  });
   it("waits past a transient cursor update without clicking twice", async () => {
     const { window, item, click, run, sync } = prepareTransfer();
     sync
