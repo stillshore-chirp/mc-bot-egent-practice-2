@@ -2383,6 +2383,99 @@ it("cuts over 200 blocks through coal and two turns and retraces the actual rout
   expect(position).toEqual(origin);
 });
 
+it("gallery retrace keeps the first descent and escape but avoids repeating a flooded dead end", () => {
+  const a = { x: 0, y: 17, z: 0 };
+  const b = { x: 0, y: 16, z: 1 };
+  const home = { ...a, y: 80 };
+  const e = initial("overworld", 1);
+  e.depart = 1;
+  e.descended = true;
+  e.probes = 4;
+  e.alarm = "無収穫の調査が継続";
+  const upper: Context = {
+    position: a,
+    dimension: "overworld",
+    day: 1,
+    tick: 500,
+    away: true,
+    rain: false,
+    health: 20,
+    food: 20,
+    stock: { stone_pickaxe: 2, torch: 8, cooked_beef: 12, cobblestone: 6 },
+  };
+  const lower = { ...upper, position: b };
+  const w: World = {
+    context: () => upper,
+    recipe: () => undefined,
+    block: ({ x, y, z }: typeof a) => {
+      if (x === 0 && (z === 0 || z === 1))
+        return y >= (z === 0 ? a.y : b.y) && y <= 19 ? "air" : "stone";
+      if (x === 0 && z === 2)
+        return y === 16 ? "water" : y === 17 ? "air" : "stone";
+      if (z === 1 && Math.abs(x) === 1) return x < 0 ? "gravel" : "water";
+      return "stone";
+    },
+    visibleFloor: (p: typeof a) => p.z === 1,
+    blockLight: () => 10,
+  };
+  const branch = { origin: a, dx: 0, dz: 1 };
+  recordPassageCut(e, branch);
+  for (const y of [16, 19, 17, 18])
+    e.sites.push({
+      key: address("probe", { ...b, y }),
+      result: "新しい岩面",
+      at: Date.now(),
+      retry: 0,
+      cost: 0,
+      food: 0,
+      wear: 1,
+      gained: 0,
+      visits: 1,
+      dry: 0,
+    });
+  const clear = () => false;
+  const trip = new Prospect();
+  trip.resumeLevel(upper, home);
+  const advance = (memory = e) =>
+    trip.branchStep(w, upper, clear, memory, undefined, true, true);
+  const support = (p: typeof b) =>
+    p.x === b.x && p.z === b.z && p.y === b.y - 1;
+  const gap = {
+    ...w,
+    block: (p: typeof b) => (support(p) ? "air" : w.block(p)),
+  };
+  expect(segment(gap, upper, branch, clear, e)).toBeUndefined();
+  expect(segment(w, upper, branch, support, e)).toBeUndefined();
+  expect(advance()).toMatchObject({ kind: "walk", p: b });
+  expect(recordPassageWalk(e, branch, upper, lower, b)).toBe(true);
+  expect(e.passage).toMatchObject({ origin: b, turns: [a], walked: true });
+  trip.resumeLevel(lower, home);
+  trip.rememberBranch({ ...branch, origin: b }, true);
+  expect(trip.branchStep(w, lower, clear, e)).toBeUndefined();
+  expect(retrace(w, lower, e, (p) => p.z === a.z)).toBeUndefined();
+  const back = retrace(w, lower, e, clear);
+  expect(back).toEqual(a);
+  if (!back) throw Error("missing ascent");
+  trip.resumeLevel({ ...lower, position: back }, home);
+  expect(advance()).toBeUndefined();
+  if (!e.passage) throw Error("missing descent history");
+  const later = e.passage.at + 1000;
+  const clock = vi.spyOn(Date, "now").mockReturnValue(later);
+  try {
+    expect(advance({ ...e, progress: later })).toMatchObject({
+      kind: "walk",
+      p: b,
+    });
+    // A new expedition needs its own confirmed cut, not the old probe.
+    const next = { ...e, depart: later };
+    expect(advance(next)?.kind).not.toBe("walk");
+    next.sites = e.sites.map((site) => ({ ...site, at: later }));
+    expect(advance(next)).toMatchObject({ kind: "walk", p: b });
+  } finally {
+    clock.mockRestore();
+  }
+});
+
 it("descends from the first fresh cut and climbs the recorded steps after reload", () => {
   const e = initial("overworld", 1);
   e.depart = 1;

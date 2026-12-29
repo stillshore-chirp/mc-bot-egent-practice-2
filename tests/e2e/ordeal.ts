@@ -41,6 +41,7 @@ import {
   bankTrial,
   faceStallTrial,
   galleryTrial,
+  galleryRetraceTrial,
   lowFaceTrial,
   outcropTurnTrial,
   relayExitTrial,
@@ -433,6 +434,7 @@ export async function verifyOrdeal(
         return true;
       },
       gallery: () => galleryTrial(client, body, r, bot),
+      "gallery-retrace": () => galleryRetraceTrial(client, body, r, bot),
       "low-face": () => lowFaceTrial(client, body, r, bot),
       "reserve-scan": () => lowFaceTrial(client, body, r, bot, true),
       "bank-inspection": async () => {

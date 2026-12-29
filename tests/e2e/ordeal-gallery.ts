@@ -634,6 +634,248 @@ export async function treadTurnTrial(
   checkpoint("tread-intact");
 }
 
+// The last fresh cut is a dry step down into a dead end. The upper
+// landing has a side gallery with a face hidden from the lower step.
+export async function galleryRetraceTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+) {
+  const store = CompanionStore.open(":memory:");
+  const w = client.survey;
+  const a = { x: 0, y: 17, z: -18 };
+  const b = { x: 0, y: 16, z: -17 };
+  const home = { x: 0, y: 80, z: -24 };
+  const work = { ...home, y: 26 };
+  const face = { x: -3, y: 18, z: -18 };
+  const at = async () => cell(await readServerPosition(r, bot));
+  try {
+    for (const cmd of [
+      "difficulty peaceful",
+      "time set 3000",
+      "setblock -2 70 3 air",
+      "fill -5 14 -22 9 22 -8 cobblestone",
+      "fill 0 17 -18 0 19 -18 air",
+      "fill 0 16 -17 0 19 -17 air",
+      "setblock 0 16 -18 stone",
+      "setblock 0 15 -17 stone",
+      "fill 0 18 -19 0 20 -19 air",
+      "fill 0 19 -20 0 21 -20 air",
+      "fill -2 17 -18 -1 19 -18 air",
+      "fill -2 16 -18 -1 16 -18 stone",
+      // An existing torch also confirms the lit route if the network
+      // light section has not arrived after the terrain update.
+      "setblock -1 17 -18 torch",
+      "fill -4 17 -18 -3 19 -18 stone",
+      "fill -1 16 -17 -1 17 -17 gravel",
+      // Two terminal flows at level seven keep the lower landing dry.
+      "fill 0 16 -16 0 16 -9 air",
+      "fill 1 16 -17 8 16 -17 air",
+      "setblock 0 17 -16 air",
+      "setblock 0 18 -16 stone",
+      "setblock 1 17 -17 air",
+      "setblock 0 16 -9 water",
+      "setblock 8 16 -17 water",
+      "fill -1 25 -25 1 25 -23 stone",
+      "fill -1 26 -25 1 28 -23 air",
+      "setblock 0 26 -25 chest",
+      "setblock 0 26 -23 crafting_table",
+      "setblock -1 26 -24 torch",
+      "clear " + bot,
+      "item replace entity " + bot + " weapon.mainhand with stone_pickaxe",
+      ...["stone_pickaxe", "torch 8", "cooked_beef 12", "cobblestone 6"].map(
+        (item) => "give " + bot + " " + item,
+      ),
+      "tp " + bot + " 0.5 16 -16.5 0 0",
+    ])
+      await r.command(cmd);
+    for (let i = 0; i < 40; i++) {
+      await delay(100);
+      if (
+        w.block({ ...b, z: -16 }) === "water" &&
+        w.block({ ...b, x: 1 }) === "water"
+      )
+        break;
+    }
+    await delay(400);
+    const side = { ...a, x: -1 };
+    const lights = () =>
+      checkpoint(
+        "gallery-retrace-light-" +
+          [a, b, side, { ...a, x: -2 }]
+            .map((p) => w.blockLight(p) ?? "unknown")
+            .join("-"),
+      );
+    lights();
+    const c = w.context();
+    const { dimension } = c;
+    if (
+      key(await at()) !== key(b) ||
+      c.stock.stone_pickaxe !== 2 ||
+      c.stock.torch !== 8 ||
+      c.stock.cooked_beef !== 12 ||
+      c.stock.cobblestone !== 6 ||
+      w.block(b) !== "air" ||
+      w.block(side) !== "torch" ||
+      !torchLightsFloor(w, b, 5) ||
+      !torchLightsFloor(w, { ...a, x: -2 }, 5) ||
+      w.block({ ...b, z: -16 }) !== "water" ||
+      w.block({ ...b, x: 1 }) !== "water" ||
+      w.block({ ...b, x: -1 }) !== "gravel" ||
+      w.block(face) !== "stone" ||
+      w.visibleFloor({ ...face, y: face.y + 1 })
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    const now = Date.now();
+    const experience = initial(dimension, now - 60000);
+    experience.depart = now - 60000;
+    experience.descended = true;
+    const reading = observe(c, await body.observe());
+    for (const y of [18, 17, 19, 16]) {
+      const t = now - (5 - experience.probes) * 1000;
+      record(
+        experience,
+        randomUUID(),
+        address("probe", { ...b, y }),
+        "dig",
+        reading,
+        reading,
+        true,
+        t - 500,
+        t,
+      );
+    }
+    experience.alarm = "無収穫の調査が継続";
+    experience.passage = {
+      origin: b,
+      dx: 0,
+      dz: 1,
+      walked: true,
+      turns: [a],
+      at: now - 500,
+    };
+    const back = retrace(w, c, experience, () => false);
+    if (!back || key(back) !== key(a) || experience.probes !== 4)
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    store.writeRoom(
+      roomSchema.parse({
+        landmarks: { home },
+        experience,
+        prospect: [a],
+        relay: {
+          dimension,
+          work,
+          entry: { ...work, x: -1 },
+          chest: { ...work, z: -25 },
+          crafting_table: { ...work, z: -23 },
+          placed: ["chest", "crafting_table"],
+          visits: 1,
+          cache: { at: now, stock: {} },
+          stay: { depart: experience.depart, probes: 0 },
+        },
+      }),
+    );
+    const room = makeRoom(client, store);
+    let returns = 0;
+    checkpoint("gallery-retrace-lower");
+    for (let i = 0; i < 9; i++) {
+      const step = room.provision(await body.observe(), () => false);
+      const op = step?.op;
+      checkpoint("gallery-retrace-" + (op?.kind ?? "idle"));
+      if (!step || !op) return false;
+      if (op.kind === "place") {
+        const { x, y, z } = op.position;
+        const item = ["torch", "cobblestone"].includes(op.item)
+          ? op.item
+          : "other";
+        checkpoint(`gallery-retrace-place-${item}-${x}-${y}-${z}`);
+        lights();
+        return false;
+      }
+      if (op.kind === "dig") {
+        if (
+          !returns ||
+          key(op.position) !== key(face) ||
+          w.block(face) !== "stone"
+        )
+          return false;
+      } else if (op.kind !== "move_to" && op.kind !== "equip") return false;
+      const progress = { done: false };
+      await room.supply(
+        step,
+        async (action, _phase, _expected, guard) => {
+          if (action.kind === "dig") {
+            const p = action.position;
+            const looked = await body.execute({
+              kind: "look",
+              target: { x: p.x + 0.5, y: p.y + 0.5, z: p.z + 0.5 },
+            });
+            if (looked.status !== "successful") return null;
+          }
+          const operationId = randomUUID();
+          store.save({
+            activeOperation: {
+              operationId,
+              operation: action,
+              expectedOutcome: step.phase,
+            },
+          });
+          const result = await body.execute(action, undefined, false, {
+            ...(guard ? { confirmDig: guard } : {}),
+          });
+          store.recordOutcome(
+            {
+              operationId,
+              operation: result.operation,
+              status: result.status,
+              summary: step.phase,
+            },
+            result,
+          );
+          progress.done = result.status === "successful";
+          return progress.done ? body.observe() : null;
+        },
+        () => true,
+      );
+      if (!progress.done) return false;
+      await delay(350);
+      const here = await at();
+      if (op.kind === "move_to") {
+        if (key(here) === key(a)) {
+          returns++;
+          checkpoint("gallery-retrace-upper");
+        } else if (key(here) === key(b)) {
+          checkpoint("gallery-retrace-lower");
+          if (returns >= 2) {
+            checkpoint("gallery-retrace-loop");
+            return false;
+          }
+        } else checkpoint("gallery-retrace-other");
+      }
+      if (op.kind === "dig") {
+        await r.command(
+          `execute store success score #retrace fixture run execute if block -3 18 -18 air if block 0 16 -18 stone if block 0 15 -17 stone if items entity ${bot} weapon.mainhand stone_pickaxe[damage=1]`,
+        );
+        if (
+          (await readScore(r, "#retrace", "fixture")) !== 1 ||
+          roomSchema.parse(store.readRoom()).experience?.probes !== 5
+        )
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
+        checkpoint("gallery-retrace-cut");
+        return true;
+      }
+    }
+    return false;
+  } finally {
+    store.close();
+    await r.command("tp " + bot + " 0.5 70 0.5");
+    await r.command("clear " + bot);
+    await r.command("fill -5 14 -22 9 22 -8 stone");
+    await r.command("fill -1 25 -25 1 28 -23 stone");
+  }
+}
+
 // Begin at a previously reached iron landing. The only visible natural
 // face is one level below it. The room must choose the stance and both cuts.
 export async function lowFaceTrial(
