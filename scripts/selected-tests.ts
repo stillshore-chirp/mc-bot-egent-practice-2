@@ -55,6 +55,12 @@ export function selectTests(paths: string[], all = false) {
   )
     return full("shared, deleted or unknown input");
   const affected = new Set(sources);
+  // Markdown is not an import. Mixed code and guide edits must still check
+  // the shared diagram, its destinations and the default access matrix.
+  if (paths.includes("README.md") || paths.includes("docs/architecture.md"))
+    affected.add("tests/unit/architecture-docs.test.ts");
+  if (paths.includes("docs/architecture.md"))
+    affected.add("tests/unit/companion-dashboard.test.ts");
   const consumers = new Map<string, string[]>();
   const reads = new Map<string, Set<string>>();
   function addEdge(dependency: string, file: string) {

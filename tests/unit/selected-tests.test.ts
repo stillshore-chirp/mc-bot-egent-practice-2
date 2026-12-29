@@ -74,3 +74,16 @@ it("includes source-reading regressions and all their file inputs for cache inva
     );
   }
 });
+
+it("checks the architecture guide even alongside an unrelated local edit", () => {
+  const file = "src/dashboard/creatures.ts";
+  const guide = "tests/unit/architecture-docs.test.ts";
+  const matrix = "tests/unit/companion-dashboard.test.ts";
+  expect(selectTests([file]).tests).not.toContain(guide);
+  for (const doc of ["README.md", "docs/architecture.md"]) {
+    const plan = selectTests([file, doc]);
+    expect(plan.full).toBe(false);
+    expect(plan.tests).toContain(guide);
+    if (doc === "docs/architecture.md") expect(plan.tests).toContain(matrix);
+  }
+});
