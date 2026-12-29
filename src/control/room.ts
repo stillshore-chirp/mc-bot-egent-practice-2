@@ -449,10 +449,12 @@ export class ControlRoom {
     )
       return;
     const choice = this.choices.get(action);
+    const planner = this.provisioner;
     const operations: { id: string; kind: string; status: string }[] = [];
     const observed: {
       view?: PlayerBodyObservation | null;
       ironMiss?: boolean;
+      missedRelay?: boolean;
     } = {};
     // Reactive defense is dispatched separately. Skip explicit retreats,
     // escape from a drop or water, and recovery of inventory after death.
@@ -476,6 +478,12 @@ export class ControlRoom {
         old !== actual.operationId &&
         isDeepStrictEqual(actual.operation, args[0])
       ) {
+        observed.missedRelay =
+          action.timberRelay === true &&
+          actual.operation.kind === "move_to" &&
+          (actual.status === "failed" || actual.status === "interrupted") &&
+          actual.bodyEvidence?.sameLife === true &&
+          !actual.bodyEvidence.recoveryRequired;
         observed.ironMiss =
           actual.operation.kind === "collect_item" &&
           actual.operation.entityId === choice?.ironPickup &&
@@ -512,7 +520,7 @@ export class ControlRoom {
         ...(action.trace ? { trace: action.trace } : {}),
       };
       confirmed =
-        (await this.provisioner.run(
+        (await planner.run(
           action,
           this.data,
           this.world,
@@ -535,6 +543,13 @@ export class ControlRoom {
             ? observe(c, observed.view ?? undefined)
             : null;
         const op = action.op;
+        const missedRelaySite =
+          observed.missedRelay &&
+          op?.kind === "move_to" &&
+          c.dimension === e.dimension &&
+          c.health > 0
+            ? address("timber-relay", op.position)
+            : "";
         const site =
           "survey" in action && action.returning && !action.via
             ? "home/return"
@@ -562,10 +577,11 @@ export class ControlRoom {
                       )
                     : op?.kind === "collect_item"
                       ? address("pickup", c.position)
-                      : "";
+                      : missedRelaySite;
         const road = action.maintenance?.report;
         const id =
-          !road || road.result === "arrived" || road.result === "missed"
+          planner === this.provisioner &&
+          (!road || road.result === "arrived" || road.result === "missed")
             ? operations.at(-1)?.id
             : undefined;
         const transition = id
@@ -2061,6 +2077,7 @@ export class ControlRoom {
         delete e.checked;
         delete e.descended;
         delete e.side;
+        delete e.supply;
         e.result = "死亡・再照合";
       }
       const { position: p, dimension } = observed ?? this.world.context();

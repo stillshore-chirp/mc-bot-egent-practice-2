@@ -1,7 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { visibleThreats } from "../../src/player/field-defense.js";
 import type { Execute } from "../../src/control/room.js";
-import { initial } from "../../src/control/outcomes.js";
+import {
+  address,
+  initial,
+  observe,
+  record,
+} from "../../src/control/outcomes.js";
 import { cell } from "../../src/control/gallery.js";
 import { timberStep } from "../../src/control/planning.js";
 import { setTimeout as delay } from "node:timers/promises";
@@ -350,31 +355,33 @@ export async function localTimberTrial(
   body: PlayerBody,
   r: LocalRcon,
   bot: string,
-  mode: "pending" | "early" | "miss" | "split" | "standard",
+  mode: "pending" | "early" | "miss" | "split" | "standard" | "relay",
 ) {
   const pending = mode === "pending",
     early = mode === "early",
     miss = mode === "miss",
+    relay = mode === "relay",
     splitFloor = mode === "split";
   const store = CompanionStore.open(":memory:");
   const home = { x: -26, y: 208, z: -20 };
+  const preferred = { x: -20, y: 208, z: -23 };
+  const alternate = { x: -14, y: 208, z: -17 };
   const stock = [
     "stone_axe",
-    "stone_pickaxe",
+    ...(relay ? [] : ["stone_pickaxe"]),
     "stone_shovel",
     "stone_sword",
     "stone_hoe",
     "bread 10",
     "torch 59",
-    "stick 10",
-    "raw_iron 22",
+    ...(relay ? ["cobblestone 3"] : ["stick 10", "raw_iron 22"]),
   ];
   try {
     for (const cmd of [
       "time set 3000",
       "clear " + bot,
       "fill -29 207 -24 -2 207 -16 grass_block",
-      ...(early
+      ...(early || relay
         ? [-26, -18, -10, -3].map((x) => `setblock ${x} 207 -18 sea_lantern`)
         : []),
       ...(pending
@@ -392,8 +399,12 @@ export async function localTimberTrial(
             "tp " + bot + " -25.5 210 -19.5 -90 0",
           ]
         : ["tp " + bot + " -25.5 208 -19.5 -90 0"]),
-      "setblock -6 208 -20 birch_log",
-      "setblock -6 209 -20 birch_leaves[persistent=true]",
+      ...(relay ? [preferred, alternate] : [{ x: -6, z: -20 }]).flatMap(
+        ({ x, z }) => [
+          `setblock ${x} 208 ${z} birch_log`,
+          `setblock ${x} 209 ${z} birch_leaves[persistent=true]`,
+        ],
+      ),
       ...stock.map((item) => "give " + bot + " " + item),
     ])
       await r.command(cmd);
@@ -409,9 +420,46 @@ export async function localTimberTrial(
     const c = client.survey.context();
     if (splitFloor && (c.position.y !== 210 || c.health !== 20))
       throw new SmokeError("WORLD_FIXTURE_FAILED");
-    const experience = initial(c.dimension, now);
+    const experience = initial(c.dimension, relay ? now - 20000 : now);
+    if (relay) {
+      // Only the previous shuttle is replayed. Derive its preferred waypoint
+      // from this forest without dispatching or selecting a replacement.
+      const route = timberStep(client.survey, c, "採木", () => true, home);
+      if (
+        route?.op?.kind !== "move_to" ||
+        !route.timber ||
+        key(route.timber) !== key(preferred) ||
+        c.stock.stick ||
+        Object.keys(c.stock).some((item) =>
+          /_(pickaxe|log|planks)$/u.test(item),
+        )
+      )
+        throw new SmokeError("WORLD_FIXTURE_FAILED");
+      const reading = observe(c, await body.observe());
+      const outbound = address("timber", route.op.position);
+      for (let i = 0; i < 4; i++) {
+        const reached = i % 2 === 0;
+        const at = now - 20000 + i * 5000;
+        record(
+          experience,
+          randomUUID(),
+          reached ? outbound : "timber-relay/-26/154/-20",
+          "move_to",
+          reading,
+          reached ? reading : undefined,
+          reached,
+          at,
+          at + 1000,
+        );
+      }
+      checkpoint(
+        experience.supply?.hold === outbound
+          ? "timber-relay-held"
+          : "timber-relay-unheld",
+      );
+    }
     experience.alarm = "鉄の工程が15分停滞";
-    if (!early)
+    if (!early && !relay)
       experience.side = {
         since: now - 200000,
         until: now - 10000,
@@ -420,9 +468,9 @@ export async function localTimberTrial(
       };
     store.writeRoom(
       roomSchema.parse({
-        // No pillar or lighting job on the broken floor. Keep the
-        // ordinary movement planner and prove it can leave without placing.
-        ...(splitFloor ? { locks: ["place"] } : {}),
+        // Keep the broken floor and the route comparison free of optional
+        // pillars and lighting work. Movement and tree selection stay live.
+        ...(splitFloor || relay ? { locks: ["place"] } : {}),
         landmarks: { home },
         ...(pending
           ? {
@@ -448,9 +496,15 @@ export async function localTimberTrial(
     const room = makeRoom(client, store);
     // eslint-disable-next-line @typescript-eslint/dot-notation
     const trip = room["provisioner"]["prospect"];
-    trip.resumeWorkshop(c, home, home);
-    trip.recordResult({ survey: home, phase: "return", returning: true }, true);
+    if (!relay) {
+      trip.resumeWorkshop(c, home, home);
+      trip.recordResult(
+        { survey: home, phase: "return", returning: true },
+        true,
+      );
+    }
     let crossed = false;
+    let checkedRoute = false;
     const fault = { injected: false };
     for (let i = 0; i < (miss ? 12 : 6); i++) {
       const a = room.provision(await body.observe(), () => false);
@@ -463,6 +517,21 @@ export async function localTimberTrial(
           "-" +
           String(Math.floor(client.survey.context().position.x - home.x)),
       );
+      if (relay && !checkedRoute && op?.kind !== "equip") {
+        checkedRoute = true;
+        const switched =
+          op?.kind === "move_to" &&
+          a?.timber &&
+          key(a.timber) === key(alternate);
+        checkpoint(
+          switched
+            ? "timber-relay-switched"
+            : a?.timber && key(a.timber) === key(preferred)
+              ? "timber-relay-repeat"
+              : "timber-relay-other",
+        );
+        if (!switched) throw new SmokeError("JOURNEY_INCOMPLETE");
+      }
       if (
         !a ||
         !op ||
@@ -471,7 +540,9 @@ export async function localTimberTrial(
           op.kind !== "dig" &&
           op.kind !== "collect_item") ||
         (op.kind === "move_to" && (!a.timber || op.position.x < home.x + 1)) ||
-        (op.kind === "dig" && (!crossed || a.expectedBlock !== "birch_log"))
+        (op.kind === "dig" &&
+          (a.expectedBlock !== "birch_log" ||
+            (relay ? key(op.position) !== key(alternate) : !crossed)))
       )
         throw new SmokeError("WORLD_FIXTURE_FAILED");
       await room.supply(
@@ -516,6 +587,30 @@ export async function localTimberTrial(
       await delay(fault.injected ? 750 : 450);
       crossed ||= client.survey.context().position.x - home.x > 16;
       if (client.survey.context().stock.birch_log) break;
+    }
+    if (relay) {
+      const held = (item: string) =>
+        readInventoryCount(r, bot, item, "#logs", "fixture");
+      await r.command(
+        "execute store success score #localTree fixture run execute if block -20 208 -23 birch_log if block -14 208 -17 air",
+      );
+      if (
+        !checkedRoute ||
+        (await readScore(r, "#localTree", "fixture")) !== 1 ||
+        (await held("birch_log")) !== 1 ||
+        (await held("birch_planks")) !== 0
+      )
+        throw new SmokeError("SERVER_READBACK_MISMATCH");
+      const work = room.provision(await body.observe(), () => false);
+      checkpoint("timber-relay-process-" + (work?.op?.kind ?? "idle"));
+      if (work?.op?.kind !== "craft" || work.op.item !== "birch_planks")
+        throw new SmokeError("JOURNEY_INCOMPLETE");
+      await executeRepairStep(room, body, c.dimension, work, "relay-boards");
+      await delay(500);
+      if ((await held("birch_log")) !== 0 || (await held("birch_planks")) !== 4)
+        throw new SmokeError("SERVER_READBACK_MISMATCH");
+      checkpoint("timber-relay-processed");
+      return;
     }
     await r.command("scoreboard players set #localTree fixture 0");
     await r.command(

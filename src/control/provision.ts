@@ -3317,7 +3317,8 @@ export class Provisioner {
     ) {
       if (c.position.y < front.work.y - 6) {
         const back = move(front.work, "採掘具の木材調達へ前線を経由", 0.45);
-        if (eligible(back)) return choose(back, "採掘具の補給");
+        if (eligible(back))
+          return choose({ ...back, timberRelay: true }, "採掘具の補給");
       }
       const source = drop(fallenLogs, true) ?? tree();
       if (eligible(source)) return choose(source, "採掘具の木材調達");

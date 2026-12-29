@@ -418,14 +418,22 @@ export function record(
   // An interrupted climb can move the miner away from the timber waypoint
   // even without a final reading. Keep that leg in the alternation history,
   // without counting it as an arrival or suppressing the return itself.
-  const missedGallery = !ok && result === "未到達" && k.startsWith("gallery/");
+  const missedClimb =
+    !ok && result === "未到達" && /^(gallery|timber-relay)\//u.test(k);
   if (
     op === "move_to" &&
-    (missedGallery ||
+    (missedClimb ||
       (ok && a && a.health > 0 && /^(storage|timber|kiln)\//u.test(k)))
   ) {
     const state = (e.supply ??= { moves: [], last: 0, hold: "", until: 0 });
-    if (start < state.last || start - state.last > 30000) state.moves = [];
+    // A failed approach blocks that move for a minute. The wait can
+    // fall on either side of the timber waypoint. Keep ordinary trips short.
+    const last = state.moves.at(-1) ?? "";
+    const relayPair =
+      (last.startsWith("timber-relay/") && k.startsWith("timber/")) ||
+      (last.startsWith("timber/") && k.startsWith("timber-relay/"));
+    if (start < state.last || start - state.last > (relayPair ? 90000 : 30000))
+      state.moves = [];
     state.last = now;
     state.moves = [...state.moves, k].slice(-4);
     const [one, two, three, four] = state.moves;
