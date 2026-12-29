@@ -179,6 +179,7 @@ export const cases = [
   "enderman",
   "counter-repeat",
   "counter-distant",
+  "counter-pursuit",
   "chase",
   "pinned-miner",
   "armored-meal",

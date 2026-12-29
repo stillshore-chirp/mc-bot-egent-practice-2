@@ -2276,13 +2276,15 @@ export class CompanionRuntime {
     // Keep the walk as a fallback if the target cannot be struck.
 
     if (
-      (!op || stillInReach) &&
       melee &&
       room &&
       !throwing &&
       !rangedDanger &&
       !missiles.length &&
-      mobs.length === 1
+      mobs.length === 1 &&
+      (!op ||
+        stillInReach ||
+        (op.kind === "move_to" && this.#defense.repeatedContact(v, mobs, now)))
     ) {
       const permittedAction = (action: PlayerOperation) =>
         room.permits(action, v.dimension);

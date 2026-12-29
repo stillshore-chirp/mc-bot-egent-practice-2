@@ -22,6 +22,7 @@ import {
 } from "./ordeal-doors.js";
 import {
   chaseTrial,
+  counterPursuitTrial,
   cornerContactTrial,
   digContactTrial,
   lavaTrial,
@@ -644,6 +645,8 @@ export async function verifyOrdeal(
       "twin-doors": () => twinDoorsTrial(client, body, r, bot),
       "patrol-visit": () => visitTrial(client, body, r, bot),
       enderman: () => endermanTrial(client, body, r, bot, owner, create),
+      "counter-pursuit": () =>
+        counterPursuitTrial(client, body, r, bot, owner, create),
       "counter-repeat": () =>
         chaseTrial(
           client,
