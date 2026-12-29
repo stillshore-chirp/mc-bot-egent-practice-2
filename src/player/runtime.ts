@@ -269,12 +269,6 @@ export interface CompanionDecisionPort {
   status?(): CompanionAgentStatus;
 }
 
-/**
- * Serializes all state-writing judgments and Body operations. Read-only owner
- * replies may run alongside one active goal turn. Durable stop is written
- * before cancellation; successful plans continue only after Body confirms the
- * operation and a fresh observation still matches its result.
- */
 export interface Progress {
   active: boolean;
   health: number;
@@ -302,6 +296,11 @@ export interface Expedition {
   progress?(): Progress;
   run(signal: AbortSignal, report: (stage: string) => void): Promise<void>;
 }
+/**
+ * Serializes state-writing judgments and Body operations. Read-only owner
+ * replies may overlap a goal turn. Stop fences and cancels work before
+ * attempting persistence. Continuing a plan requires fresh Body evidence.
+ */
 export class CompanionRuntime {
   #expedition: AbortController | undefined;
   #stage = "";

@@ -557,11 +557,11 @@ flowchart LR
 | 収納   | `allocate` で予約を確認し、`take` で不足分を要求                   | 実行時も予約を保護し、移送は `Stores.run` へ渡す |
 | 修繕   | `repairStep` が破損と資材から施工を提案                            | `canPatch` の再確認と施工後の地形                |
 | 照明   | `lightStep` が暗さと松明から設置を提案                             | `canLight` と危険を再確認し、設置後の変化を見る  |
-| 帰宅   | `retreat` と `daylight` で体力と往復時間に応じて帰路を選ぶ         | 引き返しや就寝も危険判定を通す                   |
+| 帰宅   | `retreat` から `retrace` で坑道の出口、`shelterLeg` で足場を探す   | 引き返しや就寝も危険判定を通す                   |
 | 探索   | `Prospect.plan` が観測と過去の遠征から次を選ぶ                     | 実行後の `recordResult` で結果を処理             |
 | 再計画 | `replan` と `fieldExit` が進行中の作業、天候、拠点から代替案を選ぶ | 継続中の工程や撤退条件を上書きしない             |
 
-通常候補は [共通判定](../src/control/provision-policy.ts) で失敗期限、操作制限、危険、日照の順に調べる。失敗期限の更新と候補の順序は [Provisioner](../src/control/provision.ts) が担い、判定側は拒否理由を記録する。[不足品](../src/control/provision-needs.ts) は在庫と装備から求める。緊急脱出や実行直前の安全確認は固有の条件を持つ。全行動が同じ判定経路を通るとは限らない。
+通常候補は [共通判定](../src/control/provision-policy.ts) で直近の失敗と操作制限を順に照合する。危険地点への移動は理由を記録して移動後に再評価する。失敗期限の更新と候補の順序は [Provisioner](../src/control/provision.ts) が担い、判定側は拒否理由を記録する。[不足品](../src/control/provision-needs.ts) は在庫と装備から求める。緊急脱出や実行直前の安全確認は固有の条件を持つ。全行動が同じ判定経路を通るとは限らない。
 
 ### 補給と探索の試験で最初の差を調べる
 
