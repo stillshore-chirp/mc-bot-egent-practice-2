@@ -1294,3 +1294,84 @@ it("keeps an inaccessible stacked batch, prepares handles and resumes without ch
   expect(state().smelting).toBeUndefined();
   expect(next()?.op).toMatchObject({ kind: "craft", item: "torch" });
 });
+
+it.each([
+  "box",
+  "held",
+  "stored pick",
+  "missing",
+  "stone",
+  "iron",
+  "diamond",
+  "netherite",
+])("prepares for iron without repeating starter tools (%s)", (mode) => {
+  const { world, blocks, agent, store } = setup();
+  const survey = new Survey(
+    () => ({ registry: minecraftData("1.21.11") }) as unknown as Bot,
+    "test",
+  );
+  const chest = { ...origin, z: 2 };
+  blocks.set(key(chest), "chest");
+  blocks.set(key(target), "crafting_table");
+  const stock: Record<string, number> = {
+    wooden_pickaxe: 1,
+    wooden_sword: 1,
+    wooden_shovel: 1,
+    wooden_hoe: 1,
+    wooden_axe: 1,
+    stick: 8,
+    bread: 12,
+    torch: 32,
+    oak_planks: 6,
+  };
+  if (["stone", "iron", "diamond", "netherite"].includes(mode))
+    stock[mode + "_pickaxe"] = 1;
+  if (mode === "held") stock.cobblestone = 3;
+  const supply: Record<string, number> = {
+    wooden_pickaxe: 1,
+    cobblestone: mode === "missing" ? 2 : mode === "held" ? 0 : 64,
+  };
+  if (mode === "stored pick") supply.stone_pickaxe = 1;
+  store.writeRoom(
+    roomSchema.parse({
+      landmarks: { home: chest },
+      storageMemory: [
+        {
+          position: chest,
+          dimension: "overworld",
+          stock: supply,
+          space: {},
+          at: Date.now(),
+        },
+      ],
+    }),
+  );
+  const room = new ControlRoom(
+    store,
+    {
+      ...world,
+      context: () => ({ ...world.context(), stock }),
+      recipe: survey.recipe.bind(survey),
+      baseChests: () => [chest],
+    },
+    agent,
+  );
+  const next = room.provision(view, () => false);
+  if (mode === "box" || mode === "stored pick")
+    expect(next).toMatchObject({
+      op: { kind: "open_window" },
+      take:
+        mode === "box"
+          ? { item: "cobblestone", count: 3 }
+          : { item: "stone_pickaxe", count: 1 },
+    });
+  else if (mode === "held")
+    expect(next?.op).toMatchObject({ kind: "craft", item: "stone_pickaxe" });
+  else {
+    expect(next?.take?.item ?? "").not.toMatch(
+      /^(?:cobblestone|wooden_pickaxe|stone_pickaxe)$/u,
+    );
+    if (next?.op?.kind === "craft")
+      expect(next.op.item).not.toMatch(/^(?:wooden|stone)_/u);
+  }
+});

@@ -56,6 +56,7 @@ import {
   packedTrial,
   salvageTrial,
   sparePickTrial,
+  readyPickTrial,
   stowGearTrial,
 } from "./ordeal-inventory.js";
 import {
@@ -420,6 +421,7 @@ export async function verifyOrdeal(
       "stair-memory": () => galleryTrial(client, body, r, bot, "revisit"),
       cover: () => coverTrial(client, body, r, bot),
       "vanished-chest": () => vanishedChestTrial(body, r, bot, owner, create),
+      "ready-pick": () => readyPickTrial(client, body, r, bot),
       "spare-pick": () => sparePickTrial(client, body, r, bot),
       "iron-depth": () => reserveFaceTrial(client, body, r, bot, true),
       "reserve-face": () => reserveFaceTrial(client, body, r, bot),

@@ -910,3 +910,130 @@ async function returnedPick(
     store.close();
   }
 }
+
+// Start after retrieving the wooden tool. No ore is exposed during preparation.
+export async function readyPickTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+) {
+  const store = CompanionStore.open(":memory:");
+  const home = { x: 0, y: 208, z: 5 };
+  const count = (name: string) =>
+    readInventoryCount(r, bot, name, "#ready", "fixture");
+  try {
+    for (const cmd of [
+      "difficulty peaceful",
+      "time set 3000",
+      "fill -6 207 -8 6 207 7 stone",
+      "setblock 0 208 5 chest",
+      "setblock 1 208 4 crafting_table",
+      "item replace block 0 208 5 container.0 with cobblestone 64",
+      "tp " + bot + " 0.5 208 2.5 0 18",
+      "clear " + bot,
+      ...[
+        "wooden_pickaxe",
+        "stone_sword",
+        "iron_shovel",
+        "iron_axe",
+        "stone_hoe",
+        "bread 16",
+        "torch 64",
+        "stick 8",
+      ].map((i) => "give " + bot + " " + i),
+    ])
+      await r.command(cmd);
+    await delay(700);
+    store.writeRoom(roomSchema.parse({ landmarks: { home } }));
+    const room = makeRoom(client, store);
+    const start = await body.execute({
+      kind: "open_window",
+      target: { kind: "block", position: home },
+    });
+    if (start.status !== "successful")
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    room.noteInspection(home, await body.observe());
+    await body.execute({ kind: "window_close" });
+    const ore = { x: -1, y: 208, z: 5 };
+    let prepared = false,
+      cut = false;
+    for (let i = 0; i < 10; i++) {
+      room.sample();
+      const step = room.provision(await body.observe(), () => false);
+      const op = step?.op;
+      checkpoint("ready-pick-" + (op?.kind ?? "none"));
+      if (!step || !op || (!prepared && op.kind === "move_to")) return false;
+      if (op.kind === "dig") {
+        if (
+          !prepared ||
+          op.position.x !== ore.x ||
+          op.position.y !== ore.y ||
+          op.position.z !== ore.z ||
+          (await body.observe()).self.equipment.hand?.name !== "stone_pickaxe"
+        )
+          return false;
+        cut = true;
+      }
+      await room.supply(
+        step,
+        async (act, _phase, _expected, confirmDig) => {
+          const target =
+            act.kind === "open_window" && act.target.kind === "block"
+              ? act.target.position
+              : act.kind === "dig"
+                ? act.position
+                : undefined;
+          if (target)
+            await body.execute({
+              kind: "look",
+              target: {
+                x: target.x + 0.5,
+                y: target.y + 0.5,
+                z: target.z + 0.5,
+              },
+            });
+          const result = await body.execute(
+            act,
+            undefined,
+            false,
+            confirmDig ? { confirmDig } : undefined,
+          );
+          checkpoint("ready-action-" + act.kind + "-" + result.status);
+          return result.status === "successful" ? body.observe() : null;
+        },
+        () => true,
+      );
+      await delay(450);
+      if (!prepared && (await count("stone_pickaxe")) === 1) {
+        await r.command(
+          "execute store result score #box fixture run data get block 0 208 5 Items[0].count",
+        );
+        if (
+          (await readScore(r, "#box", "fixture")) !== 61 ||
+          (await count("stick")) !== 6 ||
+          (await count("wooden_pickaxe")) !== 1 ||
+          (await count("raw_iron")) !== 0
+        )
+          return false;
+        prepared = true;
+        checkpoint("ready-pick-crafted");
+        await r.command("setblock -1 208 5 iron_ore");
+        await delay(350);
+      }
+      if (cut && (await count("raw_iron")) === 1) {
+        await r.command(
+          "execute store success score #exposed fixture run execute if block -1 208 5 air",
+        );
+        checkpoint("ready-pick-ore");
+        return (
+          (await readScore(r, "#exposed", "fixture")) === 1 &&
+          (await count("stone_pickaxe")) === 1
+        );
+      }
+    }
+    return false;
+  } finally {
+    store.close();
+  }
+}
