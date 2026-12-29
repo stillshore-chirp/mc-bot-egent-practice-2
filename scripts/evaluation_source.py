@@ -77,7 +77,7 @@ DECISIONS = (
     ("収納", "take", "allocate"),
     ("修繕", "repairStep", "canPatch"),
     ("照明", "lightStep", "canLight"),
-    ("帰宅", "retreat", "daylight"),
+    ("帰宅", "retreat", "retrace", "shelterLeg"),
     ("探索", "plan", "recordResult"),
     ("再計画", "replan", "fieldExit"),
     ("共通", "candidatePolicy", "allowed"),

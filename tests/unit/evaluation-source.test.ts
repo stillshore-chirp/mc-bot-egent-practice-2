@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 
 it("indexes TypeScript calls without executing the reviewed source", () => {
@@ -21,4 +22,19 @@ it("indexes TypeScript calls without executing the reviewed source", () => {
       ["<module>", "Error", 3],
     ],
   ]);
+});
+
+it("resolves decision sites against the current provisioner", () => {
+  const report = execFileSync(
+    "python3",
+    [
+      "-c",
+      "from scripts.evaluation_source import decisions, index; import sys; print(decisions(index(sys.stdin.read(), '.ts')[1]))",
+    ],
+    {
+      input: readFileSync("src/control/provision.ts", "utf8"),
+      encoding: "utf8",
+    },
+  );
+  expect(report).toMatch(/^帰宅 retreat@\d+.*retrace@\d+.*shelterLeg@\d+/mu);
 });
