@@ -1,5 +1,5 @@
 import { key, type Point } from "../minecraft/survey.js";
-import { reservedSite } from "./homestead.js";
+import { reservedByJob, reservedSite } from "./homestead.js";
 import type { RoomState, Stock } from "./model.js";
 import type { Execute } from "./room.js";
 import { openContainer } from "./storage.js";
@@ -178,8 +178,12 @@ export async function smelt(
 ) {
   const { op, furnace: p, input } = a;
   if (!op || !current()) return false;
-  if (op.kind === "move_to") return !!(await execute(op, a.phase));
   const c = w.context();
+  // A job may have been scheduled since selection or while the window
+  // was opening. Keep collection of our own existing batch independent.
+  const claimed = () => reservedByJob(s, c.dimension, p, "kiln");
+  if (input && claimed()) return false;
+  if (op.kind === "move_to") return !!(await execute(op, a.phase));
   const opened = await openContainer(s, w, p, a, execute, current);
   const win = opened?.window;
   if (!win || !current()) return false;
@@ -198,6 +202,7 @@ export async function smelt(
       return true;
     }
     if (input) {
+      if (claimed()) return false;
       // Supersede an unfunded remainder only after confirming a new load.
       const allocated = s.firing && (s.smelting ?? s.firing.others.length);
       const [raw, existing, output] = win.slots;
@@ -245,6 +250,7 @@ export async function smelt(
         const f = fuel?.window;
         if (
           !current() ||
+          claimed() ||
           f?.id !== win.id ||
           f.slots[1]?.name !== input.fuel ||
           f.slots[1].count !== loaded + missing ||

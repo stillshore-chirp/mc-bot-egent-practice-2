@@ -1,3 +1,4 @@
+import { reservedByJob } from "./homestead.js";
 import { type Point } from "../minecraft/survey.js";
 import { type RoomState } from "./model.js";
 import {
@@ -103,6 +104,7 @@ export function relaySupplies(
         (!furnace ||
           w.block(furnace) !== "furnace" ||
           restricted(furnace) ||
+          reservedByJob(s, c.dimension, furnace, "kiln") ||
           s.locks.includes("open_window"))
       )
         return;

@@ -20,6 +20,17 @@ export const overworld = (name: string) =>
 export function reservedSite(s: RoomState, dimension: string, p: Point) {
   if (s.zones.some((z) => z.dimension === dimension && inside(p, z)))
     return true;
+  return reservedByJob(s, dimension, p, "construction");
+}
+
+// Using an existing kiln does not occupy a whole potential farm search
+// area. Only actual plots, job bounds and planned build cells reserve it.
+export function reservedByJob(
+  s: RoomState,
+  dimension: string,
+  p: Point,
+  use: "construction" | "kiln",
+) {
   return s.jobs.some((job) => {
     if (
       job.dimension !== dimension ||
@@ -36,7 +47,7 @@ export function reservedSite(s: RoomState, dimension: string, p: Point) {
         job.field?.plots.some(
           (q) => q.x === p.x && q.z === p.z && Math.abs(q.y - p.y) <= 1,
         ) ??
-        (!i.target || distance(i.target, p) <= 12)
+        (use === "construction" && (!i.target || distance(i.target, p) <= 12))
       );
     return false;
   });

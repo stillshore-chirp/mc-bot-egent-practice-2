@@ -2935,6 +2935,99 @@ it.each([
   },
 );
 
+it.each(["alternative", "all reserved", "done", "walk"] as const)(
+  "respects a single kiln reservation during iron provisioning (%s)",
+  (mode) => {
+    const { w, c, put, store, stock, state } = fixture();
+    const first = offset(origin, 1, 0, 1);
+    const second = offset(first, 1, 0);
+    put(first, "furnace");
+    put(second, "blast_furnace");
+    if (mode === "walk") c.position = offset(origin, -4, 0);
+    // The pending job holds the site but is not itself ready to run.
+    state.jobs.push({
+      id: ++state.seq,
+      dimension: c.dimension,
+      title: "Workshop clearance",
+      goal: "Clear the marked area",
+      intent: {
+        kind: "clear",
+        a: first,
+        b: mode === "all reserved" ? second : first,
+      },
+      priority: 1,
+      schedule: { when: "now" },
+      deadline: null,
+      status: mode === "done" ? "done" : "waiting",
+      phase: "Workshop clearance",
+      next: 0,
+      cursor: 0,
+      tries: 0,
+      start: 0,
+      urgent: false,
+      approved: [],
+      skipped: [],
+      cycles: 0,
+      matched: 0,
+      triggered: false,
+    });
+    state.locks.push("place");
+    store.writeRoom(state);
+    Object.assign(stock, {
+      bread: 12,
+      torch: 128,
+      iron_sword: 1,
+      iron_pickaxe: 1,
+      iron_axe: 1,
+      iron_shovel: 1,
+      iron_hoe: 1,
+      shield: 1,
+      raw_iron: 51,
+      // Fund the bank only when every site will be rejected by it.
+      birch_planks: mode === "all reserved" ? 12 : 4,
+    });
+    const room = new ControlRoom(
+      store,
+      { ...w, ironSites: () => [first, second] },
+      { consult: vi.fn(), status: vi.fn() },
+    );
+    const equipped = {
+      ...view,
+      self: { ...view.self, equipment: { "off-hand": { name: "shield" } } },
+    } as unknown as PlayerBodyObservation;
+    const next = () => room.provision(equipped, () => false);
+    const load = next();
+    if (mode === "all reserved") {
+      expect(load && "furnace" in load).not.toBe(true);
+      expect(load?.op?.kind).not.toBe("open_window");
+      return;
+    }
+    const furnace = mode === "done" ? first : second;
+    const input = {
+      ore: "raw_iron",
+      count: 6,
+      fuel: "birch_planks",
+      units: 4,
+    };
+    if (mode === "walk") {
+      expect(load).toMatchObject({
+        furnace,
+        input,
+        op: { kind: "move_to", position: offset(furnace, 0.5, 0, 0.5) },
+      });
+      c.position = offset(furnace, 0.5, 0, -0.5);
+    }
+    expect(mode === "walk" ? next() : load).toMatchObject({
+      furnace,
+      input,
+      op: {
+        kind: "open_window",
+        target: { kind: "block", position: furnace },
+      },
+    });
+  },
+);
+
 it.each(["relay walk", "reserved", "different log"] as const)(
   "avoids extra preparation when the second furnace cannot be funded locally (%s)",
   (mode) => {
