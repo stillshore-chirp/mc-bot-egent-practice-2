@@ -504,8 +504,8 @@ export async function chaseTrial(
   const shieldOnly = single === "shield";
   const blastExit = single === true && species === "creeper";
   // The longer escape passes behind the ridge. Put the one test block on
-  // its exposed rim so it is still observable from the return route.
-  const ore = blastExit ? { x: 18, y: 71, z: -1 } : { x: 18, y: 70, z: -6 };
+  // the home-facing rim so the ridge cannot hide it after the return.
+  const ore = blastExit ? { x: 11, y: 71, z: 0 } : { x: 18, y: 70, z: -6 };
   const oreSite = [ore.x, ore.y, ore.z].join(" ");
   const store = CompanionStore.open(":memory:", { ownerUsername: owner });
   const home = { x: -2, y: 70, z: 3 };
@@ -969,6 +969,12 @@ export async function chaseTrial(
           checkpoint(shieldOnly ? "shield-miner-ore" : "chase-ore-" + species);
           return true;
         }
+        if (blastExit)
+          checkpoint(
+            client.survey.block(ore) === "iron_ore"
+              ? "blast-ore-remaining"
+              : "blast-ore-changed",
+          );
         throw new SmokeError("ITEM_COLLECTION_NOT_CONFIRMED");
       }
       return true;
