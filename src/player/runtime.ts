@@ -19,7 +19,8 @@ import {
   inventoryCount,
   equipmentChestFingerprint,
 } from "./upkeep-observation.js";
-import { MealUpkeep, canUseRottenFleshLastResort } from "./meal-upkeep.js";
+import { MealUpkeep } from "./meal-upkeep.js";
+import { EscapePolicy, damageReflexAttackRange } from "./escape-policy.js";
 import type { Recorder } from "../dashboard/recorder.js";
 import type { ControlRoom, Execute } from "../control/room.js";
 import { randomUUID } from "node:crypto";
@@ -32,28 +33,16 @@ import {
   FieldDefense,
   outmatched,
   travelContact,
-  clearForTravel,
-  continuingBlastPursuit,
   sprintHome,
-  finishBlastTurn,
-  closingMelee,
-  circlingPack,
-  meleeInReach,
   blastCover,
-  blastThreat,
   digThreat,
   digContact,
   damageExit,
-  escapeRoute,
   burialExit,
-  bankExit,
-  swimClear,
   lavaExit,
   blockedInflow,
-  unarmed,
   visibleThreats,
   mealContact,
-  mealThreat,
   mealCover,
   shouldInterruptWork,
 } from "./field-defense.js";
@@ -144,9 +133,9 @@ const equipmentChestMoveRange = 2.5;
 const outcomeReasonCodeSet: ReadonlySet<string> = new Set(
   companionOutcomeReasonCodes,
 );
-const damageReflexAttackRange = 3.2;
+
 const waterRiskObservationCooldownMs = 1_000;
-const escapeDuration = 6500;
+
 const unsafePickupDuration = 5 * 60_000;
 const waterRecoveryDryMinimumIntervalMs = 2_000;
 const waterRecoveryDryMaximumAgeMs = 10_000;
@@ -367,22 +356,10 @@ export class CompanionRuntime {
   #ownerFollowRequested = false;
   #returnTrail = new ReturnTrail();
   #defense = new FieldDefense();
-  #respawnAt = 0;
-  #escapeUntil = 0;
-  #blastExitUntil = 0;
-  #blastOrigin: PlayerBodyObservation["self"]["position"] | undefined;
-  #recentMelee: (() => boolean) | undefined;
-  #lastRetreat: PlayerBodyObservation["self"]["position"] | undefined;
+  readonly #escape = new EscapePolicy();
   #pursuit:
     undefined | { nearby: () => boolean; dimension: string; until: number };
-  #retreatTrail: {
-    x: number;
-    y: number;
-    z: number;
-    dimension: string;
-    at: number;
-  }[] = [];
-  #spawnPursuit = false;
+
   // Keep only the first escape interrupted by a death, never a destination
   // from a different world or a general blacklist of reachable ground.
   #spawnMove:
@@ -391,21 +368,14 @@ export class CompanionRuntime {
         from: PlayerBodyObservation["self"]["position"];
         to: BodyBlockCoordinates;
       };
-  #fatalExit:
-    | undefined
-    | {
-        from: PlayerBodyObservation["self"]["position"];
-        to: BodyBlockCoordinates;
-        until: number;
-      };
+
   #escapingSince = 0;
-  #projectileUntil = 0;
-  #lastWound = 0;
+
   #lavaBurnUntil = 0;
   #sealAfter = 0;
   #coverAfter = 0;
   #freshDigUntil = 0;
-  #failedExits: { x: number; z: number }[] = [];
+
   #damageReflexPending = false;
   #waterRecoveryActive = false;
   #waterRecoveryAttempted = false;
@@ -1429,8 +1399,8 @@ export class CompanionRuntime {
 
   #riskyPickup(entity: BodyVisibleEntity, dimension: string) {
     if (
-      this.#respawnAt &&
-      Date.now() - this.#respawnAt < 60000 &&
+      this.#escape.respawnAt &&
+      Date.now() - this.#escape.respawnAt < 60000 &&
       entity.distance > 16
     )
       return true;
@@ -1685,8 +1655,7 @@ export class CompanionRuntime {
       !this.#damageReflexPending &&
       !this.#waterRecoveryTrigger &&
       !this.#waterRecoveryActive &&
-      now >= this.#escapeUntil &&
-      now >= this.#blastExitUntil &&
+      !this.#escape.active(now) &&
       !(
         pursuit?.dimension === view.dimension &&
         pursuit.until > now &&
@@ -1883,7 +1852,7 @@ export class CompanionRuntime {
       return false;
     const now = Date.now(),
       s = v.self;
-    const freshLife = now - this.#respawnAt < 15000;
+    const freshLife = now - this.#escape.respawnAt < 15000;
     const mobs = visibleThreats(v, this.#ownerUsername);
     const near = mobs[0];
     const retry = () =>
@@ -1895,24 +1864,13 @@ export class CompanionRuntime {
     // A spawn packet can arrive before the new entities, health and terrain.
     if (
       freshLife &&
-      now - this.#respawnAt < 1300 &&
+      now - this.#escape.respawnAt < 1300 &&
       (!near || (s.health ?? 0) <= 0)
     ) {
       retry();
       return true;
     }
-    const chase =
-      now < this.#escapeUntil &&
-      !!near &&
-      (continuingBlastPursuit(mobs, now < this.#blastExitUntil) ||
-        (near.distance < (s.inWater ? 16 : 15) &&
-          (freshLife ||
-            hurt ||
-            s.inWater === true ||
-            !clearForTravel(v, mobs))));
-    // Loss of contact ends the spawn-specific tactics even when this
-    // observation needs no action. Keep the ordinary escape timer intact.
-    if (!chase) this.#spawnPursuit = false;
+    const chase = this.#escape.isPursued(v, mobs, now, freshLife, hurt);
     if (s.sleeping || s.mountedEntityId !== null || (s.health ?? 0) <= 0)
       return false;
     const map = this.#body.worksite();
@@ -1931,7 +1889,8 @@ export class CompanionRuntime {
         map.cell({ ...blockage, y: blockage.y + 1 }),
       );
       const exit =
-        stacked && burialExit(v, blockage, map, permitted, this.#failedExits);
+        stacked &&
+        burialExit(v, blockage, map, permitted, this.#escape.failedExits);
       if (exit) {
         this.#escapingSince = now;
         try {
@@ -1953,11 +1912,11 @@ export class CompanionRuntime {
             (Math.abs(pos.x - blockage.x - 0.5) >= 0.74 ||
               Math.abs(pos.z - blockage.z - 0.5) >= 0.74)
           ) {
-            this.#failedExits = [];
+            this.#escape.clearFailures();
             retry();
             return true;
           }
-          this.#failedExits = [...this.#failedExits.slice(-2), exit];
+          this.#escape.noteFailedExit(exit);
           // A failed move can still change the overlapping cell. Dig only
           // after reading the actual obstruction again.
           const fresh = after ?? (await this.#body.observe());
@@ -2022,7 +1981,7 @@ export class CompanionRuntime {
       v,
       map,
       permitted,
-      this.#failedExits,
+      this.#escape.failedExits,
       now < this.#lavaBurnUntil ||
         now < this.#freshDigUntil ||
         hurt ||
@@ -2128,253 +2087,39 @@ export class CompanionRuntime {
       if (this.#isBodyDispatchAllowed(generation)) retry();
       return true;
     }
-    const repeated = hurt && !lava && now - this.#lastWound < 6000;
-    if (hurt && !lava) this.#lastWound = now;
-    // A hit during a stationary meal is enough to try a different footing.
-    // Only this damage wake can request the move. With no usable exit the
-    // normal damage response still runs and eating can resume.
-    const mealHit =
-      this.#damageReflexContext?.interruptedMeal === true &&
-      !s.inWater &&
-      !s.onFire &&
-      !s.suffocating &&
-      (s.food ?? 0) > 6;
-    const unseen =
-      hurt && !lava && !near && (mealHit || repeated || (s.health ?? 20) <= 12);
-    if (unseen) this.#projectileUntil = now + 6000;
-    const missiles =
-      now < this.#projectileUntil || hurt || freshLife
-        ? (map.rangedHazards?.() ?? [])
-        : [];
-    // A nearby drowned also appears in rangedHazards without a trident.
-    // In water use the contact assessment to decide, and the full set of
-    // hazards for the direction of the swim.
-    const rangedDanger =
-      !s.inWater &&
-      missiles.length > 0 &&
-      (hurt || now < this.#projectileUntil);
-    const throwing = mobs.find((m) => m.name === "witch" && m.distance <= 12);
-    // A navigation interrupt is not damage. Reacquire the same visible
-    // contact before committing to an escape, even when still at full health.
-    const intercepted =
-      travelThreat !== undefined &&
-      mobs.some((m) => m.id === travelThreat && m.distance <= 10);
-    // A bend can hide a close pursuer for the first observation after
-    // escape. Clear the bend once before eating or turning back for
-    // supplies while wounded. The tracker proves proximity in this life,
-    // never a direction: steer away from our own previous footing.
-    const recentMelee = this.#recentMelee;
-    this.#recentMelee = undefined;
-    const arc =
-      !near &&
-      !lava &&
-      !hurt &&
-      !s.inWater &&
-      !v.window &&
-      now < this.#blastExitUntil &&
-      this.#blastOrigin &&
-      (v.dimension === "overworld" || v.dimension === "minecraft:overworld")
-        ? finishBlastTurn(v, this.#room?.landmarks?.home, this.#blastOrigin)
-        : undefined;
-    if (!arc) this.#blastOrigin = undefined;
-    const bend =
-      arc ??
-      (!near &&
-      !lava &&
-      !s.inWater &&
-      !v.window &&
-      now < this.#escapeUntil &&
-      this.#lastRetreat?.dimension === v.dimension &&
-      recentMelee?.() &&
-      (freshLife ||
-        ((s.food ?? 20) < 20 &&
-          ((s.health ?? 20) < 16 ||
-            s.inventory.some(
-              (i) => i.count > 0 && this.#meals.isRoutineFood(i.name),
-            ))))
-        ? this.#lastRetreat
-        : undefined);
-    // A closed refuge is a better escape than an open-field turn when the
-    // whole crossing leads directly away from the single pursuer. Leave the
-    // damage reflex, new threats and hazardous terrain in control.
-    if (
-      this.#room &&
-      !hurt &&
-      !intercepted &&
-      !lava &&
-      !freshLife &&
-      !chase &&
-      !bend &&
-      !s.inWater &&
-      !s.onFire &&
-      !s.suffocating &&
-      !rangedDanger &&
-      mobs.length === 1 &&
-      near &&
-      closingMelee(v, mobs, true) &&
-      !outmatched(v, mobs) &&
-      this.#room.wakeAtHutEntrance() &&
-      !this.#store.snapshot().plan &&
-      this.#store.work()?.status !== "active"
-    ) {
-      const cover = this.#dailySupplies(this.#room, v, "preview")?.hutStep;
-      if (cover?.closed) return false;
-      if (cover?.entering) {
-        const { inside } = cover.hut;
-        const dx = inside.x + 0.5 - s.position.x,
-          dz = inside.z + 0.5 - s.position.z;
-        if (
-          dx * (near.position.x - s.position.x) +
-            dz * (near.position.z - s.position.z) <
-          0
-        )
-          return false;
-      }
-    }
-    // A clear shot prevents using the reserve. Decide whether to seek
-    // cover without requiring the meal to be safe already.
-    const mealToProtect = () =>
-      (s.food ?? 20) < 20 &&
-      this.#meals
-        .knownFoodInventory(v)
-        .some(
-          (item) =>
-            item.name !== "rotten_flesh" ||
-            (canUseRottenFleshLastResort(v) &&
-              room?.permits(
-                { kind: "consume", item: "rotten_flesh" },
-                v.dimension,
-              )),
-        );
-    const crisis =
-      intercepted ||
-      (!!this.#room &&
-        !s.inWater &&
-        closingMelee(v, mobs, hurt || now - this.#lastWound < 2500)) ||
-      (!!room &&
-        !!mealThreat(mobs) &&
-        (s.health ?? 20) < 16 &&
-        mealToProtect()) ||
-      (outmatched(v, mobs) && (hurt || !!this.#room || mobs.length > 1)) ||
-      (hurt &&
-        near &&
-        near.distance <= damageReflexAttackRange &&
-        (s.inWater === true || (s.health ?? 20) <= 17 || repeated) &&
-        unarmed(v));
-    if (
-      !lava &&
-      !chase &&
-      !bend &&
-      !crisis &&
-      !(freshLife && near && near.distance <= 12) &&
-      !unseen &&
-      !rangedDanger
-    )
-      return false;
-    if (now >= this.#escapeUntil) {
-      this.#lastRetreat = undefined;
-      this.#retreatTrail = [];
-      this.#failedExits = [];
+    const context = {
+      v,
+      mobs,
+      map,
+      room,
+      now,
+      hurt,
+      freshLife,
+      chase,
+      lava,
+      travelThreat,
+      permitted,
+    };
+    const danger = this.#escape.assess(
+      context,
+      this.#meals,
+      this.#damageReflexContext?.interruptedMeal === true,
+      () =>
+        room &&
+        room.wakeAtHutEntrance() &&
+        !this.#store.snapshot().plan &&
+        this.#store.work()?.status !== "active"
+          ? this.#dailySupplies(room, v, "preview")?.hutStep
+          : undefined,
+    );
+    if (!danger) return false;
+    if (this.#escape.begin(now, freshLife))
       this.#rememberRisk(s.position, v.dimension, now + unsafePickupDuration);
-    }
-    const hazards = [...mobs.map((m) => m.position), ...missiles];
-    // If no source can be seen, leave the location of the repeated hit.
-    // This never supplies a target for an attack.
-    if (!hazards.length) hazards.push(bend ?? s.position);
-    if (freshLife) this.#spawnPursuit = true;
-    this.#escapeUntil = now + escapeDuration;
-    const fatal = this.#fatalExit;
-    const sameSpawn =
-      freshLife &&
-      fatal &&
-      now < fatal.until &&
-      fatal.from.dimension === v.dimension &&
-      Math.hypot(
-        fatal.from.x - s.position.x,
-        fatal.from.y - s.position.y,
-        fatal.from.z - s.position.z,
-      ) < 1.5;
-    // The first turn must clear the spawn enclosure. Once outside, do
-    // not spend the entire spawn grace period running away from home.
-    const home =
-      (intercepted || chase || arc) &&
-      ["overworld", "minecraft:overworld"].includes(v.dimension)
-        ? this.#room?.landmarks?.home
-        : undefined;
-    const breakArc =
-      !!home &&
-      chase &&
-      !freshLife &&
-      !s.inWater &&
-      !lava &&
-      !missiles.length &&
-      circlingPack(v, mobs, home, this.#retreatTrail, now);
-    const clearOfSpawn =
-      home &&
-      now - this.#respawnAt >= 4000 &&
-      Math.hypot(s.position.x - home.x, s.position.z - home.z) >= 14;
-    let clearance: number | undefined;
-    const bank = s.inWater
-      ? bankExit(
-          v,
-          map,
-          hazards,
-          (p) => !this.#room?.excludes(p, v.dimension),
-          this.#failedExits,
-        )
-      : undefined;
-    const deep =
-      s.inWater &&
-      map.cell({
-        x: Math.floor(s.position.x),
-        y: Math.floor(s.position.y) - 1,
-        z: Math.floor(s.position.z),
-      }) === "water";
-    // Escape is a move, not an expedition. Unrelated inventory locks
-    // do not veto it. Check the destination and each intermediate cell.
-    const safeBank = () =>
-      bankExit(v, map, hazards, permitted, this.#failedExits);
-    const wading =
-      bank?.kind === "move_to" &&
-      bank.position.y === Math.floor(s.position.y) &&
-      map.cell({
-        x: Math.floor(bank.position.x),
-        y: bank.position.y,
-        z: Math.floor(bank.position.z),
-      }) === "water";
-    const swim =
-      lava ??
-      (!v.window &&
-      this.#room &&
-      bank?.kind === "move_to" &&
-      (wading || (deep && bank.position.y === Math.floor(s.position.y) + 1))
-        ? {
-            op: bank,
-            guard: () => {
-              const fresh = safeBank();
-              return (
-                fresh?.kind === "move_to" &&
-                fresh.position.x === bank.position.x &&
-                fresh.position.z === bank.position.z &&
-                fresh.position.y === bank.position.y
-              );
-            },
-          }
-        : s.inWater &&
-            !bank &&
-            !v.window &&
-            (hurt || chase) &&
-            near &&
-            this.#room
-          ? swimClear(v, map, hazards, permitted, this.#failedExits)
-          : undefined);
-    // New lives still need to recognise pursuit, even though melee
-    // counterattacks are deferred until the spawn escape is over.
-    const pursuer =
-      this.#room && !s.inWater && !lava
-        ? mobs.find((m) => meleeInReach(v, [m]))
-        : undefined;
-    const melee = !!pursuer && !freshLife;
+    const { throwing, rangedDanger, missiles, mealToProtect } = danger;
+    const { swim, pursuer, melee, hazards, exit } = this.#escape.route(
+      context,
+      danger,
+    );
     if (melee) this.#defense.noteAttacker(mobs, this.#body, now);
     const response =
       melee && !rangedDanger && !throwing && !missiles.length
@@ -2409,50 +2154,7 @@ export class CompanionRuntime {
     const recordRetreat = melee
       ? this.#defense.trackRetreat(mobs, this.#body)
       : undefined;
-    const op: PlayerOperation | undefined = v.window
-      ? { kind: "window_close" }
-      : lava
-        ? lava.op
-        : s.inWater
-          ? (bank ?? swim?.op)
-          : escapeRoute(
-              v,
-              map,
-              hazards,
-              (p) => !this.#room?.excludes(p, v.dimension),
-              this.#failedExits,
-              !breakArc && (!freshLife || clearOfSpawn) ? home : undefined,
-              sameSpawn ? fatal.to : undefined,
-              (gap) => {
-                clearance = gap;
-              },
-              this.#spawnPursuit,
-              hurt,
-              melee && this.#lastRetreat?.dimension === v.dimension
-                ? this.#lastRetreat
-                : undefined,
-              now - this.#lastWound < 10000
-                ? this.#retreatTrail.filter(
-                    (t) => t.dimension === v.dimension && now - t.at < 30000,
-                  )
-                : now < this.#blastExitUntil
-                  ? this.#retreatTrail
-                      .slice(-1)
-                      .filter(
-                        (t) =>
-                          t.dimension === v.dimension &&
-                          now - t.at < escapeDuration,
-                      )
-                  : [],
-            );
-    const blast = blastThreat(mobs);
-    const creeper =
-      blast ??
-      (chase || intercepted
-        ? mobs.find(
-            (m) => m.name === "creeper" && (chase || m.id === travelThreat),
-          )
-        : undefined);
+    const { op, clearance, blast, creeper, sprint, stillInReach } = exit();
     // Reaching the centre of the same block does not break a line of fire.
     // Prefer a real exit. If placement fails, let other responses run.
     if (
@@ -2550,17 +2252,7 @@ export class CompanionRuntime {
     }
     // A single step along the wall can leave both endpoints in reach.
     // Keep the walk as a fallback if the target cannot be struck.
-    const stillInReach =
-      op?.kind === "move_to" &&
-      near &&
-      op.position.y === Math.floor(s.position.y) &&
-      Math.hypot(op.position.x - s.position.x, op.position.z - s.position.z) <
-        1.5 &&
-      Math.hypot(
-        op.position.x - near.position.x,
-        op.position.z - near.position.z,
-        op.position.y - near.position.y,
-      ) <= 2.95;
+
     if (
       (!op || stillInReach) &&
       melee &&
@@ -2601,45 +2293,30 @@ export class CompanionRuntime {
       }
     }
     if (!op || (this.#room && !this.#room.permits(op, v.dimension))) {
-      this.#failedExits = [];
+      this.#escape.clearFailures();
       // With no walkable exit, allow the normal contact / damage defence.
       if (
         !hurt &&
         (!near || near.distance > 3) &&
         freshLife &&
-        now - this.#respawnAt < 1800
+        now - this.#escape.respawnAt < 1800
       ) {
         retry();
         return true;
       }
       return false;
     }
-    const sprint =
-      (s.food ?? 0) > 6 &&
-      op.kind === "move_to" &&
-      !!(
-        breakArc ||
-        bend !== undefined ||
-        !!creeper ||
-        !!throwing ||
-        (melee &&
-          (chase ||
-            now - this.#lastWound < 2500 ||
-            (near?.distance ?? Infinity) <= 4)) ||
-        (near &&
-          ((freshLife && near.distance <= 8) ||
-            (this.#spawnPursuit &&
-              chase &&
-              near.distance <= 6 &&
-              (s.health ?? 20) < 16 &&
-              (s.food ?? 0) >= 12)))
-      );
+
     const stillClose = pursuer
       ? this.#body.trackContact?.(pursuer.id, 7)
       : undefined;
     const nearby = throwing && this.#body.trackContact?.(throwing.id, 16);
     this.#escapingSince = now;
-    if (freshLife && now - this.#respawnAt < 4000 && op.kind === "move_to") {
+    if (
+      freshLife &&
+      now - this.#escape.respawnAt < 4000 &&
+      op.kind === "move_to"
+    ) {
       this.#spawnMove = { from: { ...s.position }, to: op.position };
     }
     try {
@@ -2675,18 +2352,7 @@ export class CompanionRuntime {
       );
       if (this.#isBodyDispatchAllowed(generation)) {
         if (!lava && !s.inWater && op.kind === "move_to" && result.confirmed) {
-          if (creeper) {
-            this.#blastExitUntil = this.#escapeUntil;
-            // Keep the recent stretch of our own path as the inside
-            // of the turn. A single step can already point away from
-            // the approach while the route still cuts back across it.
-            const trail = this.#retreatTrail;
-            const from = trail.at(-2) ?? trail.at(-1);
-            this.#blastOrigin =
-              from?.dimension === v.dimension && now - from.at < escapeDuration
-                ? { x: from.x, y: from.y, z: from.z, dimension: from.dimension }
-                : { ...s.position };
-          }
+          if (creeper) this.#escape.blastTurn(v, now);
           // A witnessed pursuit can outlast line of sight at a closed door.
           // Keep no target coordinates and never renew it from a hidden mob.
           if (nearby) {
@@ -2699,21 +2365,15 @@ export class CompanionRuntime {
               await this.#closeIndoorDoor(result.observation, generation);
             if (!this.#isBodyDispatchAllowed(generation)) return true;
           }
-          this.#retreatTrail.push({
-            ...s.position,
-            dimension: v.dimension,
-            at: now,
-          });
-          if (this.#retreatTrail.length > 16) this.#retreatTrail.shift();
+          this.#escape.recordStep(v, now);
         }
         if (pursuer && op.kind === "move_to" && result.confirmed) {
-          this.#lastRetreat = { ...s.position };
-          this.#recentMelee = stillClose;
+          this.#escape.recordContact(v, stillClose);
           recordRetreat?.();
         }
         if (op.kind === "move_to" && !result.confirmed)
-          this.#failedExits = [...this.#failedExits.slice(-2), op.position];
-        else this.#failedExits = [];
+          this.#escape.noteFailedExit(op.position);
+        else this.#escape.clearFailures();
         retry();
       }
     } finally {
@@ -2767,13 +2427,13 @@ export class CompanionRuntime {
           break;
         } catch (error) {
           if (
-            !this.#respawnAt ||
-            Date.now() - this.#respawnAt >= 5000 ||
+            !this.#escape.respawnAt ||
+            Date.now() - this.#escape.respawnAt >= 5000 ||
             !this.#isBodyDispatchAllowed(generation)
           )
             throw error;
           await delay(
-            Date.now() - this.#respawnAt < 1500 ? 35 : 150,
+            Date.now() - this.#escape.respawnAt < 1500 ? 35 : 150,
             undefined,
             { signal: controller.signal },
           );
@@ -3112,7 +2772,7 @@ export class CompanionRuntime {
                       : {}),
                     ...(!job?.urgent && this.#body.worksite
                       ? {
-                          ...(Date.now() < this.#blastExitUntil &&
+                          ...(this.#escape.avoidingBlast(Date.now()) &&
                           sprintHome(latest, op.position, room.landmarks?.home)
                             ? { escapeSprint: true }
                             : {}),
@@ -5668,9 +5328,12 @@ export class CompanionRuntime {
       this.#spawnMove &&
       Date.now() - this.#escapingSince < 4000
     ) {
-      this.#fatalExit = { ...this.#spawnMove, until: Date.now() + 30000 };
+      this.#escape.fatalExit = {
+        ...this.#spawnMove,
+        until: Date.now() + 30000,
+      };
     }
-    if (event.type === "disconnected") this.#fatalExit = undefined;
+    if (event.type === "disconnected") this.#escape.fatalExit = undefined;
     if (
       event.type === "bot_death" ||
       event.type === "bot_respawn" ||
@@ -5706,7 +5369,7 @@ export class CompanionRuntime {
       }
     }
     if (!this.#started) {
-      if (event.type === "bot_respawn") this.#respawnAt = Date.now();
+      if (event.type === "bot_respawn") this.#escape.respawnAt = Date.now();
       return;
     }
     if (this.#expedition || this.#awaitingLife || this.#awaitingConnection) {
@@ -5716,7 +5379,7 @@ export class CompanionRuntime {
       if (event.type === "disconnected") this.#awaitingConnection = true;
       if (event.type === "bot_respawn" || event.type === "reconnected") {
         if (event.type === "reconnected") this.#awaitingConnection = false;
-        if (this.#awaitingLife) this.#respawnAt = Date.now();
+        if (this.#awaitingLife) this.#escape.respawnAt = Date.now();
         this.#awaitingLife = false;
       }
       if (this.#awaitingLife || this.#awaitingConnection)
@@ -5730,7 +5393,7 @@ export class CompanionRuntime {
         event.type === "bot_death_cause_updated") &&
       /\.(?:trident|arrow)(?:\.|$)/u.test(event.cause?.causeKey ?? "")
     )
-      this.#projectileUntil = Date.now() + 18000;
+      this.#escape.noteProjectile(Date.now());
     if (
       event.type === "bot_respawn" &&
       this.#body.worksite &&
@@ -5741,16 +5404,7 @@ export class CompanionRuntime {
       this.#coverAfter = 0;
       this.#freshDigUntil = 0;
       this.#pursuit = undefined;
-      this.#recentMelee = undefined;
-      this.#respawnAt = Date.now();
-      this.#escapeUntil = 0;
-      this.#blastExitUntil = 0;
-      this.#blastOrigin = undefined;
-      this.#lastRetreat = undefined;
-      this.#retreatTrail = [];
-      this.#lastWound = 0;
-      this.#spawnPursuit = false;
-      this.#failedExits = [];
+      this.#escape.newLife(Date.now());
       if (!this.#pendingWake?.ownerMessage)
         this.#fireWake({ reason: "Observe new life immediately for threats" });
       return;
@@ -5778,8 +5432,7 @@ export class CompanionRuntime {
         return;
       if (exit) {
         // Superseding the current wake skips its ordinary failure handler.
-        this.#failedExits = [...this.#failedExits.slice(-2), exit];
-        this.#escapeUntil = now + escapeDuration;
+        this.#escape.noteFailedExit(exit, now);
       }
       this.#damagedCollectionCandidate = undefined;
       if (this.#activeOwnerReplyGeneration === this.#generation) {
