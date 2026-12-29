@@ -414,6 +414,17 @@ export async function capacityTrial(
   }
 }
 
+// Classify a failed server readback, never infer success from a place action.
+export function kilnPlacementStage(
+  sites: readonly { position: Point }[],
+  placed: ReadonlySet<string>,
+  exhausted: boolean,
+) {
+  if (sites.every((q) => placed.has(key(q.position))))
+    return "kiln-after-placement";
+  return exhausted ? "kiln-limit-before-placement" : "kiln-early-readback";
+}
+
 // Only the controller chooses the next operation. Reload it from the
 // recorded batch on each firing, without advancing the server clock.
 export async function kilnTrial(
@@ -540,7 +551,11 @@ export async function kilnTrial(
     ])
       await r.command(cmd);
     await delay(1500);
-    for (let i = 0; i < 36; i++) {
+    const placed = new Set<string>();
+    const limit = 36;
+    let steps = 0;
+    for (let i = 0; i < limit; i++) {
+      steps = i + 1;
       const evaluate = async (stage: "preview" | "selection") =>
         room.provision(await body.observe(), outside, stage);
       const preview = await evaluate("preview");
@@ -669,6 +684,7 @@ export async function kilnTrial(
             }
             throw new SmokeError("SERVER_READBACK_MISMATCH");
           }
+          if (op.kind === "place") placed.add(key(op.position));
           if (log) {
             cuts.add(log.y);
             checkpoint("kiln-log-cut-" + String(log.y - 70));
@@ -752,6 +768,7 @@ export async function kilnTrial(
     // Keep the original combined assertion. On failure, identify the
     // mismatching fixture cells without another full server run.
     if (confirmed !== 1) {
+      checkpoint(kilnPlacementStage(sites, placed, steps === limit));
       for (const [index, condition] of expectedBlocks.entries()) {
         await r.command("scoreboard players set #cell fixture 0");
         await r.command(
