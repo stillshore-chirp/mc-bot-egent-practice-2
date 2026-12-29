@@ -1700,6 +1700,190 @@ it.each([
   });
 });
 
+it.each([
+  "work",
+  "on chest",
+  "above chest",
+  "blocked",
+  "craft",
+  "one stick",
+  "wooden pick",
+  "move_to",
+  "open_window",
+  "empty",
+] as const)(
+  "relay rekit after respawn uses the local stone supply (%s)",
+  async (mode) => {
+    const { store, blocks, world, agent, state } = setup();
+    const work = { x: 0, y: 26, z: 0 };
+    const chest = { ...work, z: -1 };
+    const table = { ...work, z: 1 };
+    const entry = { ...work, x: -1 };
+    const home = { ...work, y: 80 };
+    for (const p of [work, entry, chest, table])
+      blocks.set(key({ ...p, y: 25 }), "stone");
+    blocks.set(key(chest), "chest");
+    blocks.set(key(table), "crafting_table");
+    const s = state();
+    const cache = { at: Date.now(), stock: { cobblestone: 1070 } };
+    s.landmarks = { home, respawn: home };
+    s.experience = initialExperience("overworld", 1);
+    s.relay = {
+      dimension: "overworld",
+      work,
+      entry,
+      chest,
+      crafting_table: table,
+      placed: ["chest", "crafting_table"],
+      visits: 1,
+      stay: { depart: 1, probes: 2 },
+      cache,
+    };
+    s.storageMemory = [
+      { ...cache, dimension: "overworld", position: chest, space: {} },
+    ];
+    if (mode === "move_to" || mode === "open_window" || mode === "craft")
+      s.locks.push(mode);
+    if (mode === "blocked") blocks.set(key({ ...work, y: 27 }), "stone");
+    store.writeRoom(s);
+    const stock: Record<string, number> = {
+      stick: mode === "one stick" ? 1 : 2,
+      spruce_log: 2,
+      cooked_beef: 3,
+      torch: 8,
+    };
+    if (mode === "craft") stock.cobblestone = 3;
+    if (mode === "wooden pick") stock.wooden_pickaxe = 1;
+    const center = { x: 0.5, y: 26, z: 0.5 };
+    const above =
+      mode === "on chest" ||
+      mode === "above chest" ||
+      mode === "move_to" ||
+      mode === "blocked";
+    let position = above
+      ? { x: 0.5, y: mode === "above chest" ? 27.766 : 26.875, z: -0.5 }
+      : center;
+    const registry = minecraftData("1.21.11");
+    const survey = new Survey(() => ({ registry }) as unknown as Bot, "test");
+    const room = new ControlRoom(
+      store,
+      {
+        ...world,
+        context: () => ({ ...world.context(), position, stock }),
+        visibleFloor: () => true,
+        blockLight: () => 10,
+        baseChests: () => [],
+        craftingTables: () => [table],
+        recipe: survey.recipe.bind(survey),
+      },
+      agent,
+    );
+    const observe = () =>
+      ({
+        ...view,
+        self: {
+          ...view.self,
+          position,
+          inventory: Object.entries(stock).map(([name, count], i) => ({
+            name,
+            count,
+            slot: i + 9,
+            ...(name === "wooden_pickaxe" ? { durability: 50 } : {}),
+          })),
+        },
+      }) as unknown as PlayerBodyObservation;
+    const plan = () => room.provision(observe(), () => false);
+    if (mode === "move_to" || mode === "open_window" || mode === "craft") {
+      expect(plan()?.op?.kind).not.toBe(mode);
+      return;
+    }
+    if (mode === "blocked") {
+      const step = plan();
+      expect(step?.op).not.toEqual(
+        expect.objectContaining({ kind: "move_to", position: center }),
+      );
+      return;
+    }
+    if (above) {
+      const step = plan();
+      expect(step?.op).toMatchObject({ kind: "move_to", position: center });
+      if (!step) throw Error();
+      await room.supply(
+        step,
+        async () => {
+          position = center;
+          return observe();
+        },
+        () => true,
+      );
+    }
+    // The live chest may be checked before or after preparing sticks.
+    const prepare = () => {
+      let action = plan();
+      if (mode !== "one stick") return action;
+      if (action?.op?.kind === "craft" && action.op.item === "spruce_planks") {
+        Object.assign(stock, { spruce_log: 1, spruce_planks: 4 });
+        action = plan();
+      }
+      if (action?.op?.kind === "craft" && action.op.item === "stick") {
+        expect(stock.spruce_planks).toBe(4);
+        Object.assign(stock, { spruce_planks: 2, stick: 5 });
+        action = plan();
+      }
+      return action;
+    };
+    const take = prepare();
+    expect(take).toMatchObject({
+      op: { kind: "open_window", target: { position: chest } },
+      take: { item: "cobblestone", count: 3 },
+    });
+    if (!take) throw Error();
+    const ops: string[] = [];
+    let stone = mode === "empty" ? 0 : 1070;
+    await room.supply(
+      take,
+      async (op) => {
+        ops.push(op.kind);
+        if (op.kind === "window_close") return observe();
+        if (op.kind === "window_transfer") {
+          expect(op).toMatchObject({
+            direction: "window_to_inventory",
+            item: "cobblestone",
+            count: 3,
+          });
+          stone -= op.count;
+          stock.cobblestone = op.count;
+        }
+        return {
+          ...observe(),
+          window: {
+            id: 1,
+            type: "minecraft:generic_9x3",
+            selectedItem: null,
+            inventoryStart: 27,
+            inventoryEnd: 63,
+            slots: Array.from({ length: 63 }, (_, i) =>
+              stone > i * 64
+                ? { name: "cobblestone", count: Math.min(64, stone - i * 64) }
+                : null,
+            ),
+          },
+        } as unknown as PlayerBodyObservation;
+      },
+      () => true,
+    );
+    const craft = { kind: "craft", item: "stone_pickaxe" };
+    if (mode === "empty") {
+      expect(ops).toEqual(["open_window", "window_close"]);
+      expect(plan()?.op).not.toEqual(expect.objectContaining(craft));
+    } else {
+      expect(ops).toEqual(["open_window", "window_transfer", "window_close"]);
+      expect(prepare()?.op).toMatchObject(craft);
+      if (mode === "one stick") expect(stock.stick).toBe(5);
+    }
+  },
+);
+
 it("restocks at a visited workshop after the previous stay expires", () => {
   const { store, state, stock, w, agent, v } = relayWorkshop();
   if (!state.relay || !state.experience) throw Error();

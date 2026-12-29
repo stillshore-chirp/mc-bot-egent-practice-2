@@ -88,6 +88,7 @@ import {
   spareMaterials,
   prepareHandles,
   relayDestination,
+  relayStand,
   relayDisrupted,
   stowCargo,
   processingMinimum,
@@ -2345,8 +2346,7 @@ export class Provisioner {
     // A respawn starts a new expedition. The recorded stay may belong
     // to the previous one even though we are already at the workshop.
     if (
-      atWork &&
-      liveStation.visits &&
+      liveStation?.visits &&
       !tight &&
       !s.smelting &&
       !s.replant &&
@@ -2356,39 +2356,87 @@ export class Provisioner {
       liveStation.cache &&
       liveStation.stay?.depart !== exp?.depart
     ) {
-      stores.refresh(s, w, c, restricted);
-      const task = relayStep(
-        w,
-        c,
-        liveStation,
-        free,
-        v.self.equipment.hand?.name,
-        stores.cacheAt(liveStation.chest, c.dimension),
-        usable,
-      );
-      if (eligible(task) && !task.deposit) {
-        const guard = () => {
-          const live = w.context();
-          return (
-            live.dimension === c.dimension &&
-            key(cell(live.position)) === key(liveStation.work) &&
-            inspectRelay(
-              s,
-              w,
-              live,
-              liveStation,
-              () => true,
-              denyBay,
-              undefined,
-              "approach",
-            )
-          );
-        };
-        return choose(
-          { ...task, relayGuard: guard },
-          "地下中継拠点",
-          "再出発の補給",
+      const { work, chest } = liveStation;
+      const beside = (ctx: Context) => {
+        const p = cell(ctx.position);
+        return (
+          ctx.dimension === liveStation.dimension &&
+          Math.abs(p.x - work.x) + Math.abs(p.z - work.z) === 1 &&
+          (p.y === work.y || p.y === work.y + 1)
         );
+      };
+      const intact = (ctx: Context) =>
+        inspectRelay(
+          s,
+          w,
+          ctx,
+          liveStation,
+          () => true,
+          denyBay,
+          undefined,
+          "approach",
+        );
+      if (atWork) {
+        stores.refresh(s, w, c, restricted);
+        const task = relayStep(
+          w,
+          c,
+          liveStation,
+          free,
+          v.self.equipment.hand?.name,
+          stores.cacheAt(chest, c.dimension),
+          usable,
+        );
+        if (eligible(task) && !task.deposit) {
+          const guard = () => {
+            const live = w.context();
+            return key(cell(live.position)) === key(work) && intact(live);
+          };
+          return choose(
+            { ...task, relayGuard: guard },
+            "地下中継拠点",
+            "再出発の補給",
+          );
+        }
+      } else if (
+        !exp?.depart &&
+        beside(c) &&
+        !needMeal &&
+        !s.locks.includes("craft") &&
+        (free.torch ?? 0) >= 8 &&
+        relayStand(w, work)
+      ) {
+        // The furnace and the chest lid are valid places to finish making
+        // torches, but refitting a pick starts on the adjacent work cell.
+        stores.refresh(s, w, c, restricted);
+        const canRefit = (stock: Context["stock"]) =>
+          canResupplyPick(
+            w,
+            liveStation,
+            stock,
+            stores.cacheAt(chest, c.dimension),
+          );
+        const step = move(
+          work,
+          "採掘具を補充するため前線の作業位置へ移動",
+          0.45,
+        );
+        if (canRefit(free) && eligible(step)) {
+          const guard = () => {
+            const live = w.context();
+            return (
+              beside(live) &&
+              intact(live) &&
+              relayStand(w, work) &&
+              canRefit(availableStock(s, live, w))
+            );
+          };
+          return choose(
+            { ...step, relay: liveStation, relayGuard: guard },
+            "地下中継拠点",
+            "再出発の補給",
+          );
+        }
       }
     }
     const crowded = tight && unloadStone(c.stock, free) > 0;
