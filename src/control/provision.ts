@@ -69,7 +69,7 @@ import { bedHead, hasBed, prepareBed, tableSpace } from "./bedding.js";
 import { breed, selectPair } from "./breeding.js";
 import { workshopAccess, workshopButton } from "./workshop-access.js";
 import { FurnaceBank } from "./furnace-bank.js";
-import { canReceive } from "../minecraft/pickup-space.js";
+import { canReceive, canReceiveCraft } from "../minecraft/pickup-space.js";
 import { DiamondSearch } from "./diamond-supply.js";
 import { miningOrder } from "./materials.js";
 import { mineralYield, oreTier } from "../minecraft/ore.js";
@@ -971,6 +971,15 @@ export class Provisioner {
     const front = residence(s, w, c);
     const eligible = (a: Action | undefined): a is Action => {
       if (!feasible(a) || !a.op) return false;
+      // A missing ingredient may itself be crafted first, changing the pack.
+      if (a.op.kind === "craft") {
+        const recipe = w.recipe(a.op.item, c.stock);
+        if (
+          recipe?.missing === 0 &&
+          !canReceiveCraft(v.self.inventory, a.op.item, recipe)
+        )
+          return checks.reject("収納", "製作後に完成品を持てる空きがない");
+      }
       // A walk is useful only if we can still interact at its destination.
       // Keep a failed open on cooldown even after leaving the workshop.
       if (a.op.kind === "move_to") {
