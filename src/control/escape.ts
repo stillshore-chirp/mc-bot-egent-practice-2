@@ -14,13 +14,19 @@ import type { Point } from "../minecraft/survey.js";
 
 const rock = /^(stone|diorite|andesite|granite|tuff|deepslate)$/u;
 const air = /^(air|cave_air)$/u;
-export function supportsPlayer(w: World, c: Context, s: RoomState, p: Point) {
+export function supportsPlayer(
+  w: World,
+  c: Context,
+  s: RoomState,
+  p: Point,
+  overlap = 0.81,
+) {
   const q = standingCell(w, c.position);
   if (p.y >= q.y) return false;
   // Protect the whole footprint, including the two cells while straddling an edge.
   if (
-    Math.abs(c.position.x - p.x - 0.5) < 0.81 &&
-    Math.abs(c.position.z - p.z - 0.5) < 0.81
+    Math.abs(c.position.x - p.x - 0.5) < overlap &&
+    Math.abs(c.position.z - p.z - 0.5) < overlap
   )
     return true;
   const a = s.experience?.passage;

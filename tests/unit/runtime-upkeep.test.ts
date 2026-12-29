@@ -2422,6 +2422,150 @@ describe("CompanionRuntime", () => {
     expect(agent.inputs).toHaveLength(1);
   });
 
+  it.each(["open", "stairs", "sealed", "locked", "starving"])(
+    "resumes a meal after unseen damage (escape route: %s)",
+    async (route) => {
+      vi.useFakeTimers();
+      const { store } = freshStore();
+      if (route === "locked")
+        store.writeRoom(roomSchema.parse({ locks: ["move_to"] }));
+      const steps = route === "stairs";
+      const escape = steps || route === "open";
+      const hits = steps ? 2 : 1;
+      const cell = ({ x, y, z }: { x: number; y: number; z: number }) =>
+        steps
+          ? z === 0 && x >= 0 && y >= 64 + x && y <= 66 + x
+            ? "air"
+            : "stone"
+          : y < 64 || (route === "sealed" && (x !== 0 || z !== 0))
+            ? "stone"
+            : "air";
+      const body = Object.assign(new FakeBody(store), {
+        worksite: () => ({ cell, targets: () => [] }),
+      });
+      const hungry = {
+        food: route === "starving" ? 6 : 17,
+        inventory: [foodItem("bread", 9, 2)],
+        nearbyHostiles: makeNearbyHostiles([]),
+      };
+      body.foodNames.add("bread");
+      body.observation = makeObservation({ ...hungry, health: 18 });
+      const room = new ControlRoom(
+        store,
+        {
+          block: cell,
+          recipe: () => undefined,
+          context: () => ({
+            dimension: "overworld",
+            position: body.observation.self.position,
+            stock: { bread: body.observation.self.inventory[0]?.count ?? 0 },
+            day: 1,
+            tick: 6000,
+            away: true,
+            health: body.observation.self.health ?? 0,
+            food: body.observation.self.food ?? 0,
+            rain: false,
+          }),
+        },
+        {
+          consult: vi.fn<CompanionAgent["consult"]>(),
+          status: () =>
+            ({ requests: 0 }) as ReturnType<CompanionAgent["status"]>,
+        },
+      );
+      // A supply errand must not count as an escape.
+      vi.spyOn(room, "provision").mockReturnValue(undefined);
+      let attempts = 0;
+      body.executeHandler = async (op, signal, fake) => {
+        const before = fake.observation;
+        if (op.kind === "consume" && ++attempts <= hits)
+          return new Promise<PlayerOperationResult>((resolve) => {
+            const finish = () =>
+              resolve(
+                fake.result(
+                  op,
+                  "hit-" + String(attempts),
+                  "interrupted",
+                  null,
+                  before,
+                ),
+              );
+            if (signal?.aborted) finish();
+            else signal?.addEventListener("abort", finish, { once: true });
+          });
+        const self = { ...before.self };
+        if (
+          op.kind === "move_to" &&
+          cell({
+            x: Math.floor(op.position.x),
+            y: Math.floor(op.position.y),
+            z: Math.floor(op.position.z),
+          }) === "air"
+        )
+          self.position = { ...self.position, ...op.position };
+        if (op.kind === "consume") {
+          self.food = 20;
+          self.inventory = [foodItem("bread", 9)];
+        }
+        fake.observation = { ...before, self };
+        return fake.result(
+          op,
+          "step-" + String(fake.executed.length),
+          "successful",
+          fake.observation,
+          before,
+        );
+      };
+      const runtime = new CompanionRuntime({
+        ownerUsername: "Builder",
+        store,
+        room,
+        body,
+        agent: new FakeAgent([emptyDecision(), emptyDecision()]),
+        say: async () => undefined,
+      });
+      runtimes.push(runtime);
+      await runtime.start();
+      for (let i = 1; i <= hits; i++) {
+        await eventuallyWithFakeTimers(() => attempts === i);
+        body.observation = {
+          ...body.observation,
+          self: { ...body.observation.self, health: 18 - i * 2 },
+        };
+        body.emit({
+          type: "bot_damaged",
+          at: new Date().toISOString(),
+          source: null,
+          confidence: "unknown",
+        });
+      }
+      await vi.advanceTimersByTimeAsync(12000);
+      const meals = body.results.filter((r) => r.operation.kind === "consume");
+      expect(meals.map((r) => r.status)).toEqual([
+        ...Array.from({ length: hits }, () => "interrupted"),
+        "successful",
+      ]);
+      for (let i = 1; i <= hits; i++) {
+        const first = meals[i - 1],
+          retry = meals[i];
+        if (!first?.before || !retry?.before)
+          throw Error("missing meal observation");
+        const between = body.results.slice(
+          body.results.indexOf(first) + 1,
+          body.results.indexOf(retry),
+        );
+        expect(between.some((r) => r.operation.kind === "move_to")).toBe(
+          escape,
+        );
+        const p = first.before.self.position,
+          q = retry.before.self.position;
+        expect(Math.hypot(q.x - p.x, q.z - p.z) >= 2).toBe(escape);
+        if (steps) expect(q.y).toBeGreaterThan(p.y);
+      }
+      expect(meals.at(-1)?.after?.self.food).toBe(20);
+      await runtime.shutdown();
+    },
+  );
   it.each([10, 14])(
     "retries an interrupted meal with the shooter still visible when reported health is %i",
     async (reportedHealth) => {

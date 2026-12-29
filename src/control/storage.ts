@@ -1,5 +1,6 @@
 import { tool } from "./provision-needs.js";
 import type { PlayerBodyObservation as View } from "../minecraft/player-body.js";
+import { workshopAccess } from "./workshop-access.js";
 import { reservedSite } from "./homestead.js";
 import { footingMaterials } from "../minecraft/footing.js";
 import {
@@ -46,15 +47,57 @@ const drops = [
 const stackLimit = (item: string) =>
   /^(?:(?:brown|blue)_)?egg$/u.test(item) ? 16 : 64;
 
-export function passingCargo(stock: Stock, free: Stock) {
+const treeSeed = (item: string) =>
+  item.endsWith("_sapling") || item === "mangrove_propagule";
+
+export function passingCargo(
+  s: RoomState,
+  c: Context,
+  free: Stock,
+  v: View,
+  cutting = false,
+) {
+  const { stock } = c;
   const requests: Request[] = [];
   // Keep half a stack of dirt for access, in addition to reservations.
   // Small drops must be entirely free. Move a full stack or the last pile.
   if ((free.dirt ?? 0) >= 64 + 32) requests.push({ item: "dirt", count: 64 });
+  // The transfer takes from the first matching inventory slot. A partial
+  // transfer from a full stack can leave two partial stacks and no free slot.
+  const copper = free.raw_copper ?? 0;
+  if (copper >= processingMinimum) {
+    const count = Math.min(64, copper);
+    const first = v.self.inventory
+      .filter((i) => i.slot >= 9 && i.slot < 45 && i.name === "raw_copper")
+      .sort((a, b) => a.slot - b.slot)[0];
+    if (
+      first &&
+      first.count <= count &&
+      freesSlot(stock.raw_copper ?? 0, count)
+    )
+      requests.push({ item: "raw_copper", count });
+  }
   for (const item of drops) {
     const n = stock[item];
     if (n && n === free[item])
       requests.push({ item, count: Math.min(n, stackLimit(item)) });
+  }
+  // A stump can be outside planting range. Its seed must still travel
+  // with us. While cutting, the next stump may not have been recorded yet.
+  if (
+    !cutting &&
+    !(s.woodcut?.dimension === c.dimension && s.woodcut.until > Date.now())
+  ) {
+    for (const [item, n] of Object.entries(stock)) {
+      if (
+        !treeSeed(item) ||
+        !n ||
+        free[item] !== n ||
+        s.stumps?.some((t) => t.sapling === item)
+      )
+        continue;
+      requests.push({ item, count: Math.min(n, 64) });
+    }
   }
   return requests;
 }
@@ -185,6 +228,7 @@ interface Stockroom {
 export interface Trip extends Step {
   storage: Stockroom;
   take?: Request;
+  reposition?: true;
   displayUse?: "marker" | Category;
   mineStore?: Point;
   forestStore?: true;
@@ -591,6 +635,7 @@ export class Stores {
         ...new Set([
           ...Object.keys(mineReserve),
           ...drops,
+          ...Object.keys(stock).filter(treeSeed),
           ...workshopCargo,
           ...relaySupplies.map(([item]) => item),
         ]),
@@ -781,17 +826,26 @@ export class Stores {
         distance(this.home, p) <= expansionRadius)
     );
   }
-  stowPassing(c: Context, free: Stock): Trip | undefined {
-    for (const request of passingCargo(c.stock, free)) {
+  stowPassing(c: Context, cargo: readonly Request[]): Trip | undefined {
+    // An incidental deposit cannot justify entering a building. Check the
+    // chest itself (the survey reads the block one below the supplied point).
+    const inReach = (p: Point) =>
+      distance(c.position, p) <= storageReach &&
+      this.world?.visibleFloor?.({ ...p, y: p.y + 1 }) !== false;
+    for (const request of cargo) {
       let best: Stockroom | undefined,
         rank = Infinity;
       for (const box of this.accessible) {
-        if (distance(c.position, box.position) > storageReach) continue;
+        const position = inReach(box.position)
+          ? box.position
+          : this.world?.chestMate?.(box.position);
+        if (!position || (position !== box.position && !inReach(position)))
+          continue;
         const snapshot = this.snapshot(box.position);
         if (!snapshot || !fitsCargo(snapshot.space, request)) continue;
         const priority = affinity(snapshot.stock, request.item);
         if (priority < rank) {
-          best = box;
+          best = { ...box, position };
           rank = priority;
         }
         if (priority === 0) break;
@@ -921,10 +975,50 @@ export class Stores {
         total[name] = (total[name] ?? 0) + n;
     return total;
   }
-  fetch(c: Context, items: readonly string[], count: number) {
+  sameContainer(a: Point, b: Point) {
+    const mate = this.world?.chestMate?.(a);
+    return key(a) === key(b) || (!!mate && key(mate) === key(b));
+  }
+  fetch(c: Context, items: readonly string[], count: number): Trip | undefined {
     for (const item of items) {
-      const next = this.accessible.find((x) => this.read(x.position)?.[item]);
-      if (next) return this.trip(c, next, { item, count });
+      for (const next of this.accessible) {
+        const p = next.position;
+        if (!this.read(p)?.[item]) continue;
+        const request = { item, count };
+        const trip = this.trip(c, next, request);
+        const w = this.world,
+          s = this.state;
+        if (
+          !w?.visibleFloor ||
+          !s ||
+          trip.op?.kind !== "open_window" ||
+          w.visibleFloor({ ...p, y: p.y + 1 })
+        )
+          return trip;
+        // Both halves share the same window and have already passed the
+        // zone and failure checks in refresh. Opening either needs no walk.
+        const mate = w.chestMate?.(p);
+        if (
+          mate &&
+          distance(c.position, mate) <= storageReach &&
+          w.visibleFloor({ ...mate, y: mate.y + 1 })
+        )
+          return this.trip(c, { ...next, position: mate }, request);
+        if (s.locks.includes("move_to")) continue;
+        // Leave the original target for the planner to route through its door.
+        if (workshopAccess(s, w, c, trip.op)) return trip;
+        for (const target of mate ? [p, mate] : [p]) {
+          const stand = containerStand(s, w, c, target);
+          if (stand)
+            return {
+              ...trip,
+              storage: { ...next, position: target },
+              reposition: true,
+              phase: "補充する収納の脇へ移動",
+              op: { kind: "move_to" as const, position: stand, range: 0.5 },
+            };
+        }
+      }
     }
   }
   async run(
@@ -976,7 +1070,23 @@ export class Stores {
       }
       return false;
     }
-    if (op.kind === "move_to") return true;
+    if (op.kind === "move_to") {
+      // A clear aisle is a prediction. Do not alternate between two blind
+      // spots if the actual position still does not allow a withdrawal.
+      if (t.reposition && w.visibleFloor) {
+        const ctx = w.context();
+        if (ctx.dimension !== dimension) return false;
+        const mate = w.chestMate?.(p);
+        const reachable = (q: Point) =>
+          distance(ctx.position, q) <= storageReach &&
+          w.visibleFloor?.({ ...q, y: q.y + 1 });
+        if (!reachable(p) && !(mate && reachable(mate))) {
+          this.blocked.set(k, Date.now() + 60000);
+          return false;
+        }
+      }
+      return true;
+    }
     const window = after.window;
     if (!window) return false;
     try {
@@ -1055,7 +1165,7 @@ export class Stores {
         if (
           (t.passingStore
             ? count !== deposit.count ||
-              !passingCargo(ctx.stock, free).some(
+              !passingCargo(s, ctx, free, after).some(
                 (r) => r.item === item && r.count === count,
               ) ||
               after.self.inventory.filter((i) => i.slot >= 9 && i.slot < 45)
@@ -1100,6 +1210,11 @@ export class Stores {
       }
       const remaining = contents(moved.window);
       update(moved.window);
+      if (t.passingStore && (item === "raw_copper" || treeSeed(item))) {
+        const used = (v: View) =>
+          v.self.inventory.filter((i) => i.slot >= 9 && i.slot < 45).length;
+        if (used(moved) >= used(after)) return false;
+      }
       return (
         (remaining[item] ?? 0) ===
         (before[item] ?? 0) + (deposit ? count : -count)
@@ -1108,6 +1223,50 @@ export class Stores {
       if (current()) await execute({ kind: "window_close" }, "保管庫を閉じる");
     }
   }
+}
+
+// Check the entire aisle, including the head space over the approach.
+// A second chest above the target can obscure its centre at one block.
+function containerStand(s: RoomState, w: World, ctx: Context, p: Point) {
+  const zones = s.zones.filter((x) => x.dimension === ctx.dimension);
+  const clear = (q: Point) =>
+    /^(air|cave_air|torch|wall_torch)$/u.test(w.block(q) ?? "");
+  const feet = Math.floor(ctx.position.y);
+  const y = p.y === feet + 1 ? feet : p.y;
+  const stacked = y === p.y && !clear({ ...p, y: p.y + 1 });
+  const candidates: Point[] = [];
+  for (const [dx, dz] of [
+    [1, 0],
+    [-1, 0],
+    [0, 1],
+    [0, -1],
+  ] as const) {
+    for (const n of [1, 2]) {
+      const q = { x: p.x + n * dx, y, z: p.z + n * dz };
+      const head = { ...q, y: q.y + 1 };
+      if (
+        !clear(q) ||
+        !clear(head) ||
+        offLimits(q, zones) ||
+        offLimits(head, zones)
+      )
+        break;
+      if (stacked && n === 1) continue;
+      const floor = w.block({ ...q, y: q.y - 1 }) ?? "";
+      if (
+        !footingMaterials.includes(floor) &&
+        !/^(?:grass_block|iron_block|stone_bricks|smooth_stone|deepslate|tuff|[a-z_]+_planks)$/u.test(
+          floor,
+        )
+      )
+        continue;
+      const stand = { ...q, x: q.x + 0.5, z: q.z + 0.5 };
+      if (distance(stand, ctx.position) > 0.9) candidates.push(stand);
+    }
+  }
+  return candidates.sort(
+    (a, b) => distance(a, ctx.position) - distance(b, ctx.position),
+  )[0];
 }
 
 export async function openContainer(
@@ -1131,43 +1290,7 @@ export async function openContainer(
     // single chest or furnace, and attempt at most one reposition.
     if (op.kind === "open_window" && !s.locks.includes("move_to")) {
       const ctx = w.context();
-      const zones = s.zones.filter((x) => x.dimension === ctx.dimension);
-      const clear = (q: Point) =>
-        /^(air|cave_air|torch|wall_torch)$/u.test(w.block(q) ?? "");
-      const stacked = !clear({ ...p, y: p.y + 1 });
-      const candidates: Point[] = [];
-      for (const [dx, dz] of [
-        [1, 0],
-        [-1, 0],
-        [0, 1],
-        [0, -1],
-      ] as const) {
-        for (const n of [1, 2]) {
-          const q = { x: p.x + n * dx, y: p.y, z: p.z + n * dz };
-          const head = { ...q, y: q.y + 1 };
-          if (
-            !clear(q) ||
-            !clear(head) ||
-            offLimits(q, zones) ||
-            offLimits(head, zones)
-          )
-            break;
-          if (stacked && n === 1) continue;
-          const floor = w.block({ ...q, y: q.y - 1 }) ?? "";
-          if (
-            !footingMaterials.includes(floor) &&
-            !/^(?:grass_block|stone_bricks|smooth_stone|deepslate|tuff|[a-z_]+_planks)$/u.test(
-              floor,
-            )
-          )
-            continue;
-          const stand = { ...q, x: q.x + 0.5, z: q.z + 0.5 };
-          if (distance(stand, ctx.position) > 0.9) candidates.push(stand);
-        }
-      }
-      const spot = candidates.sort(
-        (a, b) => distance(a, ctx.position) - distance(b, ctx.position),
-      )[0];
+      const spot = containerStand(s, w, ctx, p);
       if (spot) {
         const moved = await execute(
           { kind: "move_to", position: spot, range: 0.5 },

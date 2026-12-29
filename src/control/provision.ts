@@ -1,3 +1,4 @@
+import { treadOverlap } from "./grass-descent.js";
 import {
   canPlant,
   plantStep,
@@ -300,6 +301,21 @@ const harvestPicks: Readonly<Record<string, number>> = {
   diamond_pickaxe: 4,
   netherite_pickaxe: 4,
 };
+export function stairPick(
+  rock: string,
+  preferred: string,
+  hand: string | undefined,
+  usable: (name: string) => boolean,
+) {
+  const tier = oreTier(rock);
+  if (!tier) return preferred;
+  const suitable = (name: string) =>
+    (harvestPicks[name] ?? 0) >= tier && usable(name);
+  return hand && suitable(hand)
+    ? hand
+    : Object.keys(harvestPicks).find(suitable);
+}
+
 const minerals = [
   "raw_iron",
   "raw_copper",
@@ -539,7 +555,7 @@ export class Provisioner {
     const transfer = stores.fetch(c, [request.item], request.count);
     if (
       transfer?.op?.kind === "open_window" &&
-      key(transfer.storage.position) === key(arrival.at)
+      stores.sameContainer(transfer.storage.position, arrival.at)
     )
       return transfer;
   }
@@ -1658,7 +1674,7 @@ export class Provisioner {
       !canReceive(v.self.inventory, "wheat");
     const prepareSlots = (
       slots: number,
-      purpose: "local" | "passing" = "local",
+      cargo?: ReturnType<typeof passingCargo>,
     ) => {
       if (
         s.locks.includes("open_window") ||
@@ -1683,12 +1699,15 @@ export class Provisioner {
       );
       const unreserved = availableStock(s, c, w);
       const space =
-        (purpose === "passing" && slots < 3
+        (cargo && slots < 3
           ? undefined
-          : stores.makeRoom(c, unreserved, slots, purpose, v)) ??
-        (purpose === "passing" && !front
-          ? stores.stowPassing(c, unreserved)
-          : undefined);
+          : stores.makeRoom(
+              c,
+              unreserved,
+              slots,
+              cargo ? "passing" : "local",
+              v,
+            )) ?? (cargo && !front ? stores.stowPassing(c, cargo) : undefined);
       if (eligible(space)) return space;
     };
     if (packedForFood) {
@@ -2819,7 +2838,10 @@ export class Provisioner {
     );
     // Use a known box in reach. Keep the existing pressure threshold for
     // equipment and only move cargo that frees a slot at normal pressure.
-    const nearbyCargo = tight && !front ? passingCargo(c.stock, free) : [];
+    const nearbyCargo =
+      tight && !front
+        ? passingCargo(s, c, free, v, !!(this.trunk ?? this.interruptedTree))
+        : [];
     if (
       !miningJob &&
       (used >= 35 || nearbyCargo.length) &&
@@ -2836,7 +2858,7 @@ export class Provisioner {
             (m.mate && range(c.position, m.mate) <= storageReach)),
       )
     ) {
-      const space = prepareSlots(used - 32, "passing");
+      const space = prepareSlots(used - 32, nearbyCargo);
       if (space)
         return choose(
           space,
@@ -6054,19 +6076,43 @@ export class Provisioner {
         return substitute(site, "拠点周辺を現地調査");
       }
       if (!noFoodLead && (iron || hungry)) {
-        const fresh = this.prospect.reconsider(
-          w,
-          c,
-          home,
-          blocked,
-          s.prospect,
-          localSearch,
-          iron && !hungry,
-          checks,
-          false,
-          exp,
-        );
+        const restart = (from: Context) =>
+          this.prospect.reconsider(
+            w,
+            from,
+            home,
+            blocked,
+            s.prospect,
+            localSearch,
+            iron && !hungry,
+            checks,
+            false,
+            exp,
+          );
+        const fresh = restart(c);
         if (fresh) return substitute(fresh, "経路を再確認して探索再開");
+        // The surface flood cannot operate an iron door. Probe from the
+        // verified threshold, then replan on the real side after crossing.
+        if (
+          !front &&
+          !indoors &&
+          !threatened &&
+          !v.self.inWater &&
+          fedForWork &&
+          !hungry &&
+          s.mode === "auto"
+        ) {
+          const exit = workshopExit(s, w, c);
+          if (
+            exit &&
+            !blocked(exit.outside) &&
+            !risk(exit.outside) &&
+            w.block(exit.outside) !== "dirt" &&
+            workEligible(exit.step) &&
+            restart({ ...c, position: exit.outside })
+          )
+            return substitute(exit.step, "別方面を確認して作業場から出発");
+        }
       }
       if (range(c.position, home) > workshopRecheckRadius && !blocked(home)) {
         const back = move(home, "拠点に戻り補給と修繕を再確認", 2.8);
@@ -6497,7 +6543,26 @@ export class Provisioner {
             c,
             (p) => restricted(p) || protectedWall(s, c.dimension, p),
           );
-          if (cut) {
+          const hand = v.self.equipment.hand;
+          const stairTool =
+            cut?.kind === "dig" && oreTier(cut.rock)
+              ? fitsOre(cut.rock) &&
+                !supportsPlayer(w, c, s, cut.p, treadOverlap) &&
+                stairPick(
+                  cut.rock,
+                  probe.pick,
+                  hand?.name,
+                  (name) =>
+                    !!free[name] &&
+                    [hand, ...v.self.inventory].some(
+                      (i) =>
+                        i?.name === name &&
+                        (i.durability ?? 0) >= probe.minimumDurability,
+                    ),
+                )
+              : probe.pick;
+          if (cut && stairTool) {
+            const openingProbe = { ...probe, pick: stairTool };
             const step: Action =
               cut.kind === "walk"
                 ? {
@@ -6510,14 +6575,15 @@ export class Provisioner {
                     ),
                     opening: cut.axis,
                   }
-                : !readyPick
+                : hand?.name !== stairTool ||
+                    (hand.durability ?? 0) < probe.minimumDurability
                   ? {
-                      probe,
+                      probe: openingProbe,
                       phase: "坑道の開設準備",
-                      op: equipPick(probe.pick),
+                      op: equipPick(stairTool),
                     }
                   : {
-                      probe,
+                      probe: openingProbe,
                       opening: cut.axis,
                       phase: "地表から階段状に試掘",
                       expectedBlock: cut.rock,
@@ -7363,10 +7429,10 @@ export class Provisioner {
         confirmDig = () => current() && s.mode === "auto" && !!a.exitGuard?.();
     }
     // Recheck the footprint and return floor after approaching the ore.
-    // A fresh descending cut uses verifyBranch below, including at dig time.
+    // New stairs use verifyOpening or verifyBranch below, including at dig time.
     if (
       op.kind === "dig" &&
-      !(a.probe && a.branch) &&
+      !(a.probe && (a.branch || a.opening)) &&
       oreTier(a.expectedBlock ?? "") > 0
     ) {
       confirmDig = () =>
@@ -7427,7 +7493,11 @@ export class Provisioner {
         ((cut.kind === "walk" && op.kind === "move_to") ||
           (cut.kind === "dig" &&
             op.kind === "dig" &&
-            cut.rock === a.expectedBlock))
+            cut.rock === a.expectedBlock &&
+            (!oreTier(cut.rock) ||
+              (!!a.probe &&
+                (harvestPicks[a.probe.pick] ?? 0) >= oreTier(cut.rock) &&
+                !supportsPlayer(w, live, s, op.position, treadOverlap)))))
       );
     };
     if (a.opening && !verifyOpening()) return;

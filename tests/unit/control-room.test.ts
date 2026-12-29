@@ -2426,83 +2426,165 @@ it.each([
   },
 );
 
-describe.each(["dirt", "egg", "string"] as const)("nearby cargo %s", (item) => {
+const passingItems = [
+  "dirt",
+  "egg",
+  "string",
+  "raw_copper",
+  "birch_sapling",
+  "spruce_sapling",
+] as const;
+describe.each(passingItems)("nearby cargo %s", (item) => {
   const dirt = item === "dirt";
-  const count = dirt ? 64 : item === "egg" ? 2 : 7;
+  const copper = item === "raw_copper";
+  const sapling = item.endsWith("_sapling");
+  // Transfers drain the first matching slot before touching the second.
+  const stacks = [
+    { mode: "stack", piles: [64, 62], reserved: 0, count: 64 },
+    { mode: "partial", piles: [62, 64], reserved: 64, count: 62 },
+    { mode: "no slot", piles: [62, 64], reserved: 65, count: 0 },
+    { mode: "full first", piles: [64, 62], reserved: 64, count: 0 },
+    { mode: "reordered", piles: [62, 64], reserved: 64, count: 62 },
+  ] as const;
   it.each([
     "near",
     "roomy",
     "reserved",
     "distant",
+    "occluded",
     "small",
     "locked",
     "less",
     "changed",
     "stale",
     "freed",
+    ...(copper ? stacks.map((s) => s.mode) : []),
+    ...(sapling
+      ? ([
+          "full bag",
+          "stump",
+          "other stump",
+          "cutting",
+          "partial fit",
+        ] as const)
+      : []),
   ] as const)(
     "puts away surplus only at a known nearby chest under pressure (%s)",
     async (mode) => {
       const { store, world, blocks, agent, add } = setup();
       const p = mode === "distant" ? { ...target, x: 10 } : target;
       blocks.set(key(p), "chest");
-      if (mode === "reserved")
+      const stack = stacks.find((s) => s.mode === mode);
+      const count =
+        stack?.count ??
+        {
+          dirt: 64,
+          egg: 2,
+          string: 7,
+          raw_copper: 24,
+          birch_sapling: 3,
+          spruce_sapling: 2,
+        }[item];
+      const reserved = stack?.reserved ?? Number(mode === "reserved");
+      if (reserved)
         await add(
-          { kind: "supply", item, count: 1 },
+          { kind: "supply", item, count: reserved },
           { when: "at", time: Date.now() + 60000 },
         );
       const state = roomSchema.parse(store.readRoom());
       if (mode === "locked") state.locks.push("open_window");
+      if (mode === "cutting")
+        state.woodcut = {
+          dimension: "overworld",
+          root: { ...origin, x: 6 },
+          repeated: true,
+          until: Date.now() + 120000,
+        };
       state.storageMemory = [
         {
           dimension: "overworld",
           position: p,
           at: Date.now(),
           stock: { [item]: 5 },
-          space: { [item]: mode === "small" ? count - 1 : count },
+          space: { [item]: stack ? 64 : mode === "small" ? count - 1 : count },
         },
       ];
       store.writeRoom(state);
-      const used = mode === "roomy" ? 33 : 34;
-      const amount = dirt ? (mode === "less" ? 95 : 96) : count;
-      const name = !dirt && mode === "less" ? "bone" : item;
+      const used = mode === "roomy" ? 33 : mode === "full bag" ? 36 : 34;
+      const less = mode === "less";
+      const amount = stack
+        ? 126
+        : (dirt ? 96 : count) - Number(less && (dirt || copper));
+      const name = less && !dirt && !copper ? "bone" : item;
+      const slots = Math.ceil(amount / 64);
       const stock: Record<string, number> = {
         [name]: amount,
-        saddle: used - (dirt ? 2 : 1),
+        saddle: used - slots,
       };
-      const bag = Array.from({ length: used }, (_, n) => ({
+      let bag = Array.from({ length: used }, (_, n) => ({
         slot: n + 9,
-        name: n < (dirt ? 2 : 1) ? name : "saddle",
+        name: n < slots ? name : "saddle",
         count:
-          n === 0 ? Math.min(amount, 64) : dirt && n === 1 ? amount - 64 : 1,
+          stack?.piles[n] ?? (n < slots ? Math.min(64, amount - 64 * n) : 1),
       }));
+      // visibleFloor tests the block immediately below the supplied point.
+      const above = { ...p, y: p.y + 1 };
+      const visibleFloor = vi.fn(
+        (q: Point) => mode !== "occluded" || key(q) !== key(above),
+      );
       const room = new ControlRoom(
         store,
         {
           ...world,
+          visibleFloor,
           baseChests: () => [p],
           context: () => ({ ...world.context(), stock }),
         },
         agent,
       );
+      // A saved stump outside planting reach still needs its own species.
+      if (mode === "stump" || mode === "other stump")
+        room.rememberCut(
+          "overworld",
+          { ...origin, x: 6 },
+          mode === "stump" ? item.replace("_sapling", "_log") : "oak_log",
+        );
       const observe = () =>
         ({
           ...view,
           self: { ...view.self, inventory: bag },
         }) as unknown as PlayerBodyObservation;
       const step = room.provision(observe(), () => false);
-      if (!["near", "changed", "stale", "freed"].includes(mode)) {
+      if (mode === "occluded") expect(visibleFloor).toHaveBeenCalledWith(above);
+      const transfer =
+        mode === "near" ||
+        mode === "full bag" ||
+        mode === "other stump" ||
+        !!stack?.count;
+      if (
+        !transfer &&
+        !["changed", "stale", "freed", "partial fit"].includes(mode)
+      ) {
         expect(step?.deposit).toBeUndefined();
         return;
       }
       expect(step?.deposit).toEqual({ item, count });
       if (!step) throw Error();
-      const calls: string[] = [];
+      const transfers: PlayerOperation[] = [];
       await room.supply(
         step,
         async (op) => {
-          calls.push(op.kind);
-          if (op.kind !== "open_window") return null;
+          if (op.kind === "window_transfer") transfers.push(op);
+          const moved = sapling && op.kind === "window_transfer";
+          if (op.kind !== "open_window" && !moved) return null;
+          if (moved) {
+            stock[item] = amount - op.count;
+            bag = bag.filter((slot) => slot.name !== item);
+          }
+          if (mode === "reordered")
+            bag = bag.map((slot, i) =>
+              i < 2 ? { ...slot, count: i === 0 ? 64 : 62 } : slot,
+            );
           if (mode === "changed") stock[item] = amount - 1;
           if (mode === "freed") bag.pop();
           return {
@@ -2511,13 +2593,18 @@ describe.each(["dirt", "egg", "string"] as const)("nearby cargo %s", (item) => {
               id: 1,
               type: "minecraft:generic_9x3",
               title: "",
-              slots: Array.from({ length: 63 }, (_, n) =>
-                mode === "stale" && n < 27
-                  ? item === "egg" && n === 0
-                    ? { slot: n, name: "egg", count: 15 }
-                    : { slot: n, name: "stone", count: 64 }
-                  : null,
-              ),
+              slots: Array.from({ length: 63 }, (_, n) => {
+                if (n >= 27) return null;
+                if (moved && n === 0)
+                  return { slot: n, name: item, count: op.count };
+                if (mode === "partial fit" && n === 0)
+                  return { slot: n, name: item, count: 63 };
+                if (mode === "stale" && item === "egg" && n === 0)
+                  return { slot: n, name: "egg", count: 15 };
+                return mode === "stale" || mode === "partial fit"
+                  ? { slot: n, name: "stone", count: 64 }
+                  : null;
+              }),
               selectedItem: null,
               inventoryStart: 27,
               inventoryEnd: 63,
@@ -2526,7 +2613,22 @@ describe.each(["dirt", "egg", "string"] as const)("nearby cargo %s", (item) => {
         },
         () => true,
       );
-      expect(calls.includes("window_transfer")).toBe(mode === "near");
+      expect(transfers).toEqual(
+        transfer && mode !== "reordered"
+          ? [
+              {
+                kind: "window_transfer",
+                direction: "inventory_to_window",
+                item,
+                count,
+              },
+            ]
+          : [],
+      );
+      if (sapling && transfer)
+        expect(
+          roomSchema.parse(store.readRoom()).storageMemory?.[0]?.stock[item],
+        ).toBe(count);
     },
   );
 });
@@ -13767,6 +13869,122 @@ it("continues a survey return across the entrance even if the outside wall is wi
     vi.useRealTimers();
   }
 });
+
+it.each(["open route", "locked", "missing button", "no landing", "outside"])(
+  "restarts an iron survey during a raised workshop pause (%s)",
+  async (mode) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const { world, blocks, state, agent, store, operator } = setup();
+      const home = { x: 0, y: 70, z: 5 };
+      const visited = { x: 26, y: 64, z: -8 };
+      const put = (x: number, y: number, z: number, name: string) =>
+        blocks.set(key({ x, y, z }), name);
+      for (let x = -3; x <= 3; x++)
+        for (let z = -1; z <= 6; z++) {
+          put(x, 69, z, "oak_planks");
+          if (z >= 0 && (z === 0 || z === 6 || Math.abs(x) === 3))
+            for (const y of [70, 71]) put(x, y, z, "oak_planks");
+        }
+      put(0, 70, 5, "chest");
+      put(0, 70, 0, "iron_door");
+      put(0, 71, 0, "iron_door");
+      put(-1, 71, -1, "stone_button");
+      put(1, 71, 1, "stone_button");
+      for (let z = -2; z >= -7; z--) put(0, 70 + z, z, "oak_planks");
+      if (mode !== "no landing")
+        for (let z = -8; z >= -32; z--) put(0, 63, z, "grass_block");
+      const c = world.context();
+      Object.assign(c.stock, {
+        stone_pickaxe: 2,
+        stone_sword: 1,
+        bread: 8,
+        torch: 12,
+        stick: 8,
+      });
+      store.writeRoom({ ...state(), landmarks: { home } });
+      const room = new ControlRoom(
+        store,
+        { ...world, context: () => c, safeApproach: () => true },
+        agent,
+      );
+      const walk = (a: Parameters<ControlRoom["supply"]>[0]) =>
+        room.supply(
+          a,
+          async (op) => {
+            if (op.kind !== "move_to") throw Error("expected a walk");
+            c.position = op.position;
+            return view;
+          },
+          () => true,
+        );
+      const next = () => room.provision(view, () => false);
+      // Establish a real visit and return on the same prospect clock.
+      await walk({
+        phase: "survey",
+        survey: visited,
+        restartFrom: home,
+        returning: false,
+        op: { kind: "move_to", position: visited, range: 1.5 },
+      });
+      await walk({
+        phase: "return",
+        survey: home,
+        returning: true,
+        op: {
+          kind: "move_to",
+          position: { x: 0.5, y: 70, z: 1.5 },
+          range: 0.65,
+        },
+      });
+      if (mode === "locked") {
+        await room.command(
+          {
+            command: { op: "mode", mode: "auto", locks: ["use"] },
+            request: randomUUID(),
+            dimension: c.dimension,
+          },
+          operator,
+        );
+        expect(state().locks).toContain("use");
+      }
+      if (mode === "missing button") blocks.delete(key({ x: 1, y: 71, z: 1 }));
+      if (mode === "outside") c.position = { x: 0.5, y: 70, z: -0.5 };
+      expect(state().prospect).toEqual([visited]);
+      vi.advanceTimersByTime(1000);
+      expect(next()?.op).toBeUndefined();
+      vi.advanceTimersByTime(20000);
+      if (mode !== "open route" && mode !== "outside") {
+        expect(next()?.op).toBeUndefined();
+        return;
+      }
+      if (mode === "open route") {
+        const exit = next();
+        expect(exit).toMatchObject({
+          workshopDoor: { cross: true },
+          op: { kind: "move_to", position: { x: 0.5, y: 70, z: -0.5 } },
+        });
+        if (!exit) throw Error("missing exit");
+        await walk(exit);
+        expect(state().prospect).toEqual([visited]);
+      }
+      const fresh = next();
+      expect(fresh).toMatchObject({
+        restartFrom: home,
+        returning: false,
+        survey: { x: 0, y: 64 },
+      });
+      if (!fresh || !("survey" in fresh) || fresh.op?.kind !== "move_to")
+        throw Error("missing survey");
+      expect(fresh.op.position.z).toBeLessThan(-7);
+      expect(state().prospect).toEqual([visited]);
+      await walk(fresh);
+      expect(state().prospect).toEqual([visited, fresh.survey]);
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
 
 it("approaches the controlled workshop from below, crosses and leaves without bypassing a lock", () => {
   const { world, blocks, state, agent, store } = setup();

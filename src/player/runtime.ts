@@ -191,6 +191,7 @@ interface FoodUpkeepResult extends EquipmentStepResult {
 }
 
 interface DamageReflexContext {
+  readonly interruptedMeal?: boolean;
   readonly goalTitle: string | null;
   readonly goalSuccessCondition: string | null;
   readonly planPurpose: string | null;
@@ -2313,8 +2314,17 @@ export class CompanionRuntime {
     }
     const repeated = hurt && !lava && now - this.#lastWound < 6000;
     if (hurt && !lava) this.#lastWound = now;
+    // A hit during a stationary meal is enough to try a different footing.
+    // Only this damage wake can request the move. With no usable exit the
+    // normal damage response still runs and eating can resume.
+    const mealHit =
+      this.#damageReflexContext?.interruptedMeal === true &&
+      !s.inWater &&
+      !s.onFire &&
+      !s.suffocating &&
+      (s.food ?? 0) > 6;
     const unseen =
-      hurt && !lava && !near && (repeated || (s.health ?? 20) <= 12);
+      hurt && !lava && !near && (mealHit || repeated || (s.health ?? 20) <= 12);
     if (unseen) this.#projectileUntil = now + 6000;
     const missiles =
       now < this.#projectileUntil || hurt || freshLife
@@ -6506,6 +6516,9 @@ export class CompanionRuntime {
             entityId: activeBody.operation.entityId,
           };
         this.#damageReflexContext = {
+          interruptedMeal:
+            activeBody?.operation.kind === "consume" &&
+            !activeBody.controller.signal.aborted,
           goalTitle: snapshot.goal?.title ?? null,
           goalSuccessCondition: snapshot.goal?.successCondition ?? null,
           planPurpose: snapshot.plan?.purpose ?? null,

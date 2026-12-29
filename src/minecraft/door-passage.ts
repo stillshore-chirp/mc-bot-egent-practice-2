@@ -2,7 +2,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import type { Bot } from "mineflayer";
 import pathfinder from "mineflayer-pathfinder";
 import type { Block } from "prismarine-block";
-import type { Vec3 } from "vec3";
+import { Vec3 } from "vec3";
 
 type Point = Pick<Vec3, "x" | "y" | "z">;
 type Read = (position: Vec3) => Block | null;
@@ -88,6 +88,41 @@ function controls(read: Read, door: Vec3, dx: number, dz: number) {
   return found;
 }
 
+// The route search already knows the exact threshold and approach side.
+// Only a single adjacent button on that side can authorize a proposed step.
+export function buttonPassage(
+  read: Read,
+  from: Vec3,
+  door: Vec3,
+  permit: (p: Vec3) => boolean,
+) {
+  const { x: dx, z: dz } = door.minus(from);
+  if (
+    from.y !== door.y ||
+    Math.abs(dx) + Math.abs(dz) !== 1 ||
+    !doorState(read, door, false)
+  )
+    return;
+  const facing = read(door)?.getProperties().facing;
+  if (
+    dx
+      ? facing !== "east" && facing !== "west"
+      : facing !== "north" && facing !== "south"
+  )
+    return;
+  const devices = controls(read, door, dx, dz);
+  const device = devices[0];
+  if (
+    devices.length !== 1 ||
+    !device?.name.endsWith("_button") ||
+    !permit(door) ||
+    !permit(door.offset(0, 1, 0)) ||
+    !permit(device.position)
+  )
+    return;
+  return { door, near: from, device, dx, dz };
+}
+
 // Only consider a gate separating the actor from the requested destination.
 // No search for switches elsewhere in the room, and no ambiguous inputs.
 export function passage(read: Read, from: Vec3, target: Point) {
@@ -144,7 +179,14 @@ export async function openPassage(
 ) {
   const read: Read = (p) => bot.blockAt(p, false);
   signal.throwIfAborted();
-  const gate = passage(read, bot.entity.position, target);
+  const gate = workshop
+    ? buttonPassage(
+        read,
+        bot.entity.position.floored(),
+        new Vec3(workshop.door.x, workshop.door.y, workshop.door.z),
+        workshop.permit,
+      )
+    : passage(read, bot.entity.position, target);
   if (!gate) return false;
   const { door, near, device, dx, dz } = gate;
   const permitted = () =>

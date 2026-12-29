@@ -347,6 +347,110 @@ it("does not patrol evicted boxes among 24 locations, but can still search for f
   expect(s.storageMemory).toHaveLength(20);
 });
 
+it.each([
+  "direct",
+  "far half",
+  "iron aisle",
+  "locked",
+  "no floor",
+  "upper",
+  "still hidden",
+])(
+  "fetches food from a known double chest using a visible half (%s)",
+  async (mode) => {
+    const { s, w, c } = fixture();
+    const box = { ...home, x: 2, y: home.y + (mode === "upper" ? 1 : 0) };
+    const mate = { ...box, z: 1 };
+    s.storageMemory = [
+      {
+        dimension: c.dimension,
+        position: box,
+        mate,
+        at: Date.now(),
+        stock: { bread: 12 },
+        space: {},
+      },
+    ];
+    if (mode === "locked") s.locks = ["move_to"];
+    const half = (p: Point) =>
+      p.x === box.x && p.y === box.y && (p.z === box.z || p.z === mate.z);
+    const world = {
+      ...w,
+      baseChests: () => [box, mate],
+      chestMate: (p: Point) =>
+        half(p) ? (p.z === box.z ? mate : box) : undefined,
+      block: (p: Point) => {
+        if (half(p)) return "chest";
+        if (p.y === home.y - 1) {
+          const aisle = p.x >= 0 && p.x <= 2 && p.z >= 1 && p.z <= 2;
+          return (p.x === 0 && p.z === 0) || (mode !== "no floor" && aisle)
+            ? "iron_block"
+            : "air";
+        }
+        if (mode !== "direct" && p.x === 1 && p.z === 0 && p.y <= 71)
+          return "iron_block";
+        return "air";
+      },
+      visibleFloor: (p: Point) =>
+        half({ ...p, y: p.y - 1 }) &&
+        (mode === "direct" ||
+          (p.z === mate.z &&
+            (mode === "far half" ||
+              (mode !== "still hidden" && c.position.z >= 1)))),
+    };
+    const stores = new Stores();
+    const plan = () => {
+      stores.refresh(s, world, c);
+      return stores.fetch(c, ["bread"], 3);
+    };
+    let trip = plan();
+    if (mode === "locked" || mode === "no floor") {
+      expect(trip).toBeUndefined();
+      return;
+    }
+    if (["iron aisle", "upper", "still hidden"].includes(mode)) {
+      expect(trip?.op?.kind).toBe("move_to");
+      if (trip?.op?.kind !== "move_to") throw Error("missing approach");
+      const p = trip.op.position;
+      const feet = {
+        x: Math.floor(p.x),
+        y: Math.floor(p.y),
+        z: Math.floor(p.z),
+      };
+      expect(feet.y).toBe(home.y);
+      expect(world.block({ ...feet, y: feet.y - 1 })).toBe("iron_block");
+      expect(world.block(feet)).toBe("air");
+      expect(world.block({ ...feet, y: feet.y + 1 })).toBe("air");
+      const moved = await stores.run(
+        s,
+        world,
+        trip,
+        async () => {
+          c.position = p;
+          return { dimension: c.dimension } as PlayerBodyObservation;
+        },
+        now,
+      );
+      expect(moved).toBe(mode !== "still hidden");
+      trip = plan();
+      if (mode === "still hidden") {
+        expect(trip).toBeUndefined();
+        expect(stores.cacheAt(box, c.dimension)).toEqual({ bread: 12 });
+        return;
+      }
+      expect(stores.sameContainer(box, mate)).toBe(true);
+      expect(stores.sameContainer(box, other)).toBe(false);
+    }
+    const position = mode === "direct" ? box : mate;
+    expect(trip).toMatchObject({
+      storage: { position },
+      take: { item: "bread", count: 3 },
+      op: { kind: "open_window", target: { kind: "block", position } },
+    });
+    expect(stores.stock()).toEqual({ bread: 12 });
+  },
+);
+
 it("counts a paired chest once from either side, including after reload and split", () => {
   const { s, w, c } = fixture();
   const left = box,

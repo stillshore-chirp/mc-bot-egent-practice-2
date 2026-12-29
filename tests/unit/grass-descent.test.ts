@@ -1,6 +1,9 @@
 import { it, expect } from "vitest";
 import { leaveContestedStair } from "../../src/control/prospect.js";
-import { grassDescent } from "../../src/control/grass-descent.js";
+import { stairPick } from "../../src/control/provision.js";
+import { supportsPlayer } from "../../src/control/escape.js";
+import { roomSchema } from "../../src/control/model.js";
+import { grassDescent, treadOverlap } from "../../src/control/grass-descent.js";
 import type { Context, World } from "../../src/control/planning.js";
 import { key, type Point } from "../../src/minecraft/survey.js";
 
@@ -57,6 +60,106 @@ it("opens each tread from the side, clears return headroom and never digs the pl
   }
   expect(depths).toEqual([69, 68, 67, 66, 65]);
 });
+
+it("keeps an adequate held pick, switches for harder ores and skips unavailable tools", () => {
+  const available = (n: string) =>
+    ["stone_pickaxe", "iron_pickaxe"].includes(n);
+  expect(
+    stairPick("copper_ore", "stone_pickaxe", "iron_pickaxe", available),
+  ).toBe("iron_pickaxe");
+  expect(
+    stairPick(
+      "deepslate_emerald_ore",
+      "stone_pickaxe",
+      "stone_pickaxe",
+      available,
+    ),
+  ).toBe("iron_pickaxe");
+  expect(
+    stairPick(
+      "gold_ore",
+      "stone_pickaxe",
+      "stone_pickaxe",
+      (n) => n === "stone_pickaxe",
+    ),
+  ).toBeUndefined();
+  expect(
+    stairPick("iron_ore", "stone_pickaxe", "iron_pickaxe", () => false),
+  ).toBeUndefined();
+  expect(stairPick("stone", "stone_pickaxe", "iron_pickaxe", available)).toBe(
+    "stone_pickaxe",
+  );
+});
+
+function oreStep() {
+  const f = fixture();
+  Object.assign(f.c.position, { x: 30.5, y: 60 });
+  const at = (y: number) => ({ x: 31, y, z: 0 });
+  for (let y = 60; y <= 63; y++) f.cells.set(key({ x: 30, y, z: 0 }), "air");
+  f.cells.set(key(at(58)), "iron_ore");
+  f.cells.set(key(at(63)), "coal_ore");
+  return { ...f, at };
+}
+
+it("distinguishes touching the last ore face from standing over it at the final check", () => {
+  const { cut, cells, c, w, at } = oreStep();
+  for (const y of [60, 61, 62]) cells.set(key(at(y)), "air");
+  const ore = at(59);
+  cells.set(key(ore), "copper_ore");
+  const state = roomSchema.parse({});
+  Object.assign(c.position, { x: 30.7 });
+  expect(cut(true)).toMatchObject({ kind: "dig", p: ore });
+  expect(supportsPlayer(w, c, state, ore, treadOverlap)).toBe(false);
+  expect(supportsPlayer(w, c, state, ore)).toBe(true);
+  Object.assign(c.position, { x: 30.701 });
+  expect(cut(true)).toBeUndefined();
+  expect(supportsPlayer(w, c, state, ore, treadOverlap)).toBe(true);
+});
+
+it.each([59, 60, 61, 62])(
+  "cuts copper at y=%i, leaves the ore floor and ceiling, then continues downhill",
+  (y) => {
+    const { cut, cells, c, w, at } = oreStep();
+    cells.set(key(at(y)), "copper_ore");
+    for (const level of [61, 62, 60, 59]) {
+      expect(cut(true)).toMatchObject({
+        kind: "dig",
+        p: at(level),
+        rock: level === y ? "copper_ore" : "stone",
+      });
+      cells.set(key(at(level)), "air");
+    }
+    expect(cut(true)).toMatchObject({ kind: "walk", p: at(59), axis });
+    Object.assign(c.position, { x: 31.5, y: 59 });
+    expect(cut(true)).toMatchObject({
+      kind: "dig",
+      p: { x: 32, y: 60, z: 0 },
+      rock: "stone",
+    });
+    expect(w.block(at(58))).toBe("iron_ore");
+    expect(w.block(at(63))).toBe("coal_ore");
+  },
+);
+
+it("checks protected ore and support before the first cut", () => {
+  const { cut, cells, at } = oreStep();
+  cells.set(key(at(59)), "copper_ore");
+  expect(cut(true)).toMatchObject({ kind: "dig", p: at(61) });
+  for (const y of [58, 59])
+    expect(cut(true, (p) => key(p) === key(at(y)))).toBeUndefined();
+});
+
+it.each(["lava", "gravel", "iron_block", "copper_block"])(
+  "rejects %s in the support, cut or overhead cell",
+  (block) => {
+    for (const y of [58, 59, 63]) {
+      const { cut, cells, at } = oreStep();
+      cells.set(key(at(y)), block);
+      expect(cut(true)).toBeUndefined();
+    }
+  },
+);
+
 it("does not lower the next tread under a protected or unsafe crown", () => {
   const { cut, c, cells } = fixture();
   Object.assign(c.position, { x: 24.5, y: 66 });
