@@ -1,3 +1,4 @@
+import { canLight } from "./lighting.js";
 import { RiverTravel } from "./river.js";
 import { distance, reservedSite } from "./homestead.js";
 import {
@@ -1864,7 +1865,33 @@ export class ControlRoom {
     const c = this.world.context();
     if (this.mode !== "auto" || c.dimension !== dimension) return;
     const free = availableStock(this.data, c, this.world);
+    const feet = {
+      x: Math.floor(c.position.x),
+      y: Math.floor(c.position.y),
+      z: Math.floor(c.position.z),
+    };
+    const s = this.data;
     return {
+      canLight: (position: Point) =>
+        (free.torch ?? 0) > 4 &&
+        this.permits(
+          { kind: "equip", item: "torch", destination: "hand" },
+          dimension,
+        ) &&
+        this.permits({ kind: "place", item: "torch", position }, dimension) &&
+        feet.y === position.y &&
+        this.world.blockLight?.(feet) === 0 &&
+        !this.provisioner.recentLight(this.world, feet) &&
+        canLight(s, this.world, c, position, true) &&
+        !this.provisioner.recentLight(this.world, position),
+      lit: async (position: Point, current: () => boolean) => {
+        const active = () =>
+          current() && s === this.data && this.mode === "auto";
+        if (!active() || this.world.block(position) !== "torch") return;
+        this.provisioner.rememberTorch(position);
+        await this.provisioner.countTorch(s, this.world, c, position, active);
+        if (active() && s.expedition) this.save();
+      },
       stock: (name: string) => free[name] ?? 0,
       use: (position: Point) =>
         this.permits(

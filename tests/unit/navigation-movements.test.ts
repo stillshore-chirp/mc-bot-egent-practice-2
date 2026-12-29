@@ -792,6 +792,63 @@ describe("indoor door upkeep", () => {
     const next = () => new IndoorDoors().next(bot, allow);
     return { bot, raw, entities, pair, put, roof, next };
   }
+  it.each(["resume", "abort", "unrelated"])(
+    "keeps the original walk after a torch stop (%s)",
+    async (scenario) => {
+      const { bot, raw } = room();
+      const events = new EventEmitter();
+      Object.assign(bot, {
+        on: events.on.bind(events),
+        removeListener: events.removeListener.bind(events),
+      });
+      const goal = new pathfinder.goals.GoalBlock(8, 64, 0);
+      const controller = new AbortController();
+      let stops = 0,
+        walks = 0,
+        placements = 0;
+      Object.assign(raw.pathfinder, {
+        setGoal: (target: unknown) => {
+          expect(target).toBeNull();
+          stops++;
+        },
+        goto: async (target: unknown) => {
+          expect(target).toBe(goal);
+          if (++walks > 1) return;
+          raw.entity.position.x += 1;
+          events.emit("move");
+          events.emit("move");
+          if (scenario === "unrelated") throw Error("no path");
+          throw Object.assign(Error("pause"), { name: "GoalChanged" });
+        },
+      });
+      const promise = new IndoorDoors().travel(
+        bot,
+        goal,
+        controller.signal,
+        undefined,
+        async () => {
+          throw Error("unexpected door");
+        },
+        allow,
+        (feet) =>
+          feet.x === 1
+            ? async () => {
+                expect(events.eventNames()).toEqual([]);
+                placements++;
+                // No confirmed placement. The route still has to resume unless aborted.
+                if (scenario === "abort") controller.abort();
+              }
+            : undefined,
+      );
+      if (scenario === "resume") await promise;
+      else await expect(promise).rejects.toThrow();
+      expect(stops).toBe(1);
+      expect(placements).toBe(scenario === "unrelated" ? 0 : 1);
+      expect(walks).toBe(scenario === "resume" ? 2 : 1);
+      expect(events.eventNames()).toEqual([]);
+    },
+  );
+
   it.each([
     "feet",
     "head",

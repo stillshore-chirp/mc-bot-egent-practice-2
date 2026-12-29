@@ -15970,6 +15970,8 @@ export async function verifyOrdeal(
       "stalled-return": () => stalledReturnTrial(client, body, r, bot),
       "side-stair": () => rejoinStairTrial(client, body, r, bot),
       "yard-gate": () => yardGateTrial(client, body, r, bot),
+      "route-lighting": () =>
+        routeLightingTrial(client, body, r, bot, serverDirectory),
       "grass-contact": () => firstIronTrial(client, body, r, bot, "contact"),
       "grass-pickup": () => firstIronTrial(client, body, r, bot, "pickup"),
       "grass-tufts": () => firstIronTrial(client, body, r, bot, "tufts"),
@@ -18387,6 +18389,129 @@ async function rejoinStairTrial(
     await r.command("tp " + bot + " 0.5 70 0.5");
     await r.command("clear " + bot);
     await r.command("fill 6 199 -19 17 211 -10 air");
+  }
+}
+
+// One ordinary goal per leg. Only block light counts, independent of sky light.
+async function routeLightingTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+  serverDirectory: string,
+) {
+  const store = CompanionStore.open(":memory:");
+  const w = client.survey;
+  const line = Array.from({ length: 35 }, (_, i) => ({
+    x: i - 17,
+    y: 74,
+    z: -17,
+  }));
+  const held = () => readInventoryCount(r, bot, "torch", "#route", "fixture");
+  const arrived = async (x: number) => {
+    const p = await readServerPosition(r, bot);
+    return Math.hypot(p.x - x - 0.5, p.y - 74, p.z + 16.5) <= 0.5;
+  };
+  const snapshot = () => {
+    const torches: Point[] = [];
+    for (let x = -20; x <= 20; x++)
+      for (let z = -20; z <= -14; z++) {
+        const p = { x, y: 74, z };
+        if (w.block(p) === "torch") torches.push(p);
+      }
+    return torches;
+  };
+  try {
+    for (const cmd of [
+      "difficulty peaceful",
+      "time set 18000",
+      "fill -20 74 -20 20 77 -14 air",
+      "fill -20 73 -20 20 73 -14 stone",
+      "clear " + bot,
+      "item replace entity " + bot + " weapon.mainhand with iron_sword",
+      "give " + bot + " torch 48",
+      "tp " + bot + " -16.5 74 -16.5 -90 0",
+    ])
+      await r.command(cmd);
+    await delay(1000);
+    if (
+      !(await arrived(-17)) ||
+      (await held()) !== 48 ||
+      (await body.observe()).self.equipment.hand?.name !== "iron_sword" ||
+      snapshot().length ||
+      line.some(
+        (p) =>
+          w.block({ ...p, y: 73 }) !== "stone" ||
+          w.block(p) !== "air" ||
+          w.blockLight(p) !== 0,
+      )
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    const room = makeRoom(client, store);
+    const dimension = w.context().dimension;
+    let outward: Point[] = [];
+    for (const x of [17, -17]) {
+      checkpoint(x === 17 ? "route-out" : "route-back");
+      const result = await body.execute(
+        {
+          kind: "move_to",
+          position: { x: x + 0.5, y: 74, z: -16.5 },
+          range: 0.45,
+        },
+        undefined,
+        false,
+        { terrain: () => room.navigation(dimension), routeLighting: true },
+      );
+      checkpoint("route-" + result.status);
+      if (result.status !== "successful" || !(await arrived(x))) return false;
+      await delay(500);
+      const torches = snapshot();
+      const remaining = await held();
+      checkpoint(["route-stock", remaining, torches.length].join("-"));
+      if (
+        (await body.observe()).self.equipment.hand?.name !== "iron_sword" ||
+        torches.length < 2 ||
+        remaining !== 48 - torches.length
+      )
+        return false;
+      if (x === 17) {
+        // Avoid prescribing a placement side or an exact interval.
+        for (const [i, p] of torches.entries())
+          if (torches.slice(0, i).some((q) => Math.abs(q.x - p.x) < 8))
+            return false;
+        outward = torches;
+      } else if (JSON.stringify(torches) !== JSON.stringify(outward))
+        return false;
+      checkpoint("route-blocks");
+      const checks = [
+        ...line.map((p) => `if block ${p.x} 73 -17 stone`),
+        ...torches.map((p) => `if block ${p.x} 74 ${p.z} torch`),
+      ];
+      for (let i = 0; i < checks.length; i += 16) {
+        await r.command("scoreboard players set #route fixture 0");
+        const conditions = checks.slice(i, i + 16).join(" ");
+        await r.command(
+          `execute ${conditions} run scoreboard players set #route fixture 1`,
+        );
+        if ((await readScore(r, "#route", "fixture")) !== 1) return false;
+      }
+      // A client may receive the placement before the updated light array.
+      checkpoint("route-light");
+      await r.command("save-all flush", 30000);
+      let minimum = 15;
+      for (const p of line)
+        minimum = Math.min(minimum, await savedLight(serverDirectory, p));
+      checkpoint("route-minimum-" + String(minimum));
+      if (minimum < 1) return false;
+    }
+    checkpoint("route-lit");
+    return true;
+  } finally {
+    store.close();
+    await r.command("clear " + bot);
+    await r.command("tp " + bot + " 0.5 70 0.5");
+    await r.command("fill -20 73 -20 20 77 -14 air");
+    await r.command("time set 3000");
   }
 }
 

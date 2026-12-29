@@ -8,6 +8,8 @@ import { NavigationMovements } from "./navigation-movements.js";
 export interface TerrainPolicy {
   stock(name: string): number;
   use?(p: Vec3): boolean;
+  canLight?(p: Vec3): boolean;
+  lit?(p: Vec3, current: () => boolean): Promise<void>;
   dig(p: Vec3): boolean;
   place(p: Vec3, item: string): boolean;
   equip(item: string): boolean;

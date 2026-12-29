@@ -1,4 +1,8 @@
-import { expect, it, vi, afterEach } from "vitest";
+import { expect, it, vi, afterEach, onTestFinished } from "vitest";
+import { ControlRoom } from "../../src/control/room.js";
+import { prepare } from "../../src/control/expedition.js";
+import type { CompanionAgent } from "../../src/player/agent.js";
+import { CompanionStore } from "../../src/player/store.js";
 import type { PlayerBodyObservation } from "../../src/minecraft/player-body.js";
 import { key, type Point } from "../../src/minecraft/survey.js";
 import { roomSchema } from "../../src/control/model.js";
@@ -159,4 +163,149 @@ it("does not consume a light placement during the maintenance preview", () => {
       item: "torch",
       position: p,
     });
+});
+
+function routeFixture() {
+  const { c, w, map } = fixture();
+  const s = roomSchema.parse({});
+  const store = CompanionStore.open(":memory:");
+  onTestFinished(() => store.close());
+  const light = new Map<string, number | null>();
+  const world = {
+    ...w,
+    context: () => ({ ...c, stock: { ...c.stock } }),
+    blockLight: (q: Point) => {
+      const value = light.get(key(q));
+      return value === undefined ? 0 : value;
+    },
+  };
+  map.set(key(offset(origin, 0, -1)), "stone");
+  map.set(key(offset(p, 0, -1)), "stone");
+  const start = () => {
+    store.writeRoom(s);
+    const room = new ControlRoom(store, world, {
+      consult: vi.fn<CompanionAgent["consult"]>(),
+      status: vi.fn<CompanionAgent["status"]>(),
+    });
+    return () => {
+      const nav = room.navigation(c.dimension);
+      if (!nav) throw Error("missing navigation policy");
+      return nav;
+    };
+  };
+  const state = () => roomSchema.parse(store.readRoom());
+  return { c, s, map, w: world, light, start, state };
+}
+
+it("lights a dark route without a home and requires two known dark cells", () => {
+  const { c, map, w, light, start } = routeFixture();
+  const nav = start();
+  for (const floor of ["stone", "deepslate"]) {
+    map.set(key(offset(p, 0, -1)), floor);
+    expect(nav().canLight(p)).toBe(true);
+  }
+  for (const q of [origin, p]) {
+    for (const value of [1, null]) {
+      light.set(key(q), value);
+      expect(nav().canLight(p)).toBe(false);
+    }
+    light.delete(key(q));
+  }
+  expect(nav().canLight(p)).toBe(true);
+  c.stock.torch = 4;
+  expect(nav().canLight(p)).toBe(false);
+  c.stock.torch = 5;
+  w.visibleFloor = () => false;
+  expect(nav().canLight(p)).toBe(false);
+  w.visibleFloor = () => true;
+  map.set(key(p), "chest");
+  expect(nav().canLight(p)).toBe(false);
+});
+
+it.each(["place", "equip", "zone", "floor", "repair"] as const)(
+  "leaves a restricted route alone (%s)",
+  (restriction) => {
+    const { s, c, start } = routeFixture();
+    const { dimension } = c;
+    if (restriction === "place" || restriction === "equip")
+      s.locks = [restriction];
+    else if (restriction === "repair")
+      s.repairs.push({
+        position: offset(p, 1, 0),
+        dimension,
+        item: "stone_bricks",
+        evidence: "design",
+        at: Date.now(),
+      });
+    else {
+      const q = restriction === "floor" ? offset(p, 0, -1) : p;
+      s.zones.push({ id: 1, dimension, kind: "facility", a: q, b: q });
+    }
+    const nav = start();
+    expect(nav().canLight(p)).toBe(false);
+  },
+);
+
+it("keeps four unreserved torches in addition to a supply order", () => {
+  const { s, c, start } = routeFixture();
+  s.jobs.push({
+    id: 1,
+    dimension: c.dimension,
+    title: "supply",
+    priority: 50,
+    schedule: { when: "now" },
+    intent: { kind: "supply", item: "torch", count: 1 },
+    deadline: null,
+    goal: "",
+    status: "queued",
+    next: 0,
+    cursor: 0,
+    tries: 0,
+    phase: "",
+    approved: [],
+    cycles: 0,
+    matched: 0,
+    start: 0,
+    urgent: false,
+    triggered: false,
+    skipped: [],
+  });
+  const nav = start();
+  expect(nav().stock("torch")).toBe(4);
+  expect(nav().canLight(p)).toBe(false);
+  c.stock.torch++;
+  expect(nav().canLight(p)).toBe(true);
+});
+
+it("counts a delayed inventory update once and checks real torch coverage on the next leg", async () => {
+  vi.useFakeTimers();
+  const { s, c, map, start, state } = routeFixture();
+  c.stock.torch = 12;
+  prepare(s, c, Date.now());
+  const nav = start();
+  const policy = nav();
+  expect(policy.canLight(p)).toBe(true);
+  map.set(key(p), "torch");
+  const placed = policy.lit(p, () => true);
+  setTimeout(() => {
+    c.stock.torch--;
+  }, 200);
+  await vi.advanceTimersByTimeAsync(1200);
+  await placed;
+  expect(state().expedition).toMatchObject({ used: 1, uncertain: 0 });
+
+  // The light map stays at zero, including after walking to another cell.
+  const q = offset(p, 8, 0);
+  c.position = offset(q, -2, 0);
+  for (const at of [q, c.position])
+    map.set(key(offset(at, 0, -1)), "deepslate");
+  expect(nav().canLight(q)).toBe(false);
+  const wall = key(offset(p, 3, 0));
+  map.set(wall, "stone");
+  expect(nav().canLight(q)).toBe(true);
+  map.delete(wall);
+  expect(nav().canLight(q)).toBe(false);
+  map.delete(key(p));
+  expect(nav().canLight(q)).toBe(true);
+  expect(state().expedition?.used).toBe(1);
 });
