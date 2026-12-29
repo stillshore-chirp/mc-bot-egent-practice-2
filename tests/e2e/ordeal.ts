@@ -568,6 +568,7 @@ export async function verifyOrdeal(
         distributionTrial(client, body, r, bot, owner, false, true),
       herd: () => herdTrial(client, body, r, bot, owner),
       river: () => riverTrial(client, body, r, bot, owner),
+      "rock-kiln": () => localCharcoalTrial(client, body, r, bot, owner, true),
       "local-charcoal": () => localCharcoalTrial(client, body, r, bot, owner),
       "plank-bank": () => plankBankTrial(client, body, r, bot, owner),
       "surface-bank": () => plankBankTrial(client, body, r, bot, owner, true),

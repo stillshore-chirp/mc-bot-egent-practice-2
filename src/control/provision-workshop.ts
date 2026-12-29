@@ -19,6 +19,7 @@ import { heat, type Heat } from "./smelting.js";
 export function relaySupplies(
   {
     front,
+    v,
     c,
     s,
     stores,
@@ -157,15 +158,30 @@ export function relaySupplies(
       (front || (foundFurnace && !prospecting.returningToBase))
     )
       prospecting.resumeWorkshop(c, distantBase, liveStation.entry);
-    const install = () =>
-      (clearSpace ? cargo(liveStation, w.context()) : undefined) ??
-      fitFurnace(
-        w,
-        w.context(),
-        liveStation,
-        availableStock(s, w.context(), w),
-        denyBay,
-      );
+    const install = (): RelayWork | undefined => {
+      const ctx = w.context();
+      if (ctx.dimension !== liveStation.dimension) return;
+      const unload = clearSpace ? cargo(liveStation, ctx) : undefined;
+      if (unload) return unload;
+      const stock = availableStock(s, ctx, w);
+      const step = fitFurnace(w, ctx, liveStation, stock, denyBay);
+      if (step?.op?.kind !== "dig") return step;
+      if (s.locks.includes("place") || s.locks.includes("dig")) return;
+      const hand = v.self.equipment.hand;
+      const usable = (i: typeof hand) =>
+        !!i &&
+        i.name.endsWith("_pickaxe") &&
+        stock[i.name] &&
+        i.durability !== 0;
+      if (usable(hand)) return step;
+      const pick = v.self.inventory.find(usable);
+      if (pick)
+        return {
+          relay: liveStation,
+          phase: "前線の炉の設営準備",
+          op: { kind: "equip", item: pick.name, destination: "hand" },
+        };
+    };
     const task = install();
     if (eligible(task)) {
       stores.refresh(s, w, c, restricted);
