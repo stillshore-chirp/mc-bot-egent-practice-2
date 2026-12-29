@@ -2,7 +2,14 @@ import { oreTier } from "../minecraft/ore.js";
 import { key, type Point } from "../minecraft/survey.js";
 import { supportsPlayer } from "./escape.js";
 import { cell } from "./gallery.js";
-import { move, type Context, type Step } from "./planning.js";
+import { offset } from "./homestead.js";
+import {
+  allowed,
+  move,
+  type Context,
+  type Step,
+  type World,
+} from "./planning.js";
 import type { Action } from "./provision-action.js";
 import type { FindDrop } from "./provision-context.js";
 import {
@@ -28,13 +35,110 @@ export interface OreArrival {
   surveyed?: string;
 }
 
+const axes = ["x", "y", "z"] as const;
+
+// Inspect each cell between the eye and the near face of the ore. Sampling
+// only at fixed intervals can skip a second rock at a corner.
+function clearBehind(w: World, eye: Point, face: Point, rock: Point) {
+  const cuts = [0, 1];
+  for (const axis of axes) {
+    const a = eye[axis],
+      b = face[axis];
+    for (let n = Math.floor(Math.min(a, b)) + 1; n < Math.max(a, b); n++)
+      cuts.push((n - a) / (b - a));
+  }
+  cuts.sort((a, b) => a - b);
+  return cuts.every((t, i) => {
+    const next = cuts[i + 1];
+    if (next === undefined || t === next) return true;
+    const mid = (t + next) / 2;
+    const at = (axis: keyof Point) =>
+      Math.floor(eye[axis] + (face[axis] - eye[axis]) * mid);
+    const p = { x: at("x"), y: at("y"), z: at("z") };
+    return (
+      key(p) === key(rock) ||
+      /^(air|cave_air|void_air)$/u.test(w.block(p) ?? "")
+    );
+  });
+}
+
+function uncoverIron(
+  { w, c, s, eligible, v, threatened }: SupplyContext,
+  arrival: OreArrival,
+  ore: Point,
+): Action | undefined {
+  const pick = v.self.equipment.hand;
+  if (threatened || !pick?.durability || (harvestPicks[pick.name] ?? 0) < 2)
+    return;
+  const center = offset(ore, 0.5, 0.5, 0.5);
+  for (const axis of axes) {
+    const sign = Math.sign(
+      c.position[axis] + (axis === "y" ? 1.62 : 0) - center[axis],
+    );
+    if (!sign) continue;
+    const rock = { ...ore, [axis]: ore[axis] + sign };
+    const name = w.block(rock);
+    if (
+      !name ||
+      !/^(stone|granite|andesite|diorite|deepslate|tuff)$/u.test(name)
+    )
+      continue;
+    const face = { ...center, [axis]: center[axis] + sign * 0.5 };
+    const op = { kind: "dig", position: rock } as const;
+    const oreScreen = () => {
+      const fresh = w.context();
+      const eye = offset(fresh.position, 0, 1.62, 0);
+      if (
+        !arrival.surveyed ||
+        Date.now() >= arrival.until ||
+        fresh.dimension !== arrival.dimension ||
+        !fresh.stock[pick.name] ||
+        (eye[axis] - face[axis]) * sign <= 0 ||
+        range(eye, face) > 4.5 ||
+        w.block(ore) !== arrival.surveyed ||
+        w.block(rock) !== name ||
+        !w.visibleFloor?.(offset(rock)) ||
+        !clearBehind(w, eye, face, rock)
+      )
+        return false;
+      for (const position of [rock, ore])
+        if (
+          !allowed({ kind: "dig", position }, s, fresh.dimension) ||
+          protectedWall(s, fresh.dimension, position) ||
+          supportsPlayer(w, fresh, s, position)
+        )
+          return false;
+      for (const side of axes)
+        for (const d of [-1, 1]) {
+          const block = w.block({ ...rock, [side]: rock[side] + d });
+          if (
+            !block ||
+            /^(lava|water|bubble_column)$/u.test(block) ||
+            (side === "y" &&
+              d === 1 &&
+              /^(gravel|sand|red_sand|.*_concrete_powder|suspicious_gravel|suspicious_sand)$/u.test(
+                block,
+              ))
+          )
+            return false;
+        }
+      return true;
+    };
+    const step = {
+      phase: "鉄鉱石の手前の岩を取り除く",
+      op,
+      expectedBlock: name,
+      oreScreen,
+    };
+    if (oreScreen() && eligible(step)) return step;
+  }
+}
+
 // The last approach stopped in reach but lost the iron behind a corner.
 // Only move to a connected stand with a clear ray to that exact block.
 // A plain move consumes the arrival; it cannot queue a second detour.
-export function surveyStand(
-  { w, v, c, s, now, eligible, restricted }: SupplyContext,
-  arrival: OreArrival,
-) {
+export function surveyStand(context: SupplyContext, arrival: OreArrival) {
+  const { w, v, c, s, now, eligible, restricted } = context;
   if (
     !arrival.surveyed ||
     !w.oreVisibleFrom ||
@@ -91,7 +195,7 @@ export function surveyStand(
     },
     (name) => name === "deepslate" || name === "tuff",
   )();
-  return leg ?? fallback;
+  return leg ?? fallback ?? uncoverIron(context, arrival, p);
 }
 
 export function visibleMinerals(

@@ -1174,17 +1174,29 @@ export async function ironArrivalTrial(
   body: PlayerBody,
   r: LocalRcon,
   bot: string,
+  screen = false,
 ) {
   const store = CompanionStore.open(":memory:");
   startMineTrip(store);
-  const ore = { x: 33, y: 208, z: -15 };
+  const ore = { x: 33, y: screen ? 209 : 208, z: -15 };
+  const stone = { ...ore, x: 32 };
+  const tunnel = "25 207 -16 34 210 -14";
   const w = client.survey;
   const surveyed = () => w.ironSites().some((p) => key(p) === key(ore));
   const raw = () => readInventoryCount(r, bot, "raw_iron", "#ore", "fixture");
   try {
     for (const cmd of [
       "fill 6 207 -20 39 207 -10 stone",
-      "setblock 33 208 -15 iron_ore",
+      // A single-file heading has no side stance or view over the screen.
+      // Save its empty shape to check every wall, the floor and the ceiling.
+      ...(screen
+        ? [
+            "fill " + tunnel + " stone",
+            "fill 25 208 -15 33 209 -15 air",
+            "clone " + tunnel + " 25 190 -16",
+          ]
+        : []),
+      `setblock 33 ${ore.y} -15 iron_ore`,
       // Face west. Only the surrounding survey can see the eastern ore.
       "tp " + bot + " 10.5 208 -14.5 90 0",
       "clear " + bot,
@@ -1200,6 +1212,7 @@ export async function ironArrivalTrial(
       throw new SmokeError("WORLD_FIXTURE_FAILED");
     let arrival: Point | undefined;
     let moved = false;
+    let cleared = false;
     let mined = false;
     for (let i = 0; i < 12; i++) {
       const view = await body.observe();
@@ -1219,7 +1232,22 @@ export async function ironArrivalTrial(
         )
           throw new SmokeError("WORLD_FIXTURE_FAILED");
       } else if (!mined) {
-        if (op.kind === "move_to") {
+        if (screen) {
+          const here = cell(await readServerPosition(r, bot));
+          if (key(here) !== key(arrival)) return false;
+          if (op.kind === "dig") {
+            if (!cleared) {
+              if (
+                surveyed() ||
+                inView ||
+                key(op.position) !== key(stone) ||
+                w.block(stone) !== "stone"
+              )
+                return false;
+            } else if (!surveyed() || key(op.position) !== key(ore))
+              return false;
+          } else if (op.kind !== "look" && op.kind !== "equip") return false;
+        } else if (op.kind === "move_to") {
           if (
             key(cell(op.position)) === key(ore) ||
             Math.hypot(op.position.x - 33.5, op.position.z + 14.5) > 5
@@ -1239,18 +1267,30 @@ export async function ironArrivalTrial(
       } else if (w.context().stock.raw_iron === 1) {
         checkpoint("arrival-next-" + op.kind);
         await r.command(
-          `execute store success score #arrival fixture run execute if block 33 208 -15 air if block 32 208 -15 stone if block 32 209 -15 stone if items entity ${bot} weapon.mainhand stone_pickaxe[damage=1]`,
+          screen
+            ? `execute store success score #arrival fixture run execute if blocks ${tunnel} 25 190 -16 all if items entity ${bot} weapon.mainhand stone_pickaxe[damage=2]`
+            : `execute store success score #arrival fixture run execute if block 33 208 -15 air if block 32 208 -15 stone if block 32 209 -15 stone if items entity ${bot} weapon.mainhand stone_pickaxe[damage=1]`,
         );
         return (
           (await readScore(r, "#arrival", "fixture")) === 1 &&
           (await raw()) === 1 &&
-          !(op.kind === "dig" && key(op.position) === key(ore))
+          !(op.kind === "dig" && key(op.position) === key(ore)) &&
+          !(screen && op.kind === "dig" && key(op.position) === key(stone))
         );
       } else if (op.kind !== "collect_item" && op.kind !== "look") return false;
       const dispatch = { done: false };
       await room.supply(
         step,
         async (action, _phase, _expected, confirmDig) => {
+          if (
+            screen &&
+            ((action.kind === "move_to" && arrival) ||
+              (action.kind === "dig" &&
+                (!arrival ||
+                  mined ||
+                  key(action.position) !== key(cleared ? ore : stone))))
+          )
+            throw new SmokeError("WORLD_FIXTURE_FAILED");
           const result = await body.execute(action, undefined, false, {
             ...(confirmDig ? { confirmDig } : {}),
             terrain: () => room.navigation(view.dimension),
@@ -1271,11 +1311,15 @@ export async function ironArrivalTrial(
           throw new SmokeError("MOVE_NOT_CONFIRMED");
         arrival = cell(at);
         // Change only the sightline after the genuine successful approach.
-        // The pillar stays in place through recovery and collection.
-        await r.command("fill 32 208 -15 32 209 -15 stone");
+        await r.command(
+          screen
+            ? "setblock 32 209 -15 stone"
+            : "fill 32 208 -15 32 209 -15 stone",
+        );
         await delay(400);
         if (
           w.block(ore) !== "iron_ore" ||
+          (screen && w.block(stone) !== "stone") ||
           surveyed() ||
           (await body.observe()).perception.blocks.some(
             (b) => key(b.position) === key(ore),
@@ -1284,13 +1328,32 @@ export async function ironArrivalTrial(
           throw new SmokeError("WORLD_FIXTURE_FAILED");
         checkpoint("arrival-hidden-" + gap.toFixed(2));
       } else if (op.kind === "move_to") moved = true;
-      else if (op.kind === "dig") mined = true;
+      else if (op.kind === "dig") {
+        if (screen && !cleared) {
+          await delay(250);
+          await r.command(
+            "execute store success score #screen fixture run execute if block 32 209 -15 air if block 33 209 -15 iron_ore",
+          );
+          if (
+            (await readScore(r, "#screen", "fixture")) !== 1 ||
+            !surveyed() ||
+            (await raw()) !== 0
+          )
+            return false;
+          cleared = true;
+          checkpoint("arrival-screen-exposed");
+        } else mined = true;
+      }
       await delay(650);
     }
     return false;
   } finally {
     store.close();
     await r.command("tp " + bot + " 0.5 70 0.5");
+    if (screen) {
+      await r.command("fill 25 190 -16 34 193 -14 air");
+      await r.command("fill 25 210 -16 34 210 -14 air");
+    }
     await r.command("fill 6 207 -20 39 209 -10 air");
   }
 }
