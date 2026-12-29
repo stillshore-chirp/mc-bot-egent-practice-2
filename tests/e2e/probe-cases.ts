@@ -112,6 +112,7 @@ export const cases = [
   "recover-reserve",
   "recover-choice",
   "restocked-chest",
+  "screened-chest",
   "injured-harvest",
   "distant-crop",
   "recover-crop",

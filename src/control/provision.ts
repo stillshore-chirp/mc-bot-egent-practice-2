@@ -555,7 +555,7 @@ export class Provisioner {
     const transfer = stores.fetch(c, [request.item], request.count);
     if (
       transfer?.op?.kind === "open_window" &&
-      key(transfer.storage.position) === key(arrival.at)
+      stores.sameContainer(transfer.storage.position, arrival.at)
     )
       return transfer;
   }
