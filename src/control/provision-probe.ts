@@ -11,6 +11,7 @@ import {
   canWorkAtDepth,
   ironLandings,
   nearbyWorkface,
+  nearbyGallery,
   type Walk,
 } from "./prospect.js";
 import type { Action } from "./provision-action.js";
@@ -132,6 +133,7 @@ export function exploreRock(
     iron,
     onLevel,
     remainingIron,
+    canTransfer,
     weakened,
     fitsOre,
     free,
@@ -148,6 +150,7 @@ export function exploreRock(
     iron: (a: Action, ...via: string[]) => Action;
     onLevel: boolean | 0 | undefined;
     remainingIron: number;
+    canTransfer: boolean;
     weakened: boolean;
     fitsOre: (name: string) => boolean;
     free: Context["stock"];
@@ -333,6 +336,26 @@ export function exploreRock(
           };
       if (eligible(ready) && eligible(step))
         return iron(step, "新しい岩肌を観測");
+    }
+    if (onLevel && canTransfer && !branch && exp && distantBase && probe) {
+      const p = nearbyGallery(
+        w,
+        c,
+        exp,
+        (q) => restricted(q) || protectedWall(s, c.dimension, q),
+        now,
+      );
+      if (p) {
+        const walk: Walk = {
+          ...move(p, "前線を経由せず同じ高さの既知の坑道へ移る", 0.45),
+          survey: p,
+          returning: false,
+          gallery: true,
+          resumeFace: true,
+          restartFrom: distantBase,
+        };
+        if (eligible(walk)) return iron(walk, "別の坑道で岩面を再確認");
+      }
     }
     if (
       probe &&

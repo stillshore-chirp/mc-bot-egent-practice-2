@@ -4052,6 +4052,16 @@ export class Provisioner {
         iron,
         onLevel,
         remainingIron,
+        // A remembered junction alone cannot defer a due stock check.
+        canTransfer:
+          !!front &&
+          !afterFaceSearch &&
+          gathering &&
+          fedForWork &&
+          kit.meals >= 2 &&
+          !threatened &&
+          !breakingOff &&
+          !tight,
         weakened,
         fitsOre,
         free,
