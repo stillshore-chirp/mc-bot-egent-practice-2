@@ -439,6 +439,21 @@ export function segment(
       )
         return { kind: "dig" as const, p: lower, rock: floor, branch };
       if ((air.test(floor) || floor === "torch") && freshCut(lower)) {
+        // Returning to the top of the last step is not a fresh cut.
+        // A new cut, a horizontal advance or an iron gain releases the
+        // heading. Never suppress the ascent or a different descent.
+        const last = exp.passage;
+        const top = last?.turns?.at(-1);
+        if (
+          last &&
+          top &&
+          same(top, q) &&
+          same(last.origin, lower) &&
+          atTip(exp, last, lower) &&
+          exp.progress <= last.at &&
+          Date.now() - last.at < 900000
+        )
+          return stop("直前に引き返した下り段を避けて別の岩面を探す");
         const support = shift(lower, 0, -1, 0);
         if (
           reject(support) ||
