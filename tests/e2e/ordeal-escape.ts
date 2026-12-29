@@ -169,7 +169,7 @@ export async function lavaTrial(
       throw new SmokeError("WORLD_FIXTURE_FAILED");
     const from = new Date().toISOString();
     await r.command("setblock 10 " + String(y) + " -16 lava");
-    if (step) checkpoint("lava-pit-contact");
+    checkpoint(step ? "lava-pit-contact" : "lava-contact");
     await runtime.start();
     for (let i = 0; i < 32; i++) {
       await delay(100);
@@ -202,6 +202,7 @@ export async function lavaTrial(
           " at @s if block ~ ~ ~ air if block ~ ~-1 ~ stone run scoreboard players set #dry fixture 1",
       );
       if ((await readScore(r, "#dry", "fixture")) !== 1) continue;
+      checkpoint("lava-dry-footing");
       // Leave the spill and fire ticks active past the burn duration.
       // Cleanup water must never contribute to the survival result.
       for (let j = 0; j < 36; j++) {
@@ -229,6 +230,7 @@ export async function lavaTrial(
           throw new SmokeError("SERVER_READBACK_MISMATCH");
       }
       const survived = client.survey.context();
+      checkpoint("lava-survival-readback");
       if (
         (survived.stock.bread ?? 0) >= (before.stock.bread ?? 0) &&
         survived.health < before.health &&
@@ -249,6 +251,7 @@ export async function lavaTrial(
         );
       return (await readScore(r, "#alive", "fixture")) === 1;
     }
+    checkpoint("lava-exit-unconfirmed");
     throw new SmokeError("SERVER_READBACK_MISMATCH");
   } finally {
     await r.command("fill 10 88 -16 16 88 -16 water");
