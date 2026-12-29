@@ -2,7 +2,7 @@ import { oreTier } from "../minecraft/ore.js";
 import { key, type Point } from "../minecraft/survey.js";
 import { supportsPlayer } from "./escape.js";
 import { cell } from "./gallery.js";
-import { type Context, type Step } from "./planning.js";
+import { move, type Context, type Step } from "./planning.js";
 import type { Action } from "./provision-action.js";
 import type { FindDrop } from "./provision-context.js";
 import {
@@ -13,11 +13,86 @@ import {
   type OreOutcome,
   type SupplyContext,
 } from "./provision-context.js";
+import { surfaceRoutes } from "./prospect.js";
 import { range } from "./provision-policy.js";
 import type { leavingContestedLoss } from "./recovery.js";
 
 // Local line-of-sight check, not permission to travel to a remembered block.
 export const oreRecheckRange = 6;
+
+export interface OreArrival {
+  target: Point;
+  until: number;
+  dimension: string;
+  recheck?: string;
+  surveyed?: string;
+}
+
+// The last approach stopped in reach but lost the iron behind a corner.
+// Only move to a connected stand with a clear ray to that exact block.
+// A plain move consumes the arrival; it cannot queue a second detour.
+export function surveyStand(
+  { w, v, c, s, now, eligible, restricted }: SupplyContext,
+  arrival: OreArrival,
+) {
+  if (
+    !arrival.surveyed ||
+    !w.oreVisibleFrom ||
+    arrival.dimension !== c.dimension ||
+    now >= arrival.until ||
+    v.self.inWater ||
+    range(c.position, arrival.target) > oreRecheckRange
+  )
+    return;
+  const p = cell(arrival.target);
+  if (
+    w.block(p) !== arrival.surveyed ||
+    restricted(p) ||
+    protectedWall(s, c.dimension, p) ||
+    supportsPlayer(w, c, s, p) ||
+    !eligible({ phase: "鉄鉱石を採掘", op: { kind: "dig", position: p } })
+  )
+    return;
+  let leg: Step | undefined;
+  let fallback: Step | undefined;
+  const exposed = new Set<Point>();
+  surfaceRoutes(
+    {
+      block: (q) => {
+        const b = w.block(q);
+        return b === "cave_air" ? "air" : b;
+      },
+    },
+    c.position,
+    restricted,
+    4,
+    (q, from) => {
+      if (leg) return;
+      // Prefer a clear path over a shorter one across a hot floor.
+      if (
+        exposed.has(from) ||
+        [-1, 0, 1].some((dy) =>
+          /^(magma_block|fire|soul_fire|sweet_berry_bush|wither_rose)$/u.test(
+            w.block({ ...q, y: q.y + dy }) ?? "",
+          ),
+        )
+      )
+        exposed.add(q);
+      if (
+        range(q, p) > 3 ||
+        key({ ...q, y: q.y - 1 }) === key(p) ||
+        !w.oreVisibleFrom?.(q, p)
+      )
+        return;
+      const walk = move(q, "鉄鉱石を見直せる足場へ移動", 0.45);
+      if (!eligible(walk)) return;
+      if (exposed.has(q)) fallback ??= walk;
+      else leg = walk;
+    },
+    (name) => name === "deepslate" || name === "tuff",
+  )();
+  return leg ?? fallback;
+}
 
 export function visibleMinerals(
   {
@@ -63,9 +138,7 @@ export function visibleMinerals(
       string,
       { p: Point; name: string; dimension: string; until: number }
     >;
-    oreArrival:
-      | { target: Point; until: number; dimension: string; recheck?: string }
-      | undefined;
+    oreArrival: OreArrival | undefined;
   },
 ): Action | undefined {
   // Use current line of sight before spending another cut on plain rock.

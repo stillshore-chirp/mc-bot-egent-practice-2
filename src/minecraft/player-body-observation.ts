@@ -1333,9 +1333,19 @@ export function visibleOreFace(
   bot: Bot,
   block: { name: string; position: Vec3 },
 ) {
+  return oreFaceFrom(bot, block, bot.entity.position);
+}
+
+// A hypothetical stance can guide a walk. Digging always checks visibility
+// again from the player's real position.
+export function oreFaceFrom(
+  bot: Bot,
+  block: { name: string; position: Vec3 },
+  feet: Vec3,
+) {
   if (!oreTier(block.name)) return;
   const p = block.position;
-  const eye = bot.entity.position.offset(0, entityEyeHeight(bot.entity), 0);
+  const eye = feet.offset(0, entityEyeHeight(bot.entity), 0);
   const delta = eye.minus(oreAim(p));
   for (const face of oreFaces) {
     if (delta.dot(face) <= 0.5) continue;

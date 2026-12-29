@@ -29,7 +29,12 @@ import {
   deliverOre,
 } from "./provision-furnace.js";
 import { unloadCargo, expeditionStorage } from "./provision-storage.js";
-import { oreRecheckRange, visibleMinerals } from "./provision-ore.js";
+import {
+  type OreArrival,
+  oreRecheckRange,
+  surveyStand,
+  visibleMinerals,
+} from "./provision-ore.js";
 import { relaySupplies } from "./provision-workshop.js";
 import {
   soilSearch,
@@ -372,9 +377,7 @@ export class Provisioner {
     string,
     { p: Point; name: string; dimension: string; until: number }
   >();
-  private oreArrival:
-    | { target: Point; until: number; dimension: string; recheck?: string }
-    | undefined;
+  private oreArrival: OreArrival | undefined;
   private fieldCheck = 0;
   private breachCheck = 0;
   private lightCheck = 0;
@@ -3676,6 +3679,20 @@ export class Provisioner {
           if (eligible(mine)) return iron(mine, "鉱石の採掘");
         }
       }
+      const arrival = this.oreArrival;
+      if (
+        !ore &&
+        !breakingOff &&
+        canCarryIron &&
+        hasPick &&
+        (!raw || !enough) &&
+        arrival?.surveyed &&
+        fitsOre(arrival.surveyed) &&
+        !nearby.some((p) => key(p) === key(cell(arrival.target)))
+      ) {
+        const stand = surveyStand(context, arrival);
+        if (stand) return iron(stand, "接近後の鉄鉱石を再確認");
+      }
       const exploreRockAction = exploreRock(context, {
         ore,
         canProbe,
@@ -4911,12 +4928,17 @@ export class Provisioner {
             }
           : op.position,
         ...(a.oreSight === "camera" ? { recheck: a.expectedBlock } : {}),
+        ...(a.oreSight === "survey" && !a.veinTarget
+          ? { surveyed: a.expectedBlock }
+          : {}),
         until: Date.now() + 15000,
         dimension: before.dimension,
       };
     }
-    if (this.oreArrival && (op.kind === "look" || op.kind === "dig"))
+    if (this.oreArrival && (op.kind === "look" || op.kind === "dig")) {
       delete this.oreArrival.recheck;
+      delete this.oreArrival.surveyed;
+    }
     if (
       this.oreArrival &&
       (!ok ||
