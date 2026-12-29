@@ -1,3 +1,4 @@
+import { oreTier } from "../minecraft/ore.js";
 import type { Point } from "../minecraft/survey.js";
 import { cell, type Branch } from "./gallery.js";
 import { offset, distance } from "./homestead.js";
@@ -7,6 +8,11 @@ const earth = /^(grass_block|dirt|coarse_dirt|podzol)$/u;
 const natural = /^(stone|andesite|diorite|granite|tuff|deepslate)$/u;
 const tuft = /^(short_grass|tall_grass|fern|large_fern)$/u;
 const air = /^(air|cave_air)$/u;
+
+// A 0.6-wide player stopped against a full block has its centre
+// exactly 0.8 from the adjacent cell centre. Touching that face still
+// leaves the entire footprint on the current tread.
+export const treadOverlap = 0.8 - 1e-7;
 
 // Choose the heading on the surface, never by looking for buried ore.
 // Only advance a stair after seeing the new floor and three clear cells above the upper floor.
@@ -21,7 +27,12 @@ export function grassDescent(
   const q = cell(c.position);
   const block = (p: Point) => w.block(p) ?? "";
   const passable = (p: Point) => air.test(block(p)) || tuft.test(block(p));
-  const ground = (p: Point) => earth.test(block(p)) || natural.test(block(p));
+  // A seam can be a sound support without being the next block to cut.
+  // Tool and capacity checks apply only to the actual target.
+  const ground = (p: Point) => {
+    const name = block(p);
+    return earth.test(name) || natural.test(name) || oreTier(name) > 0;
+  };
   if (
     reject(q) ||
     !ground(offset(q, 0, -1)) ||
@@ -118,14 +129,10 @@ export function grassDescent(
         continue;
     } else if (clearance.some((p) => tuft.test(block(p)))) continue;
     if (!target) return { kind: "walk" as const, axis, p: tread };
-    // A 0.6-wide player stopped against a full block has its centre
-    // exactly 0.8 from the adjacent cell centre. Touching that face still
-    // leaves the entire footprint on the current tread.
-    const overlap = 0.8 - 1e-7;
     if (
       target.y < q.y &&
-      Math.abs(c.position.x - target.x - 0.5) < overlap &&
-      Math.abs(c.position.z - target.z - 0.5) < overlap
+      Math.abs(c.position.x - target.x - 0.5) < treadOverlap &&
+      Math.abs(c.position.z - target.z - 0.5) < treadOverlap
     )
       continue;
     return { kind: "dig" as const, axis, p: target, rock: block(target) };
