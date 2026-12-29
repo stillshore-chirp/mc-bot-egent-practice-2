@@ -6,6 +6,7 @@ import { cell, segment } from "../../src/control/gallery.js";
 import {
   ironLandings,
   Prospect,
+  type Walk,
   surfaceRoutes,
 } from "../../src/control/prospect.js";
 import { setTimeout as delay } from "node:timers/promises";
@@ -832,7 +833,7 @@ export async function restedDescent(
     z: 12 + i,
   }));
   const trip = new Prospect();
-  const walk = async (step: ReturnType<Prospect["plan"]>) => {
+  const walk = async (step: Walk | undefined) => {
     if (!step || step.op?.kind !== "move_to")
       throw new SmokeError("WORLD_FIXTURE_FAILED");
     const result = await body.execute(step.op);

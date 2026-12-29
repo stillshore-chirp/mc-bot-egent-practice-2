@@ -1,3 +1,4 @@
+import { initial } from "../../src/control/outcomes.js";
 import { cell } from "../../src/control/gallery.js";
 import { setTimeout as delay } from "node:timers/promises";
 import { key } from "../../src/minecraft/survey.js";
@@ -320,6 +321,7 @@ export async function resumeOutsideTrial(
   body: PlayerBody,
   r: LocalRcon,
   bot: string,
+  mine = false,
 ) {
   const store = CompanionStore.open(":memory:");
   const home = { x: 0, y: 208, z: 5 };
@@ -327,7 +329,18 @@ export async function resumeOutsideTrial(
   store.writeRoom(
     roomSchema.parse({
       // Isolate route selection from the independent lighting survey.
-      locks: ["place"],
+      locks: mine ? [] : ["place"],
+      ...(mine
+        ? {
+            experience: {
+              ...initial(dimension, Date.now()),
+              alarm: "無収穫の調査が継続",
+            },
+          }
+        : {}),
+      prospect: mine
+        ? Array.from({ length: 12 }, (_, i) => ({ x: 21 + i, y: 208, z: -8 }))
+        : [],
       landmarks: { home },
       storageMemory: [
         { dimension, position: home, at: Date.now(), stock: {}, space: {} },
@@ -338,7 +351,7 @@ export async function resumeOutsideTrial(
     for (const cmd of [
       "time set 3000",
       "difficulty peaceful",
-      "fill -34 207 -35 34 207 -2 grass_block",
+      ...(mine ? [] : ["fill -34 207 -35 34 207 -2 grass_block"]),
       "fill -3 207 -1 3 207 6 iron_block",
       "fill -3 207 0 3 211 6 iron_block hollow",
       "setblock 0 208 0 iron_door[half=lower,facing=south,hinge=left]",
@@ -361,6 +374,19 @@ export async function resumeOutsideTrial(
       ].map((item) => "give " + bot + " " + item),
     ])
       await r.command(cmd);
+    if (mine) {
+      for (let i = 2; i <= 19; i++) {
+        const y = 209 - i;
+        await r.command(`fill -1 ${y - 3} ${-i} 1 ${y - 1} ${-i} stone`);
+        if ((i - 1) % 6 === 0) await r.command(`setblock 0 ${y} ${-i} torch`);
+      }
+      await r.command("fill -2 185 -25 2 194 -20 stone");
+      await r.command("tp " + bot + " 0.5 208 3.5 180 0");
+      await r.command(
+        "item replace entity " + bot + " weapon.mainhand with iron_pickaxe",
+      );
+      await r.command("setblock 0 210 3 sea_lantern");
+    }
     await delay(700);
     const room = makeRoom(client, store);
     type Work = Parameters<ControlRoom["supply"]>[0];
@@ -388,6 +414,115 @@ export async function resumeOutsideTrial(
       if (!result.moved) throw new SmokeError("MOVE_NOT_CONFIRMED");
       return cell(await readServerPosition(r, bot));
     };
+    if (mine) {
+      const visits = () => roomSchema.parse(store.readRoom()).prospect;
+      const before = visits().length;
+      for (const cross of [false, true]) {
+        const step = await next();
+        checkpoint(
+          "mine-exit-" +
+            (step?.workshopDoor
+              ? step.workshopDoor.cross
+                ? "cross"
+                : "approach"
+              : (step?.op?.kind ?? "none")),
+        );
+        if (step?.workshopDoor?.cross !== cross || "survey" in step)
+          return false;
+        const at = await walk(step);
+        checkpoint(
+          "mine-exit-cell-" +
+            key(at).replaceAll(",", "-") +
+            "-visits-" +
+            String(visits().length - before),
+        );
+        if (
+          at.x !== 0 ||
+          at.z !== (cross ? -1 : 1) ||
+          visits().length !== before
+        )
+          return false;
+        await delay(500);
+      }
+      const down = await next();
+      checkpoint(
+        "mine-exit-plan-" +
+          (down?.survey ? String(down.survey.y) : (down?.op?.kind ?? "none")),
+      );
+      if (
+        !down ||
+        !("stairSteps" in down) ||
+        down.returning ||
+        down.survey.y !== 190
+      )
+        return false;
+      const at = await walk(down);
+      checkpoint("mine-exit-depth-" + String(at.y));
+      if (
+        at.y !== 190 ||
+        at.z !== -19 ||
+        visits().length !== before + 1 ||
+        visits().at(-1)?.y !== 190
+      )
+        return false;
+      await delay(550);
+      let cut = await next();
+      if (cut?.op?.kind === "equip") {
+        checkpoint("mine-exit-equip");
+        await room.supply(
+          cut,
+          async (op) =>
+            (await body.execute(op)).status === "successful"
+              ? body.observe()
+              : null,
+          () => true,
+        );
+        await delay(550);
+        cut = await next();
+      }
+      checkpoint("mine-exit-cut-" + (cut?.op?.kind ?? "none"));
+      if (cut?.op?.kind !== "dig") {
+        checkpoint(
+          "mine-exit-stop-" +
+            (cut?.returning ? "return" : cut?.survey ? "survey" : "other"),
+        );
+        return false;
+      }
+      const p = cut.op.position;
+      if (p.z !== -20 || client.survey.block(p) !== "stone") return false;
+      const evidence = { dug: false };
+      await room.supply(
+        cut,
+        async (op, _phase, _expected, confirmDig) => {
+          const result = await body.execute(
+            op,
+            undefined,
+            false,
+            confirmDig ? { confirmDig } : undefined,
+          );
+          if (result.status !== "successful") return null;
+          if (op.kind === "dig" && key(op.position) === key(p))
+            evidence.dug = true;
+          return body.observe();
+        },
+        () => true,
+      );
+      await delay(550);
+      await r.command(
+        `execute store success score #mine fixture run execute if block ${p.x} ${p.y} ${p.z} air if block 0 208 0 iron_door if block -1 209 -1 stone_button if block 1 209 1 stone_button`,
+      );
+      const intact = await readScore(r, "#mine", "fixture");
+      const follow = await next();
+      checkpoint(
+        "mine-exit-" +
+          (evidence.dug ? "dug" : "missed") +
+          "-" +
+          String(intact) +
+          "-" +
+          (follow?.op?.kind ?? "none"),
+      );
+      return evidence.dug && intact === 1 && !!follow?.op && !follow.returning;
+    }
     // Initialize a real prospect, then exercise a completed return through
     // the travel executor. No further destinations are supplied by the test.
     const start = await next();
@@ -504,6 +639,7 @@ export async function resumeOutsideTrial(
     store.close();
     await r.command("clear " + bot);
     await r.command("tp " + bot + " 0.5 70 0.5");
+    if (mine) await r.command("fill -2 185 -25 2 208 -2 air");
     await r.command("fill -34 207 -35 34 211 6 air");
   }
 }

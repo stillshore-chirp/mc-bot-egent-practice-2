@@ -447,6 +447,7 @@ export async function verifyOrdeal(
       yard: () => yardTrial(client, body, r, bot),
       raised: () => raisedTrial(client, body, r, bot),
       "raised-yard": () => raisedTrial(client, body, r, bot, true, true),
+      "mine-exit": () => resumeOutsideTrial(client, body, r, bot, true),
       "resume-outside": () => resumeOutsideTrial(client, body, r, bot),
       "survey-door": () => surveyDoorTrial(client, body, r, bot),
       "raised-button": () => raisedTrial(client, body, r, bot, false, true),
