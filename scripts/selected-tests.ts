@@ -8,6 +8,20 @@ const evidence = "tests/unit/behavior-proof.test.ts";
 const shared =
   /^src\/(?:app|config|domain|runtime|player\/(?:runtime|store|inference-budget)|control\/(?:room|model|provision|decision|planning)|minecraft\/(?:player-body|mineflayer-client))\b|(?:auth|permission|safety|secret|security|stop-command)/u;
 
+// Only reviewed candidate builders are local. A new provision file, the
+// coordinator, shared policy, context and decision writes remain broad.
+const candidateBuilder =
+  /^src\/control\/provision-(?:equipment|escape|food|furnace|materials|ore|pickup|probe|recovery|repair|return|storage|timber|workshop)\.ts$/u;
+function requiresFullRun(file: string) {
+  if (candidateBuilder.test(file)) return false;
+  return (
+    shared.test(file) ||
+    file === "src/minecraft/body-action.ts" ||
+    file === "src/player/upkeep-observation.ts" ||
+    file === "scripts/selected-tests.ts"
+  );
+}
+
 export function changes(base?: string) {
   const git = (...args: string[]) =>
     execFileSync("git", args, {
@@ -51,13 +65,21 @@ export function selectTests(paths: string[], all = false) {
   );
   if (
     !sources.length ||
-    sources.some((f) => !files.has(f) || shared.test(f) || !f.endsWith(".ts"))
+    sources.some(
+      (f) => !files.has(f) || requiresFullRun(f) || !f.endsWith(".ts"),
+    )
   )
     return full("shared, deleted or unknown input");
   const affected = new Set(sources);
   // Markdown is not an import. Mixed code and guide edits must still check
   // the shared diagram, its destinations and the default access matrix.
-  if (paths.includes("README.md") || paths.includes("docs/architecture.md"))
+  if (
+    paths.some((path) =>
+      ["README.md", "docs/architecture.md", "docs/player-body.md"].includes(
+        path,
+      ),
+    )
+  )
     affected.add("tests/unit/architecture-docs.test.ts");
   if (paths.includes("docs/architecture.md"))
     affected.add("tests/unit/companion-dashboard.test.ts");
@@ -106,16 +128,28 @@ export function selectTests(paths: string[], all = false) {
   }
   for (const path of affected)
     for (const user of consumers.get(path) ?? []) affected.add(user);
-  const selected = tests.filter(
+  const dashboard = sources.some((p) => p.startsWith("src/dashboard/"));
+  const field = sources.some((p) => /^src\/(control|minecraft)\//u.test(p));
+  const provision = sources.some((p) => candidateBuilder.test(p));
+  const upkeep = sources.some((p) =>
+    /^src\/player\/(?:meal-upkeep|equipment-search|escape-policy)\.ts$/u.test(
+      p,
+    ),
+  );
+  const required = tests.filter(
     (f) =>
-      affected.has(f) ||
-      (sources.some((p) => p.startsWith("src/dashboard/")) &&
-        f.includes("dashboard")) ||
-      (sources.some((p) => /^src\/(control|minecraft)\//u.test(p)) &&
+      (dashboard && f.includes("dashboard")) ||
+      (field &&
         /\/(?:control-room(?:-[^/]+)?|homestead|player-body|continuous-play)\.test/u.test(
+          f,
+        )) ||
+      ((upkeep || provision) &&
+        /\/(?:runtime-(?:upkeep|recovery|(?:danger|gear|meal)-interruption)|field-defense|provision-policy)\.test/u.test(
           f,
         )),
   );
+  const keep = new Set(required);
+  const selected = tests.filter((f) => affected.has(f) || keep.has(f));
   // Every input must have a route to a test; a covered sibling is insufficient.
   const covered = new Set(selected);
   const deps = new Map<string, string[]>();
@@ -133,6 +167,8 @@ export function selectTests(paths: string[], all = false) {
     return full("no proven test coverage");
   return {
     tests: selected,
+    required,
+    excluded: tests.length - selected.length,
     inputs: [...covered].sort(),
     reason: "dependency and regression",
     full: false,

@@ -107,3 +107,90 @@ it("keeps split room regressions for production edits and isolates individual te
     expect(plan.tests).toEqual(expect.arrayContaining(room));
   }
 });
+
+it("keeps risk and mixed inputs broad even alongside a candidate builder", () => {
+  for (const input of [
+    "src/control/provision.ts",
+    "src/control/provision-policy.ts",
+    "src/control/provision-needs.ts",
+    "src/control/provision-context.ts",
+    "src/control/provision-selection.ts",
+    "src/player/upkeep-observation.ts",
+    "src/minecraft/body-action.ts",
+    "src/player/stop-command.ts",
+    "src/player/runtime.ts",
+    "src/control/provision-unknown.ts",
+    "scripts/selected-tests.ts",
+  ]) {
+    expect(
+      selectTests(["src/control/provision-ore.ts", input]).full,
+      input,
+    ).toBe(true);
+  }
+});
+
+it("keeps competition checks alongside all import consumers of local decisions", () => {
+  const size = selectTests([], true).tests.length;
+  for (const input of [
+    "src/control/provision-ore.ts",
+    "src/control/provision-food.ts",
+    "src/player/meal-upkeep.ts",
+    "src/player/escape-policy.ts",
+    "src/player/equipment-search.ts",
+  ]) {
+    const result = selectTests([input]);
+    if (result.full || !("required" in result)) throw new Error(input);
+    expect(result.excluded).toBe(size - result.tests.length);
+    expect(result.excluded).toBeGreaterThan(0);
+    expect(result.required).toEqual(
+      expect.arrayContaining(
+        [
+          "field-defense",
+          "runtime-upkeep",
+          "runtime-gear-interruption",
+          "runtime-danger-interruption",
+          "runtime-meal-interruption",
+          "provision-policy",
+        ].map((n) => "tests/unit/" + n + ".test.ts"),
+      ),
+    );
+    expect(result.tests).toEqual(expect.arrayContaining(result.required));
+    expect(result.inputs).toContain(input);
+    if (input.startsWith("src/control/"))
+      expect(result.tests).toEqual(
+        expect.arrayContaining(
+          globSync("tests/unit/control-room{,-*}.test.ts"),
+        ),
+      );
+  }
+});
+
+it("retains the original body suite and the document checks on a mixed edit", () => {
+  const plan = selectTests([
+    "src/minecraft/body-pickup.ts",
+    "docs/player-body.md",
+  ]);
+  expect(plan.full).toBe(false);
+  expect(plan.tests).toContain("tests/unit/player-body.test.ts");
+  expect(plan.tests).toContain("tests/unit/architecture-docs.test.ts");
+  expect(plan).toHaveProperty(
+    "inputs",
+    expect.arrayContaining([
+      "src/minecraft/body-action.ts",
+      "src/minecraft/player-body.ts",
+    ]),
+  );
+});
+
+it("includes inspected candidate builders in the isolated policy test cache", () => {
+  const plan = selectTests(["tests/unit/provision-policy.test.ts"]);
+  expect(plan.tests).toEqual(["tests/unit/provision-policy.test.ts"]);
+  expect(plan).toHaveProperty(
+    "inputs",
+    expect.arrayContaining([
+      "src/control/provision-ore.ts",
+      "src/control/provision-food.ts",
+      "src/control/provision-recovery.ts",
+    ]),
+  );
+});
