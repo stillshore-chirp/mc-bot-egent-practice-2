@@ -16205,6 +16205,7 @@ export async function verifyOrdeal(
       yard: () => yardTrial(client, body, r, bot),
       raised: () => raisedTrial(client, body, r, bot),
       "raised-yard": () => raisedTrial(client, body, r, bot, true, true),
+      "resume-outside": () => resumeOutsideTrial(client, body, r, bot),
       "survey-door": () => surveyDoorTrial(client, body, r, bot),
       "raised-button": () => raisedTrial(client, body, r, bot, false, true),
       "lower-window": () => lowerWindowTrial(client, body, r, bot),
@@ -17578,6 +17579,199 @@ async function sandTripTrial(
 
 // A long return can be selected before the entrance loads. The ordinary
 // move ends within the chest radius while still outside the button wall.
+async function resumeOutsideTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+) {
+  const store = CompanionStore.open(":memory:");
+  const home = { x: 0, y: 208, z: 5 };
+  const dimension = "overworld";
+  store.writeRoom(
+    roomSchema.parse({
+      // Isolate route selection from the independent lighting survey.
+      locks: ["place"],
+      landmarks: { home },
+      storageMemory: [
+        { dimension, position: home, at: Date.now(), stock: {}, space: {} },
+      ],
+    }),
+  );
+  try {
+    for (const cmd of [
+      "time set 3000",
+      "difficulty peaceful",
+      "fill -34 207 -35 34 207 -2 grass_block",
+      "fill -3 207 -1 3 207 6 iron_block",
+      "fill -3 207 0 3 211 6 iron_block hollow",
+      "setblock 0 208 0 iron_door[half=lower,facing=south,hinge=left]",
+      "setblock 0 209 0 iron_door[half=upper,facing=south,hinge=left]",
+      "setblock -1 209 -1 stone_button[face=wall,facing=north]",
+      "setblock 1 209 1 stone_button[face=wall,facing=south]",
+      "setblock 0 208 5 chest",
+      "tp " + bot + " 0.5 208 -6.5 0 0",
+      "clear " + bot,
+      ...[
+        "iron_pickaxe",
+        "iron_sword",
+        "iron_shovel",
+        "iron_axe",
+        "iron_hoe",
+        "bread 12",
+        "torch 48",
+        "stick 8",
+        "stone_pickaxe 2",
+      ].map((item) => "give " + bot + " " + item),
+    ])
+      await r.command(cmd);
+    await delay(700);
+    const room = makeRoom(client, store);
+    type Work = Parameters<ControlRoom["supply"]>[0];
+    const next = async () => room.provision(await body.observe(), () => false);
+    const walk = async (step: Work) => {
+      const result = { moved: false };
+      await room.supply(
+        step,
+        async (op) => {
+          if (op.kind !== "move_to") return null;
+          const res = await body.execute(op, undefined, false, {
+            terrain: () => room.navigation(dimension),
+            ...(step.workshopDoor ? { workshopDoor: step.workshopDoor } : {}),
+            securePassage: (position) =>
+              room.permits(
+                { kind: "use", target: { kind: "block", position } },
+                dimension,
+              ),
+          });
+          result.moved = res.status === "successful";
+          return result.moved ? body.observe() : null;
+        },
+        () => true,
+      );
+      if (!result.moved) throw new SmokeError("MOVE_NOT_CONFIRMED");
+      return cell(await readServerPosition(r, bot));
+    };
+    // Initialize a real prospect, then exercise a completed return through
+    // the travel executor. No further destinations are supplied by the test.
+    const start = await next();
+    checkpoint("resume-start-" + (start?.op?.kind ?? "none"));
+    if (
+      !start ||
+      !("survey" in start) ||
+      !("returning" in start) ||
+      start.returning
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    const arrived = await walk({
+      phase: "return",
+      survey: home,
+      returning: true,
+      op: {
+        kind: "move_to",
+        position: { x: 0.5, y: 208, z: 3.5 },
+        range: 0.45,
+      },
+    });
+    if (arrived.z !== 3) throw new SmokeError("WORLD_FIXTURE_FAILED");
+    const back = Date.now();
+    const visits = () => roomSchema.parse(store.readRoom()).prospect.length;
+    const count = visits();
+    await delay(1500);
+    const early = await next();
+    checkpoint("resume-early-" + (early?.op?.kind ?? "none"));
+    if (early?.op) return false;
+    await delay(20100);
+    for (const cross of [false, true]) {
+      const step = await next();
+      checkpoint(
+        "resume-" +
+          (step?.workshopDoor
+            ? step.workshopDoor.cross
+              ? "cross"
+              : "approach"
+            : (step?.op?.kind ?? "none")),
+      );
+      if (step?.workshopDoor?.cross !== cross || "survey" in step) return false;
+      const actual = await walk(step);
+      checkpoint(
+        "resume-position-" +
+          key(actual).replaceAll(",", "-") +
+          "-visits-" +
+          String(visits() - count),
+      );
+      if (actual.x !== 0 || actual.z !== (cross ? -1 : 1) || visits() !== count)
+        return false;
+      await delay(500);
+    }
+    const retry = await next();
+    checkpoint(
+      "resume-retry-" +
+        (retry?.op?.kind ?? "none") +
+        (retry && "restartFrom" in retry
+          ? "-restart"
+          : retry?.inspection
+            ? "-inspect"
+            : retry?.workshopDoor
+              ? "-door"
+              : "-other"),
+    );
+    if (
+      !retry ||
+      !("restartFrom" in retry) ||
+      !("survey" in retry) ||
+      retry.op?.kind !== "move_to" ||
+      retry.op.position.z >= -1
+    )
+      return false;
+    const target = cell(retry.op.position);
+    const actual = await walk(retry);
+    const elapsed = Date.now() - back;
+    checkpoint("resume-arrived-" + String(Math.round(elapsed / 1000)));
+    if (
+      elapsed >= 180000 ||
+      Math.hypot(
+        actual.x - target.x,
+        actual.y - target.y,
+        actual.z - target.z,
+      ) > retry.op.range ||
+      !roomSchema
+        .parse(store.readRoom())
+        .prospect.some((p) => key(p) === key(target))
+    )
+      return false;
+    await delay(650);
+    const follow = await next();
+    checkpoint(
+      "resume-follow-" +
+        (follow?.workshopDoor
+          ? "door"
+          : follow && "returning" in follow
+            ? follow.returning
+              ? "return"
+              : "survey"
+            : (follow?.op?.kind ?? "none")),
+    );
+    await r.command(
+      "execute store success score #restart fixture run execute if block 0 208 0 iron_door[open=false] if block -1 209 -1 stone_button if block 1 209 1 stone_button",
+    );
+    const intact = await readScore(r, "#restart", "fixture");
+    checkpoint("resume-door-" + String(intact));
+    return (
+      follow?.op?.kind === "move_to" &&
+      "returning" in follow &&
+      !follow.returning &&
+      !follow.workshopDoor &&
+      intact === 1
+    );
+  } finally {
+    store.close();
+    await r.command("clear " + bot);
+    await r.command("tp " + bot + " 0.5 70 0.5");
+    await r.command("fill -34 207 -35 34 211 6 air");
+  }
+}
+
 async function surveyDoorTrial(
   client: MineflayerClient,
   body: PlayerBody,

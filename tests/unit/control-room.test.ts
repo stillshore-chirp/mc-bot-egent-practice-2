@@ -13758,6 +13758,122 @@ it("continues a survey return across the entrance even if the outside wall is wi
   }
 });
 
+it.each(["open route", "locked", "missing button", "no landing", "outside"])(
+  "restarts an iron survey during a raised workshop pause (%s)",
+  async (mode) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const { world, blocks, state, agent, store, operator } = setup();
+      const home = { x: 0, y: 70, z: 5 };
+      const visited = { x: 26, y: 64, z: -8 };
+      const put = (x: number, y: number, z: number, name: string) =>
+        blocks.set(key({ x, y, z }), name);
+      for (let x = -3; x <= 3; x++)
+        for (let z = -1; z <= 6; z++) {
+          put(x, 69, z, "oak_planks");
+          if (z >= 0 && (z === 0 || z === 6 || Math.abs(x) === 3))
+            for (const y of [70, 71]) put(x, y, z, "oak_planks");
+        }
+      put(0, 70, 5, "chest");
+      put(0, 70, 0, "iron_door");
+      put(0, 71, 0, "iron_door");
+      put(-1, 71, -1, "stone_button");
+      put(1, 71, 1, "stone_button");
+      for (let z = -2; z >= -7; z--) put(0, 70 + z, z, "oak_planks");
+      if (mode !== "no landing")
+        for (let z = -8; z >= -32; z--) put(0, 63, z, "grass_block");
+      const c = world.context();
+      Object.assign(c.stock, {
+        stone_pickaxe: 2,
+        stone_sword: 1,
+        bread: 8,
+        torch: 12,
+        stick: 8,
+      });
+      store.writeRoom({ ...state(), landmarks: { home } });
+      const room = new ControlRoom(
+        store,
+        { ...world, context: () => c, safeApproach: () => true },
+        agent,
+      );
+      const walk = (a: Parameters<ControlRoom["supply"]>[0]) =>
+        room.supply(
+          a,
+          async (op) => {
+            if (op.kind !== "move_to") throw Error("expected a walk");
+            c.position = op.position;
+            return view;
+          },
+          () => true,
+        );
+      const next = () => room.provision(view, () => false);
+      // Establish a real visit and return on the same prospect clock.
+      await walk({
+        phase: "survey",
+        survey: visited,
+        restartFrom: home,
+        returning: false,
+        op: { kind: "move_to", position: visited, range: 1.5 },
+      });
+      await walk({
+        phase: "return",
+        survey: home,
+        returning: true,
+        op: {
+          kind: "move_to",
+          position: { x: 0.5, y: 70, z: 1.5 },
+          range: 0.65,
+        },
+      });
+      if (mode === "locked") {
+        await room.command(
+          {
+            command: { op: "mode", mode: "auto", locks: ["use"] },
+            request: randomUUID(),
+            dimension: c.dimension,
+          },
+          operator,
+        );
+        expect(state().locks).toContain("use");
+      }
+      if (mode === "missing button") blocks.delete(key({ x: 1, y: 71, z: 1 }));
+      if (mode === "outside") c.position = { x: 0.5, y: 70, z: -0.5 };
+      expect(state().prospect).toEqual([visited]);
+      vi.advanceTimersByTime(1000);
+      expect(next()?.op).toBeUndefined();
+      vi.advanceTimersByTime(20000);
+      if (mode !== "open route" && mode !== "outside") {
+        expect(next()?.op).toBeUndefined();
+        return;
+      }
+      if (mode === "open route") {
+        const exit = next();
+        expect(exit).toMatchObject({
+          workshopDoor: { cross: true },
+          op: { kind: "move_to", position: { x: 0.5, y: 70, z: -0.5 } },
+        });
+        if (!exit) throw Error("missing exit");
+        await walk(exit);
+        expect(state().prospect).toEqual([visited]);
+      }
+      const fresh = next();
+      expect(fresh).toMatchObject({
+        restartFrom: home,
+        returning: false,
+        survey: { x: 0, y: 64 },
+      });
+      if (!fresh || !("survey" in fresh) || fresh.op?.kind !== "move_to")
+        throw Error("missing survey");
+      expect(fresh.op.position.z).toBeLessThan(-7);
+      expect(state().prospect).toEqual([visited]);
+      await walk(fresh);
+      expect(state().prospect).toEqual([visited, fresh.survey]);
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
+
 it("approaches the controlled workshop from below, crosses and leaves without bypassing a lock", () => {
   const { world, blocks, state, agent, store } = setup();
   const s = state();
