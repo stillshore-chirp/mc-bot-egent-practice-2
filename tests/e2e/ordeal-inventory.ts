@@ -15,6 +15,187 @@ import {
 } from "./server-checks.js";
 import { type Create, checkpoint, makeRoom } from "./ordeal-shared.js";
 
+// The relay is still in service, but the player is already at the surface.
+// Inspect the chest during setup, then let the room choose every operation.
+export async function homeUnloadTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+) {
+  const store = CompanionStore.open(":memory:");
+  const home = { x: 0, y: 208, z: 5 };
+  const work = { x: 0, y: 184, z: 0 };
+  const dimension = "overworld";
+  const count = (item: string) =>
+    readInventoryCount(r, bot, item, "#held", "fixture");
+  const used = async () =>
+    (await body.observe()).self.inventory.filter(
+      (i) => i.slot >= 9 && i.slot < 45,
+    ).length;
+  const dispatch: Execute = async (op) => {
+    const result = await body.execute(op);
+    if (result.status !== "successful")
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    return body.observe();
+  };
+  try {
+    for (const cmd of [
+      "difficulty peaceful",
+      "time set 3000",
+      "fill -6 207 -5 6 207 7 stone",
+      "setblock 0 208 5 chest",
+      "fill -2 183 -1 2 183 1 stone",
+      "setblock 0 184 -1 chest",
+      "setblock 0 184 1 crafting_table",
+      "tp " + bot + " 0.5 208 2.5 0 18",
+      "clear " + bot,
+      ...[
+        "armor.head with iron_helmet",
+        "armor.chest with iron_chestplate",
+        "armor.legs with iron_leggings",
+        "armor.feet with iron_boots",
+        "weapon.offhand with shield",
+        "weapon.mainhand with iron_pickaxe",
+      ].map((slot) => `item replace entity ${bot} ${slot}`),
+      ...[
+        "iron_sword",
+        "iron_axe",
+        "iron_hoe",
+        "iron_shovel",
+        "bread 12",
+        "torch 64",
+        "raw_iron 40",
+        "cobblestone 214",
+        "saddle 24",
+      ].map((item) => `give ${bot} ${item}`),
+    ])
+      await r.command(cmd);
+    await delay(700);
+    store.writeRoom(
+      roomSchema.parse({
+        landmarks: { home },
+        experience: initial(dimension, Date.now()),
+        relay: {
+          dimension,
+          work,
+          entry: { ...work, x: -2 },
+          chest: { ...work, z: -1 },
+          crafting_table: { ...work, z: 1 },
+          placed: ["chest", "crafting_table"],
+          visits: 1,
+          stay: { depart: Date.now() - 60000, probes: 0 },
+          cache: { at: Date.now(), stock: {} },
+        },
+      }),
+    );
+    const room = makeRoom(client, store);
+    const open = await dispatch(
+      { kind: "open_window", target: { kind: "block", position: home } },
+      "inspect",
+    );
+    if (!open?.window) throw new SmokeError("WORLD_FIXTURE_FAILED");
+    room.noteInspection(home, open);
+    await dispatch({ kind: "window_close" }, "close");
+    await r.command("tp " + bot + " 0.5 208 -1.5 0 0");
+    await delay(500);
+    const state = roomSchema.parse(store.readRoom());
+    const start = await readServerPosition(r, bot);
+    if (
+      !state.relay ||
+      state.experience?.depart ||
+      !state.storageMemory?.some(
+        (m) =>
+          m.position.x === home.x &&
+          m.position.y === home.y &&
+          m.position.z === home.z &&
+          (m.space.cobblestone ?? 0) >= 64,
+      ) ||
+      start.y !== home.y ||
+      Math.abs(start.z + 1.5) > 0.1 ||
+      (await used()) !== 36 ||
+      (await count("cobblestone")) !== 214 ||
+      (await count("raw_iron")) !== 40 ||
+      (await count("raw_gold")) !== 0
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    const next = async () => room.provision(await body.observe(), () => false);
+    const approach = await next();
+    checkpoint("unload-start-" + (approach?.op?.kind ?? "idle"));
+    if (
+      approach?.op?.kind !== "move_to" ||
+      approach.deposit?.item !== "cobblestone" ||
+      approach.storage?.position.x !== home.x ||
+      approach.storage.position.y !== home.y ||
+      approach.storage.position.z !== home.z
+    )
+      return false;
+    await room.supply(approach, dispatch, () => true);
+    await delay(400);
+    const at = await readServerPosition(r, bot);
+    if (
+      at.y !== home.y ||
+      Math.hypot(at.x - 0.5, at.z - 5.5) > 3.7 ||
+      (await used()) !== 36
+    )
+      throw new SmokeError("MOVE_NOT_CONFIRMED");
+    let stored = 0;
+    for (let i = 0; i < 4; i++) {
+      const step = await next();
+      checkpoint("unload-next-" + (step?.op?.kind ?? "idle"));
+      if (stored && step?.op?.kind === "collect_item") {
+        const slots = await used();
+        await room.supply(step, dispatch, () => true);
+        await delay(400);
+        const picked = await count("raw_gold");
+        checkpoint("unload-picked-" + String(picked));
+        return (
+          picked === 1 &&
+          (await count("raw_iron")) === 40 &&
+          (await used()) === slots + 1 &&
+          !!roomSchema.parse(store.readRoom()).relay
+        );
+      }
+      if (
+        step?.op?.kind !== "open_window" ||
+        step.deposit?.item !== "cobblestone"
+      )
+        return false;
+      await room.supply(step, dispatch, () => true);
+      await delay(350);
+      stored += step.deposit.count;
+      await r.command(
+        "execute store result score #box fixture run execute if items block 0 208 5 container.* cobblestone",
+      );
+      const slots = await used();
+      checkpoint(`unload-stored-${stored}-used-${slots}`);
+      if (
+        slots >= 36 ||
+        (await readScore(r, "#box", "fixture")) !== stored ||
+        (await count("cobblestone")) !== 214 - stored ||
+        (await count("raw_iron")) !== 40
+      )
+        return false;
+      if (!i) {
+        // A new item type needs the slot released by the deposit.
+        await expectRconSuccess(
+          r,
+          'summon item -2.5 208 2.5 {Tags:["unload_fixture"],Item:{id:"minecraft:raw_gold",count:1},Motion:[0.0d,0.0d,0.0d]}',
+        );
+        await delay(450);
+      }
+    }
+    return false;
+  } finally {
+    store.close();
+    await r.command("kill @e[tag=unload_fixture]");
+    await r.command("tp " + bot + " 0.5 70 0.5");
+    await r.command("clear " + bot);
+    await r.command("fill -6 207 -5 6 208 7 air");
+    await r.command("fill -2 183 -1 2 184 1 air");
+  }
+}
+
 export async function stowGearTrial(
   client: MineflayerClient,
   body: PlayerBody,
