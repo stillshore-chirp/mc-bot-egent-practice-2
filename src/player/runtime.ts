@@ -1780,7 +1780,13 @@ export class CompanionRuntime {
         const food = await this.#runFoodUpkeep(observation, generation);
         if (this.#recheckMealDanger(food, generation)) return;
         if (!this.#isCurrent(generation) || this.#isStopped()) return;
-        observation = food.observation ?? observation;
+        if (
+          !food.observation ||
+          !canContinuePlan(observation, food.observation, undefined) ||
+          !canPerformUpkeep(food.observation)
+        )
+          return;
+        observation = food.observation;
         if (this.#hasActiveBodyRun() || this.#store.snapshot().plan !== null)
           return;
         if (await this.#closeIndoorDoor(observation, generation)) return;
@@ -2955,36 +2961,34 @@ export class CompanionRuntime {
           return;
         }
       }
-      const nearbyDroppedItems = visibleDroppedItems(observation);
-      const automaticPickupRange =
-        observation.perception.nearbyDroppedItems?.maxDistance ??
-        observation.perception.maxDistance;
-      const automaticEquipmentEligible =
+      const automaticUpkeep =
         wake.mode === undefined &&
         wake.ownerMessage === undefined &&
         snapshot.plan === null &&
         snapshot.activeOperation === null &&
-        !this.#maintenanceActionInFlight &&
-        observation.self.health !== null &&
-        observation.self.health > 0 &&
-        canPerformUpkeep(observation);
-      if (
-        wake.mode === undefined &&
-        wake.ownerMessage === undefined &&
-        snapshot.plan === null &&
-        snapshot.activeOperation === null &&
-        !this.#maintenanceActionInFlight &&
-        canPerformUpkeep(observation)
-      ) {
+        !this.#maintenanceActionInFlight;
+      if (automaticUpkeep && canPerformUpkeep(observation)) {
         const food = await this.#runFoodUpkeep(observation, generation);
         if (this.#recheckMealDanger(food, generation)) return;
-        if (food.handled) {
+        if (!this.#isBodyDispatchAllowed(generation)) return;
+        // Even an unsuccessful food search may have moved the player or
+        // closed a window. Re-evaluate equipment and pickups from that view.
+        const fresh = food.observation;
+        if (
+          food.handled ||
+          !fresh ||
+          !canContinuePlan(observation, fresh, undefined) ||
+          !canPerformUpkeep(fresh)
+        ) {
           this.#setWakeTimer(this.#minWaitMs, {
             reason: "food upkeep completed; continue after a fresh observation",
           });
           return;
         }
+        observation = fresh;
       }
+      const automaticEquipmentEligible =
+        automaticUpkeep && canPerformUpkeep(observation);
       if (
         automaticEquipmentEligible &&
         (!this.#room || (observation.self.food ?? 0) < 8) &&
@@ -3013,7 +3017,10 @@ export class CompanionRuntime {
         observation.self.health !== null &&
         observation.self.health > 0
       ) {
-        const target = nearbyDroppedItems
+        const automaticPickupRange =
+          observation.perception.nearbyDroppedItems?.maxDistance ??
+          observation.perception.maxDistance;
+        const target = visibleDroppedItems(observation)
           .filter(
             (entity) =>
               entity.droppedItem !== undefined &&
@@ -3891,8 +3898,14 @@ export class CompanionRuntime {
       await collectFoodDrop(true);
       if (newExposure()) return exposed();
       if (this.#meals.ordinary(observation).length === 0) {
-        for (const block of visibleEquipmentChests(observation)) {
-          if (search.skipChest(observation, block)) continue;
+        // Keep the original search budget, but choose each next chest from
+        // the view after moving and closing the previous window.
+        const limit = visibleEquipmentChests(observation).length;
+        for (let inspected = 0; inspected < limit; inspected++) {
+          const block = visibleEquipmentChests(observation).find(
+            (b) => !search.skipChest(observation, b),
+          );
+          if (!block) break;
           const chest = await this.#withdrawFromVisibleChest(
             observation,
             block,
@@ -3904,12 +3917,18 @@ export class CompanionRuntime {
               inventoryCount(before, candidate.item.name),
           );
           this.#meals.rememberPeer(food, chest.peerKey);
+          if (
+            chest.stale ||
+            !chest.cleanupConfirmed ||
+            !canContinuePlan(observation, chest.observation, undefined) ||
+            !canPerformUpkeep(chest.observation) ||
+            chest.observation.window !== null
+          ) {
+            this.#meals.allowRetry();
+            return { observation: null, confirmed: false, handled: true };
+          }
           observation = chest.observation;
           if (newExposure()) return exposed();
-          if (!chest.cleanupConfirmed || observation.window !== null) {
-            this.#meals.allowRetry();
-            return { observation, confirmed: false, handled: true };
-          }
           if (!chest.confirmed) break;
           if (chest.withdrawn.length > 0) break;
         }
@@ -4110,6 +4129,7 @@ export class CompanionRuntime {
     readonly withdrawn: readonly T[];
     readonly confirmed: boolean;
     readonly cleanupConfirmed: boolean;
+    readonly stale?: true;
   }> {
     let observation = initialObservation;
     const withdrawn: T[] = [];
@@ -4146,6 +4166,7 @@ export class CompanionRuntime {
           withdrawn,
           confirmed: false,
           cleanupConfirmed,
+          stale: true,
         };
       observation = moved.observation;
       const reachable = visibleEquipmentChests(observation).find(

@@ -100,7 +100,7 @@ export type Create = (
   body: PlayerBody,
   owner: string,
   store: CompanionStore,
-  room: ControlRoom,
+  room?: ControlRoom,
 ) => CompanionRuntime;
 
 export async function executeRepairStep(
