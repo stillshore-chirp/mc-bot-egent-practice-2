@@ -1,3 +1,4 @@
+import { playerOperationNames } from "../../src/minecraft/player-body-schema.js";
 import { existsSync, readFileSync } from "node:fs";
 import { relative, resolve } from "node:path";
 import ts from "typescript";
@@ -41,15 +42,12 @@ it("detects one-sided edits without comparing other diagrams or prose", () => {
 });
 
 // The guide uses inline relative links and simple Markdown heading anchors.
-function brokenLinks(text: string) {
+function brokenLinks(text: string, current = "architecture.md") {
   const broken: string[] = [];
   for (const [, href] of text.matchAll(/\[[^\]\n]*\]\(([^\s)]+)/gu)) {
     if (!href || /^(?:[a-z]+:|\/)/iu.test(href)) continue;
     const [path = "", anchor] = decodeURIComponent(href).split("#");
-    const target = relative(
-      ".",
-      resolve("docs", path === "" ? "architecture.md" : path),
-    );
+    const target = relative(".", resolve("docs", path === "" ? current : path));
     if (target.startsWith("..") || !existsSync(target)) broken.push(href);
     else if (anchor && target.endsWith(".md")) {
       const headings = visible(read(target)).matchAll(/^#{1,6}[ \t]+(.+)$/gmu);
@@ -147,4 +145,22 @@ it("rejects matches in comments, signatures or a different class", () => {
     export class Other { stop() {} }
   `);
   expect([...names]).toEqual(["Runtime", "Other", "Other.stop"]);
+});
+
+it("keeps one execution and observation row per body operation", () => {
+  const guide = visible(read("docs/player-body.md"));
+  const operations = guide.split("## 対応操作")[1]?.split("\n## ")[0] ?? "";
+  const rows = [...operations.matchAll(/^\|\s*`([a-z_]+)`\s*\|(.+)$/gmu)];
+  expect(rows.map((r) => r[1]).sort()).toEqual(
+    [...playerOperationNames].sort(),
+  );
+  for (const [, name, row] of rows) {
+    const fields =
+      row
+        ?.split("|")
+        .slice(0, 3)
+        .map((v) => v.trim()) ?? [];
+    expect(fields.filter(Boolean), name).toHaveLength(3);
+  }
+  expect(brokenLinks(guide, "player-body.md")).toEqual([]);
 });
