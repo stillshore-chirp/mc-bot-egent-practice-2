@@ -16,7 +16,10 @@ import {
   type PlayerOperationResult,
 } from "../../src/minecraft/player-body.js";
 import { Survey } from "../../src/minecraft/survey.js";
-import { observePlayerBody } from "../../src/minecraft/player-body-observation.js";
+import {
+  observePlayerBody,
+  travelThreat,
+} from "../../src/minecraft/player-body-observation.js";
 
 interface FakeBlock {
   name: string;
@@ -6864,6 +6867,40 @@ it("stops stalled supply travel after 20 seconds without movement, resetting on 
   } finally {
     vi.useRealTimers();
   }
+});
+
+it("passes the current horizontal distance to travelThreat for the same approaching zombie", () => {
+  const fake = makeFakeBot();
+  registerFakeZombie(fake);
+  const mob = addFakeZombieEntity(fake);
+  const goal = { x: 0, z: -12 };
+  const accept = vi.fn(
+    (_id: number, _name: string, distance: number) => distance <= 3.5,
+  );
+  mob.position.set(0, 65, -5.89);
+  expect(travelThreat(fake.bot, goal, accept)).toBeUndefined();
+  expect(accept).toHaveBeenCalledWith(mob.id, "zombie", 5.89);
+  mob.position.set(-2.1, 65, -2.8);
+  expect(travelThreat(fake.bot, goal, accept)).toBe(mob.id);
+  expect(accept).toHaveBeenCalledWith(mob.id, "zombie", 3.5);
+  mob.position.set(0, 65, -1.37);
+  expect(travelThreat(fake.bot, goal, accept)).toBe(mob.id);
+  expect(accept).toHaveBeenCalledWith(mob.id, "zombie", 1.37);
+});
+
+it("keeps close travel contacts behind a wall or on another floor from interrupting", () => {
+  const fake = makeFakeBot();
+  registerFakeZombie(fake);
+  const mob = addFakeZombieEntity(fake);
+  const goal = { x: 0, z: -12 };
+  const check = () => travelThreat(fake.bot, goal, () => true);
+  // The fake world's stone wall screens rays to the east.
+  mob.position.set(2, 64, -2);
+  expect(check()).toBeUndefined();
+  mob.position.set(-2, 67, -2);
+  expect(check()).toBeUndefined();
+  mob.position.set(-2, 64, -2);
+  expect(check()).toBe(mob.id);
 });
 
 it.each([false, true])(

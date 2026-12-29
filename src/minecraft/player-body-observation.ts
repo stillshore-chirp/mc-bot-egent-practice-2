@@ -777,7 +777,7 @@ export function visibleDigContact(
 export function travelThreat(
   bot: Bot,
   goal: { x: number; z: number },
-  accept?: (id: number, name: string) => boolean,
+  accept?: (id: number, name: string, horizontal: number) => boolean,
 ): number | undefined {
   const { position: p, velocity: v } = bot.entity;
   const moving = Math.hypot(v.x, v.z) > 0.03;
@@ -809,7 +809,7 @@ export function travelThreat(
     )
       continue;
     if (
-      (!accept || accept(entity.id, name)) &&
+      (!accept || accept(entity.id, name, Math.sqrt(squared))) &&
       isHostileEntity(name, entity.type, bot.registry, entity.metadata) &&
       unoccludedToEntity(bot, entity)
     )
