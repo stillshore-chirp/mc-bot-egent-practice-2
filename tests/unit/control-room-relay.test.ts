@@ -193,6 +193,135 @@ it("restores workshop lighting locally without pulling a miner back from the gal
 });
 
 it.each([
+  "clear",
+  "equip",
+  "dig locked",
+  "place locked",
+  "reserved",
+  "changed",
+] as const)(
+  "opens a rock kiln bay beside the relay entrance (%s)",
+  async (mode) => {
+    const { store, world, blocks, agent, state, add } = setup();
+    const work = { x: 0, y: 26, z: 0 };
+    const bay = { ...work, x: -1, z: -1 };
+    if (mode === "reserved")
+      await add(
+        { kind: "clear", a: bay, b: bay },
+        { when: "at", time: Date.now() + 60000 },
+      );
+    const s = state();
+    if (mode === "reserved")
+      expect(s.jobs[0]?.intent).toMatchObject({
+        kind: "clear",
+        a: bay,
+        b: bay,
+      });
+    if (mode === "dig locked") s.locks.push("dig");
+    if (mode === "place locked") s.locks.push("place");
+    s.landmarks = { home: { ...work, y: 80 } };
+    s.relay = {
+      dimension: "overworld",
+      work,
+      entry: { ...work, x: -1 },
+      chest: { ...work, z: -1 },
+      crafting_table: { ...work, z: 1 },
+      placed: ["chest", "crafting_table"],
+      visits: 1,
+    };
+    store.writeRoom(s);
+    for (const x of [-1, 0, 1])
+      for (const z of [-1, 0, 1]) {
+        blocks.set(key({ x, y: 25, z }), "stone");
+        if (x !== 0 && z !== 0) {
+          blocks.set(key({ x, y: 26, z }), "stone");
+          if (x !== bay.x || z !== bay.z)
+            blocks.set(key({ x, y: 27, z }), "stone");
+        }
+      }
+    blocks.set(key(s.relay.chest), "chest");
+    blocks.set(key(s.relay.crafting_table), "crafting_table");
+    const stock = {
+      spruce_log: 2,
+      spruce_planks: 3,
+      stick: 3,
+      cobblestone: 63,
+      stone_pickaxe: 1,
+      furnace: 1,
+      torch: 0,
+      bread: 12,
+    };
+    const position = { ...work, x: 0.5, z: 0.5 };
+    const pick = { name: "stone_pickaxe", count: 1, slot: 9, durability: 100 };
+    const held = {
+      ...view,
+      self: {
+        ...view.self,
+        position,
+        inventory: [pick],
+        equipment: { hand: mode === "equip" ? undefined : pick },
+      },
+    } as unknown as PlayerBodyObservation;
+    const registry = minecraftData("1.21.11");
+    const survey = new Survey(() => ({ registry }) as unknown as Bot, "test");
+    const room = new ControlRoom(
+      store,
+      {
+        ...world,
+        context: () => ({ ...world.context(), position, stock }),
+        recipe: survey.recipe.bind(survey),
+        visibleFloor: () => true,
+        blockLight: () => 10,
+      },
+      agent,
+    );
+    const plan = () => room.provision(held, () => false);
+    const step = plan();
+    if (mode === "equip") {
+      expect(step?.op).toEqual({
+        kind: "equip",
+        item: pick.name,
+        destination: "hand",
+      });
+      return;
+    }
+    if (
+      mode === "reserved" ||
+      mode === "dig locked" ||
+      mode === "place locked"
+    ) {
+      expect(step?.op?.kind).not.toBe("dig");
+      return;
+    }
+    expect(step?.op).toEqual({ kind: "dig", position: bay });
+    if (!step) throw Error("missing rock kiln step");
+    if (mode === "changed") blocks.set(key(bay), "stone_bricks");
+    const dig = vi.fn();
+    await room.supply(
+      step,
+      async (op, _phase, expected, confirm) => {
+        dig(op);
+        expect(expected).toBe("stone");
+        expect(confirm?.()).toBe(true);
+        blocks.delete(key(bay));
+        return held;
+      },
+      () => true,
+    );
+    if (mode === "changed") {
+      expect(dig).not.toHaveBeenCalled();
+      return;
+    }
+    expect(dig).toHaveBeenCalledTimes(1);
+    expect(plan()?.op).toMatchObject({
+      kind: "place",
+      item: "furnace",
+      position: bay,
+    });
+  },
+);
+
+it.each([
   "outside door",
   "underground",
   "outside workshop",

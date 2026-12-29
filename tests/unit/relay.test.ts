@@ -581,6 +581,109 @@ it("does not relight a workshop when a side passage already lights the floor", (
   expect(lamp()?.op?.kind).toBe("place");
 });
 
+it.each([
+  "craft",
+  "carried",
+  "installed",
+  "empty bay",
+  "screened bay",
+  "protected",
+  "masonry",
+  "no pick",
+  "short materials",
+  "hidden",
+  "two high",
+] as const)("opens a single rock kiln bay at a relay (%s)", (mode) => {
+  const { c, w, site, blocks } = tunnel();
+  for (const k of ["chest", "crafting_table"] as const) {
+    site.placed.push(k);
+    blocks.set(key(site[k]), k);
+    blocks.set(key({ ...site[k], y: site.work.y + 1 }), "air");
+  }
+  // All four diagonal bays start as solid stone in tunnel(). Only one
+  // has headroom, a visible lower block and a solid natural floor.
+  const bay = { ...site.chest, x: site.work.x + 1 };
+  const above = { ...bay, y: bay.y + 1 };
+  const other = { ...site.crafting_table, x: site.work.x - 1 };
+  if (mode !== "two high") blocks.set(key(above), "air");
+  if (mode === "masonry") blocks.set(key(bay), "stone_bricks");
+  if (mode === "installed" || mode === "empty bay" || mode === "screened bay") {
+    blocks.set(key(other), mode === "installed" ? "furnace" : "air");
+    blocks.set(key({ ...other, y: other.y + 1 }), "air");
+  }
+  w.visibleFloor = (p, surface) =>
+    surface
+      ? mode !== "screened bay" &&
+        (key(p) === key(bay) || key(p) === key(other)) &&
+        w.block(p) === "air"
+      : mode !== "hidden" && key(p) === key(above);
+  w.recipe = (name, stock) =>
+    name === "furnace"
+      ? {
+          input: { cobblestone: 8 },
+          count: 1,
+          table: true,
+          missing: Math.max(0, 8 - (stock.cobblestone ?? 0)),
+        }
+      : undefined;
+  const carried = [
+    "carried",
+    "installed",
+    "empty bay",
+    "screened bay",
+  ].includes(mode);
+  c.stock = {
+    spruce_log: 2,
+    spruce_planks: 3,
+    stick: 1,
+    stone_pickaxe: mode === "no pick" ? 0 : 1,
+    cobblestone: carried ? 0 : mode === "short materials" ? 7 : 8,
+    furnace: carried ? 1 : 0,
+  };
+  const plan = () =>
+    fitFurnace(
+      w,
+      c,
+      site,
+      c.stock,
+      (p) => mode === "protected" && key(p) === key(bay),
+    );
+  const first = plan();
+  if (mode === "empty bay") {
+    expect(first?.op).toMatchObject({
+      kind: "place",
+      item: "furnace",
+      position: other,
+    });
+    return;
+  }
+  if (mode !== "craft" && mode !== "carried") {
+    expect(first).toBeUndefined();
+    return;
+  }
+  if (!carried) {
+    expect(plan()?.op).toMatchObject({
+      kind: "craft",
+      item: "furnace",
+      count: 1,
+    });
+    c.stock.cobblestone = 0;
+    c.stock.furnace = 1;
+  }
+  expect(plan()).toMatchObject({
+    op: { kind: "dig", position: bay },
+    expectedBlock: "stone",
+  });
+  blocks.set(key(bay), "air");
+  expect(plan()?.op).toMatchObject({
+    kind: "place",
+    item: "furnace",
+    position: bay,
+  });
+  blocks.set(key(bay), "furnace");
+  expect(plan()).toBeUndefined();
+});
+
 it("keeps the surface landmark separate and builds a furnace beside a live workshop", () => {
   const { s, c, w, site, blocks } = tunnel();
   s.relay = site;

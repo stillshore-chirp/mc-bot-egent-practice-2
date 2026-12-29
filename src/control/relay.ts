@@ -669,6 +669,17 @@ export function surfaceBase(s: RoomState) {
   return bed && bed.y >= s.relay.work.y + 8 ? bed : (respawn ?? bed);
 }
 
+function furnaceSites(r: Site, reject: (p: Point) => boolean) {
+  const dx = Math.sign(r.work.x - r.entry.x),
+    dz = Math.sign(r.work.z - r.entry.z);
+  const bays = [1, -1].flatMap((i) =>
+    [1, -1].map((j) => offset(r.work, dx * i + dz * j, 0, dz * i - dx * j)),
+  );
+  return bays.filter(
+    (p) => !reject(p) && !reject(offset(p)) && !reject(offset(p, 0, -1)),
+  );
+}
+
 // Look for a usable furnace first, even when a closer bay is empty.
 // Side bays only: never occupy the passage, chest lid or table.
 export function furnaceBay(
@@ -677,14 +688,7 @@ export function furnaceBay(
   reject: (p: Point) => boolean,
   scouting = false,
 ) {
-  const dx = Math.sign(r.work.x - r.entry.x),
-    dz = Math.sign(r.work.z - r.entry.z);
-  const bays = [1, -1].flatMap((i) =>
-    [1, -1].map((j) => offset(r.work, dx * i + dz * j, 0, dz * i - dx * j)),
-  );
-  const free = bays.filter(
-    (p) => !reject(p) && !reject(offset(p)) && !reject(offset(p, 0, -1)),
-  );
+  const free = furnaceSites(r, reject);
   return (
     free.find((p) => w.block(p) === "furnace") ??
     free.find(
@@ -710,8 +714,34 @@ export function fitFurnace(
   )
     return;
   const bay = furnaceBay(w, r, reject);
-  if (!bay || w.block(bay) === "furnace") return;
-  if (free.furnace)
+  if (bay && w.block(bay) === "furnace") return;
+  if (!bay) {
+    // A screened opening can be the spot we just dug. Never clear
+    // another while trying to place the furnace.
+    if (
+      furnaceBay(w, r, reject, true) ||
+      !Object.keys(free).some((k) => k.endsWith("_pickaxe") && free[k])
+    )
+      return;
+    const opening = furnaceSites(r, reject)
+      .map((position) => ({ position, block: w.block(position) ?? "" }))
+      .find(
+        ({ position: p, block }) =>
+          stone.test(block) &&
+          empty.test(w.block(offset(p)) ?? "") &&
+          stone.test(w.block(offset(p, 0, -1)) ?? "") &&
+          w.visibleFloor?.(offset(p)),
+      );
+    if (!opening) return;
+    // Make the furnace before changing the wall.
+    if (free.furnace)
+      return {
+        relay: r,
+        phase: "前線の炉の設置場所を掘る",
+        expectedBlock: opening.block,
+        op: { kind: "dig", position: opening.position },
+      };
+  } else if (free.furnace)
     return {
       relay: r,
       phase: "地下作業場に炉を設置",
