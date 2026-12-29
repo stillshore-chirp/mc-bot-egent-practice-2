@@ -104,6 +104,7 @@ import {
   cell,
   standingCell,
   galleryFloor,
+  onIronLevel,
   reconcilePassageStep,
   recordPassageCut,
   recordPassageWalk,
@@ -484,17 +485,15 @@ export class Provisioner {
     const front = residence(s, w, c);
     const anchor = front ?? mineAnchor(s, c);
     const home = surfaceBase(s);
-    const level = home && Math.max(16, home.y - 54);
     let remainingIron = 0;
     if (
       anchor &&
-      level !== undefined &&
+      home &&
       c.position.y <= anchor.work.y + 3 &&
-      mine.galleries?.some((g) => Math.abs(g.y - level) <= 6)
+      mine.galleries?.some((g) => onIronLevel(home, g.y))
     ) {
       const below =
-        c.position.y <= anchor.work.y - 8 &&
-        Math.abs(c.position.y - level) <= 6;
+        c.position.y <= anchor.work.y - 8 && onIronLevel(home, c.position.y);
       const stock = availableStock(s, c, w);
       // Surface errands clear the active trip. A bed or spawn alone is
       // insufficient evidence: require a visited staging area, loaded
@@ -509,9 +508,7 @@ export class Provisioner {
         range(c.position, anchor.work) <= 16 &&
         w.block(anchor.crafting_table) === "crafting_table" &&
         (w.block(anchor.chest) === "chest" ||
-          (home &&
-            range(home, anchor.work) <= 16 &&
-            w.block(home) === "chest")) &&
+          (range(home, anchor.work) <= 16 && w.block(home) === "chest")) &&
         !s.locks.includes("move_to") &&
         !s.locks.includes("dig") &&
         (stock.raw_iron ?? 0) > 0 &&
@@ -2692,7 +2689,7 @@ export class Provisioner {
       exp?.depart &&
       exp.dimension === c.dimension &&
       c.position.y <= anchor.work.y - 8 &&
-      Math.abs(c.position.y - Math.max(16, distantBase.y - 54)) <= 6 &&
+      onIronLevel(distantBase, c.position.y) &&
       !v.self.inWater &&
       // A departure reserve is still usable at an existing face.
       (free.torch ?? 0) > 0 &&
