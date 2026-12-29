@@ -353,7 +353,7 @@ export async function capacityTrial(
           client.survey.context().stock.cobblestone ?? 0,
         );
       if (!step?.op) throw new SmokeError("WORLD_FIXTURE_FAILED");
-      if ("input" in step && step.input && !resumed) {
+      if ("input" in step && !resumed) {
         if (placed.size !== 4 || checked.size !== 4)
           throw new SmokeError("WORLD_FIXTURE_FAILED");
         await client.disconnect("workshop restart");
