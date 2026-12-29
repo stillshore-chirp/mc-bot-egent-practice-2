@@ -322,10 +322,17 @@ export async function resumeOutsideTrial(
   r: LocalRcon,
   bot: string,
   mode:
-    "mine" | "signed" | "pause" | "interrupted" | "relay" | "timber" = "pause",
+    | "mine"
+    | "signed"
+    | "pause"
+    | "interrupted"
+    | "relay"
+    | "timber"
+    | "fuel" = "pause",
 ) {
   const mine = mode !== "pause";
-  const timber = mode === "timber";
+  const fuel = mode === "fuel";
+  const timber = mode === "timber" || fuel;
   const relay = mode === "relay" || timber;
   const interrupted = mode === "interrupted";
   const signed = mode === "signed" || interrupted;
@@ -365,7 +372,7 @@ export async function resumeOutsideTrial(
         ? {
             experience: {
               ...initial(dimension, Date.now()),
-              alarm: "無収穫の調査が継続",
+              ...(fuel ? {} : { alarm: "無収穫の調査が継続" }),
             },
           }
         : {}),
@@ -386,15 +393,17 @@ export async function resumeOutsideTrial(
               visits: 1,
               cache: { at: Date.now(), stock: {} },
             },
-            repairs: [
-              {
-                dimension,
-                position: repair,
-                item: "cobblestone",
-                evidence: "blast",
-                at: Date.now() - 30000,
-              },
-            ],
+            repairs: fuel
+              ? []
+              : [
+                  {
+                    dimension,
+                    position: repair,
+                    item: "cobblestone",
+                    evidence: "blast",
+                    at: Date.now() - 30000,
+                  },
+                ],
           }
         : {}),
     }),
@@ -414,13 +423,15 @@ export async function resumeOutsideTrial(
       "tp " + bot + " 0.5 208 -6.5 0 0",
       "clear " + bot,
       ...[
-        ...(timber ? [] : ["iron_pickaxe"]),
+        ...(mode === "timber" ? [] : ["iron_pickaxe"]),
         "iron_sword",
         "iron_shovel",
         "iron_axe",
-        "iron_hoe",
+        ...(fuel
+          ? ["raw_iron 25", "iron_ingot", "stone_pickaxe 2", "stick"]
+          : ["iron_hoe"]),
         "bread 12",
-        "torch 48",
+        fuel ? "torch 148" : "torch 48",
         ...(timber ? [] : ["stick 8", "stone_pickaxe 2"]),
       ].map((item) => "give " + bot + " " + item),
     ])
@@ -467,6 +478,19 @@ export async function resumeOutsideTrial(
         await r.command("fill -12 207 -12 -2 207 -2 grass_block");
         await r.command("fill -7 208 -6 -7 210 -6 oak_log");
         await r.command("fill -8 211 -7 -6 211 -5 oak_leaves[persistent=true]");
+      }
+      if (fuel) {
+        // A usable surface furnace and a full mining kit isolate the
+        // missing fuel from the independent pickaxe and repair errands.
+        for (const cmd of [
+          "setblock -2 208 4 furnace[facing=east]",
+          "setblock -5 207 -6 sea_lantern",
+          `item replace entity ${bot} armor.head with iron_helmet`,
+          `item replace entity ${bot} armor.chest with iron_chestplate`,
+          `item replace entity ${bot} armor.legs with iron_leggings`,
+          `item replace entity ${bot} armor.feet with iron_boots`,
+        ])
+          await r.command(cmd);
       }
       await r.command(`tp ${bot} 0.5 208 ${relay ? 1.5 : 3.5} 180 0`);
       if (!timber)
@@ -623,20 +647,40 @@ export async function resumeOutsideTrial(
           c.food !== 20 ||
           (timber
             ? !c.stock.iron_axe ||
-              c.stock.stick ||
+              (!fuel &&
+                (c.stock.stick ||
+                  Object.keys(c.stock).some((name) =>
+                    name.endsWith("_pickaxe"),
+                  ))) ||
               Object.keys(c.stock).some((name) =>
-                /_(?:pickaxe|log|planks)$/u.test(name),
+                /_(?:log|planks)$/u.test(name),
               ) ||
               client.survey.block({ x: -7, y: 208, z: -6 }) !== "oak_log"
             : !c.stock.iron_pickaxe) ||
           (c.stock.bread ?? 0) < 8 ||
           (c.stock.torch ?? 0) < 24 ||
-          c.stock.raw_iron ||
-          c.stock.iron_ingot ||
+          (c.stock.raw_iron ?? 0) !== (fuel ? 25 : 0) ||
+          (c.stock.iron_ingot ?? 0) !== (fuel ? 1 : 0) ||
           c.stock.cobblestone
         )
           throw new SmokeError("WORLD_FIXTURE_FAILED");
-        checkpoint(timber ? "timber-exit-ready" : "relay-departure-ready");
+        if (
+          fuel &&
+          (c.stock.stick !== 1 ||
+            c.stock.stone_pickaxe !== 2 ||
+            c.stock.iron_pickaxe !== 1 ||
+            c.stock.torch !== 148 ||
+            c.stock.bread !== 12 ||
+            c.stock.coal ||
+            c.stock.charcoal ||
+            c.stock.shield ||
+            c.stock.iron_hoe ||
+            client.survey.wornArmor().length !== 4 ||
+            client.survey.block({ x: -2, y: 208, z: 4 }) !== "furnace")
+        )
+          throw new SmokeError("WORLD_FIXTURE_FAILED");
+        if (fuel) checkpoint("fuel-exit-ready");
+        else checkpoint(timber ? "timber-exit-ready" : "relay-departure-ready");
       }
       const before = visits().length;
       for (const cross of relay ? [true] : [false, true]) {
@@ -674,12 +718,19 @@ export async function resumeOutsideTrial(
           readInventoryCount(r, bot, "oak_log", "#timber", "fixture");
         if (await logs()) throw new SmokeError("WORLD_FIXTURE_FAILED");
         let cuts = 0;
-        for (let i = 0; i < 12; i++) {
+        const batch = { processed: false };
+        for (let i = 0; i < (fuel ? 18 : 12); i++) {
           const step = await next();
           checkpoint("timber-exit-" + (step?.op?.kind ?? "idle"));
-          if (!step?.op || step.workshopDoor || step.survey) return false;
+          if (
+            !step?.op ||
+            (step.workshopDoor && !(fuel && cuts === 3)) ||
+            step.survey
+          )
+            return false;
           if (step.op.kind === "move_to") {
-            await walk(step);
+            const at = await walk(step);
+            if (fuel && at.y < 207) return false;
           } else {
             await room.supply(
               step,
@@ -698,6 +749,9 @@ export async function resumeOutsideTrial(
                     kind: "look",
                     target: { x: p.x + 0.5, y: p.y + 0.5, z: p.z + 0.5 },
                   });
+                } else if (fuel && op.kind === "craft") {
+                  if (op.item !== "oak_planks" || cuts !== 3 || !(await logs()))
+                    throw new SmokeError("JOURNEY_INCOMPLETE");
                 } else if (op.kind !== "equip" && op.kind !== "collect_item")
                   throw new SmokeError("JOURNEY_INCOMPLETE");
                 const result = await body.execute(
@@ -712,25 +766,38 @@ export async function resumeOutsideTrial(
                   throw new SmokeError("JOURNEY_INCOMPLETE");
                 }
                 if (op.kind === "dig") cuts++;
+                if (op.kind === "craft") batch.processed = true;
                 return body.observe();
               },
               () => true,
             );
           }
           await delay(650);
-          if (cuts !== 3) continue;
+          if (cuts !== 3 || (fuel && !batch.processed)) continue;
           const held = await logs();
-          if (!held) continue;
-          const follow = await next();
-          checkpoint(
-            `timber-exit-logs-${held}-next-${follow?.op?.kind ?? "idle"}`,
-          );
+          if (fuel) {
+            const count = (item: string) =>
+              readInventoryCount(r, bot, item, "#fuel", "fixture");
+            const boards = await count("oak_planks");
+            checkpoint(`fuel-exit-logs-${held}-planks-${boards}`);
+            if (
+              boards !== 4 ||
+              (await count("raw_iron")) !== 25 ||
+              (await count("iron_ingot")) !== 1
+            )
+              return false;
+          } else {
+            if (!held) continue;
+            const follow = await next();
+            checkpoint(
+              `timber-exit-logs-${held}-next-${follow?.op?.kind ?? "idle"}`,
+            );
+            if (!follow?.op) return false;
+          }
           await r.command(
-            `execute store success score #intact fixture run execute if block -7 208 -6 air if block -7 209 -6 air if block -7 210 -6 air if block 0 208 0 iron_door[open=false] if block 0 209 0 iron_door if block -1 209 -1 stone_button if block 1 209 1 stone_button if block -1 208 0 iron_block if block 1 208 0 iron_block if block 0 208 ${home.z} chest if block 2 208 5 crafting_table if block 4 ${bottom} ${chest.z} chest if block 4 ${bottom} ${table.z} crafting_table`,
+            `execute store success score #intact fixture run execute if block -7 208 -6 air if block -7 209 -6 air if block -7 210 -6 air if block 0 208 0 iron_door[open=false] if block 0 209 0 iron_door if block -1 209 -1 stone_button if block 1 209 1 stone_button if block -1 208 0 iron_block if block 1 208 0 iron_block if block 0 208 ${home.z} chest if block 2 208 5 crafting_table if block 4 ${bottom} ${chest.z} chest if block 4 ${bottom} ${table.z} crafting_table${fuel ? " if block -2 208 4 furnace" : ""}`,
           );
-          return (
-            !!follow?.op && (await readScore(r, "#intact", "fixture")) === 1
-          );
+          return (await readScore(r, "#intact", "fixture")) === 1;
         }
         return false;
       }

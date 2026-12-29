@@ -1149,6 +1149,94 @@ function supplyWalk(room: ControlRoom, c: { position: Point }) {
   return { next, walk };
 }
 
+function workshopWithTimber(mode: string) {
+  const fixture = surfaceWorkshopWithRelay(mode);
+  const { put } = fixture;
+  const root = { x: 0, y: 80, z: -8 };
+  for (let z = -2; z >= root.z; z--) put(z, 79, "grass_block");
+  if (mode !== "no tree") {
+    put(root.z, 80, "birch_log");
+    put(root.z, 81, "birch_leaves");
+  }
+  return { ...fixture, root, trees: () => (mode === "no tree" ? [] : [root]) };
+}
+
+it.each([
+  "fuel needed",
+  "coal",
+  "planks",
+  "small batch",
+  "enough iron",
+  "no tree",
+  "no furnace",
+  "move locked",
+  "dig locked",
+  "use locked",
+  "at relay",
+])("leaves for fuel only for a usable iron batch (%s)", async (mode) => {
+  const { world, state, agent, store, put, work, history, root, trees } =
+    workshopWithTimber(mode);
+  const furnace = { x: -1, y: 80, z: 5 };
+  if (mode !== "no furnace") put(furnace.z, furnace.y, "furnace", furnace.x);
+  const c = {
+    ...world.context(),
+    position: mode === "at relay" ? work : { x: 0.5, y: 80, z: 1.5 },
+    stock: {
+      raw_iron: mode === "small batch" ? 1 : 25,
+      iron_ingot: mode === "enough iron" ? 3 : 1,
+      coal: mode === "coal" ? 1 : 0,
+      spruce_planks: mode === "planks" ? 2 : 0,
+      iron_pickaxe: 1,
+      stone_pickaxe: 2,
+      iron_sword: 1,
+      iron_axe: 1,
+      iron_shovel: 1,
+      iron_helmet: 1,
+      iron_chestplate: 1,
+      iron_leggings: 1,
+      iron_boots: 1,
+      stick: 1,
+      bread: 12,
+      torch: 148,
+    },
+  };
+  const room = new ControlRoom(
+    store,
+    {
+      ...world,
+      context: () => c,
+      safeApproach: () => true,
+      ironSites: () => (mode === "no furnace" ? [] : [furnace]),
+      trees,
+      timberRoute: ([target]) =>
+        target && c.position.z < 0 ? { target } : undefined,
+    },
+    agent,
+  );
+  const { next, walk } = supplyWalk(room, c);
+  const gate = next();
+  if (mode !== "fuel needed") {
+    expect(gate?.leavingWorkshop).toBeUndefined();
+    expect(gate?.workshopDoor).toBeUndefined();
+    expect(gate?.timber).toBeUndefined();
+    return;
+  }
+  expect(gate).toMatchObject({
+    workshopDoor: { cross: true, door: { x: 0, y: 80, z: 0 } },
+    op: { kind: "move_to", position: { x: 0.5, y: 80, z: -0.5 } },
+  });
+  if (!gate) throw Error("missing fuel trip");
+  await walk(gate);
+  expect(c.position).toEqual({ x: 0.5, y: 80, z: -0.5 });
+  expect(next()).toMatchObject({
+    timber: root,
+    expectedBlock: "birch_log",
+    op: { kind: "move_to", position: { x: 0.5, y: 80, z: -7.5 } },
+  });
+  expect(state().prospect).toEqual(history);
+  expect(state().relay?.work).toEqual(work);
+});
+
 it.each([
   "blocked inside",
   "direct route",
@@ -1162,14 +1250,8 @@ it.each([
 ])(
   "uses the workshop exit for replacement handles after a surface respawn (%s)",
   async (mode) => {
-    const { world, state, agent, store, put, work, history } =
-      surfaceWorkshopWithRelay(mode);
-    const root = { x: 0, y: 80, z: -8 };
-    for (let z = -2; z >= root.z; z--) put(z, 79, "grass_block");
-    if (mode !== "no tree") {
-      put(root.z, 80, "birch_log");
-      put(root.z, 81, "birch_leaves");
-    }
+    const { world, state, agent, store, work, history, root, trees } =
+      workshopWithTimber(mode);
     const equipped = mode === "equipped outside";
     const c = {
       ...world.context(),
@@ -1191,7 +1273,7 @@ it.each([
                 missing: 3,
               }
             : undefined,
-        trees: () => (mode === "no tree" ? [] : [root]),
+        trees,
         // The normal pathfinder can stop at a closed iron door.
         timberRoute: ([target]) =>
           target && (mode === "direct route" || c.position.z < 0)

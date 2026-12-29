@@ -199,7 +199,9 @@ export function timberRoute(
   },
 ): (journey: NonNullable<SupplyMemory["timberTrip"]>) => Action | undefined {
   const timberReturn = (journey: NonNullable<SupplyMemory["timberTrip"]>) => {
-    const home = front?.work ?? journey.home;
+    const home = journey.surfaceFuel
+      ? journey.home
+      : (front?.work ?? journey.home);
     const pickup = drop(
       journey.repairWood ? [journey.repairWood.log] : fallenLogs,
       true,
@@ -207,26 +209,34 @@ export function timberRoute(
     if (eligible(pickup)) return choose(pickup, "原木の回収");
 
     const reject = (p: Point) => restricted(p);
+    const returnStep = (p: Point, phase: string, radius: number): Action => ({
+      ...move(p, phase, radius),
+      ...(journey.surfaceFuel ? { surfaceFuel: true as const } : {}),
+    });
     const leg =
       range(c.position, home) <= 24 && !reject(home)
         ? home
         : shelterLeg(w, c.position, home, reject);
     if (leg) {
-      const back = move(leg, "原木の調達から拠点へ戻る", 2);
+      const back = returnStep(leg, "原木の調達から拠点へ戻る", 2);
       if (eligible(back)) return choose(back, "資材の調達");
     }
     const coast = returnFromCoast(home);
     if (coast) return coast;
     const shorter = closerLeg(w, c.position, home, reject);
     if (shorter) {
-      const approach = move(shorter, "原木の調達後に通行可能な足場から帰宅", 1);
+      const approach = returnStep(
+        shorter,
+        "原木の調達後に通行可能な足場から帰宅",
+        1,
+      );
       if (eligible(approach))
         return choose(approach, "資材の調達", "帰路の再選択");
     }
     // The short surface search cannot see every detour. Let ordinary
     // navigation try the destination, respecting its failure cooldown.
     if (!reject(home) && leg !== home) {
-      const direct = move(home, "伐採後の帰路を地形に合わせて開通", 2);
+      const direct = returnStep(home, "伐採後の帰路を地形に合わせて開通", 2);
       if (eligible(direct)) return choose(direct, "資材の調達");
     }
     const local =
@@ -260,6 +270,7 @@ export function treeSearch(
   {
     underground,
     needWood,
+    surfaceFuel,
     departure,
     timberSearches,
     exp,
@@ -273,6 +284,7 @@ export function treeSearch(
   }: {
     underground: boolean;
     needWood: boolean;
+    surfaceFuel: boolean;
     departure: () => Action | undefined;
     timberSearches: Map<string, Action | undefined>;
     exp: RoomState["experience"];
@@ -308,6 +320,8 @@ export function treeSearch(
     const phase = "生活用の原木を採取";
     let skipped = 0;
     const repeated = exp?.supply;
+    const purpose = (step: Action | undefined): Action | undefined =>
+      surfaceFuel && step?.timber ? { ...step, surfaceFuel: true } : step;
     const step = timberStep(
       w,
       c,
@@ -336,7 +350,7 @@ export function treeSearch(
             !needWood &&
             home &&
             !fitsBreak(p, home)) ||
-          !eligible(dig(p, name, phase))
+          !eligible(purpose(dig(p, name, phase)))
         )
           return false;
         if (
@@ -372,7 +386,8 @@ export function treeSearch(
         "原木",
         "対岸未確認の経路を一時回避 ・ " + String(skipped) + " 本",
       );
-    const timber = workEligible(step) ? step : undefined;
+    const candidate = purpose(step);
+    const timber = workEligible(candidate) ? candidate : undefined;
     timberSearches.set(search, timber);
     if (!timber) {
       checks.reject("原木", "採取条件を通る木なし");
