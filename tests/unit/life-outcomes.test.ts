@@ -2312,12 +2312,12 @@ it("descends from the first fresh cut and climbs the recorded steps after reload
   const next = () =>
     segment(w, c, { origin: c.position, dx: 1, dz: 0 }, () => false, e);
   for (let i = 0; i < 3; i++) {
-    for (let j = 0; j < 3; j++) {
+    for (let j = 0; j < 4; j++) {
       const cut = next();
       if (cut?.kind !== "dig") throw Error("missing cut");
       if (j === 2) {
-        expect(cut.p.y).toBe(c.position.y - 1);
-        const support = { ...cut.p, y: cut.p.y - 1 };
+        expect(cut.p.y).toBe(c.position.y + 2);
+        const support = { ...cut.p, y: c.position.y - 2 };
         for (const gap of ["water", "air", "lava", null]) {
           const broken = {
             ...w,
@@ -2344,6 +2344,7 @@ it("descends from the first fresh cut and climbs the recorded steps after reload
         });
         e.probes = 1;
       }
+      if (j === 3) expect(cut.p.y).toBe(c.position.y - 1);
       holes.add(address("air", cut.p));
       recordPassageCut(e, cut.branch);
       e.sites.push({
@@ -2361,6 +2362,12 @@ it("descends from the first fresh cut and climbs the recorded steps after reload
     }
     const step = next();
     if (step?.kind !== "walk") throw Error("missing descent");
+    expect(step.p.y).toBe(c.position.y - 1);
+    for (const column of [c.position, step.p]) {
+      for (let y = c.position.y; y <= c.position.y + 2; y++)
+        expect(w.block({ ...column, y })).toBe("air");
+      expect(w.block({ ...column, y: column.y - 1 })).toBe("stone");
+    }
     expect(
       recordPassageWalk(e, step.branch, c, { ...c, position: step.p }, step.p),
     ).toBe(true);

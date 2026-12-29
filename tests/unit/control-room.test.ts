@@ -13373,7 +13373,7 @@ it("uses a torch beside a blocked furnace as standing space without breaking it"
 });
 
 it.each(["stone", "air", "chest", "descent", "existing"])(
-  "counts the three open cells above the actual diamond tunnel floor (%s)",
+  "keeps three shared cells across fresh diamond tunnel steps (%s)",
   async (mode) => {
     const { walk, plan, blocks, point } = await junction();
     const y = mode === "descent" ? 24 : 16;
@@ -13393,7 +13393,11 @@ it.each(["stone", "air", "chest", "descent", "existing"])(
       }
     }
     if (mode === "stone" || mode === "descent") {
-      const p = mode === "stone" ? high : point(0, 0, y - 1);
+      expect(plan()?.op).toEqual({ kind: "dig", position: high });
+      blocks.delete(key(high));
+    }
+    if (mode === "descent") {
+      const p = point(0, 0, y - 1);
       expect(plan()?.op).toEqual({ kind: "dig", position: p });
       blocks.delete(key(p));
     }

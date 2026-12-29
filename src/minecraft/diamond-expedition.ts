@@ -1663,7 +1663,7 @@ export class DiamondExpedition implements Expedition {
       )
     )
       return false;
-    for (const y of descend ? [1, 0, -1] : [1, 0]) {
+    for (const y of descend ? [1, 0, 2, -1] : [1, 0]) {
       const v = next.offset(0, y, 0);
       if (!this.allowed(v)) return false;
       for (let k = 0; k < 5 && !air.test(this.name(v)); k++)
