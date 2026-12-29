@@ -553,6 +553,163 @@ export async function localTimberTrial(
   }
 }
 
+// A tall spruce saves the stump for climbing. Its first cut is hidden
+// from every side, with an unobstructed second tree in the same survey.
+export async function spruceScreenTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+) {
+  const store = CompanionStore.open(":memory:");
+  const w = client.survey;
+  const root = { x: 2, y: 208, z: -17 };
+  const first = { ...root, y: 209 };
+  const screen = { ...first, x: 1 };
+  const exposed = () => w.visibleFloor({ ...first, y: 210 });
+  const logs = () =>
+    readInventoryCount(r, bot, "spruce_log", "#spruce", "fixture");
+  const check = async (conditions: string) => {
+    await r.command(
+      "execute store success score #trees fixture run execute " + conditions,
+    );
+    return (await readScore(r, "#trees", "fixture")) === 1;
+  };
+  const intact =
+    "if block 3 209 -17 spruce_leaves if block 2 209 -18 spruce_leaves " +
+    "if block 2 209 -16 spruce_leaves if block 2 215 -17 spruce_leaves " +
+    "if block -7 208 -17 birch_log if block -7 211 -17 birch_log " +
+    "if block -7 212 -17 birch_leaves";
+  try {
+    for (const cmd of [
+      "difficulty peaceful",
+      "time set 3000",
+      "fill -10 207 -22 7 207 -12 grass_block",
+      "fill -10 208 -22 7 216 -12 air",
+      "setblock 2 207 -17 dirt",
+      "fill 2 208 -17 2 214 -17 spruce_log",
+      "fill 1 215 -18 3 215 -16 spruce_leaves",
+      "setblock 1 209 -17 spruce_leaves",
+      "setblock 3 209 -17 spruce_leaves",
+      "setblock 2 209 -18 spruce_leaves",
+      "setblock 2 209 -16 spruce_leaves",
+      "setblock 1 208 -17 snow[layers=1]",
+      "setblock 2 208 -18 snow[layers=1]",
+      "fill -7 208 -17 -7 211 -17 birch_log",
+      "fill -8 212 -18 -6 212 -16 birch_leaves",
+      "setblock -2 208 -20 furnace",
+      "clear " + bot,
+      "item replace entity " + bot + " weapon.mainhand with iron_axe",
+      ...[
+        "iron_pickaxe",
+        "iron_sword",
+        "iron_shovel",
+        "bread 12",
+        "torch 32",
+        "raw_iron 25",
+      ].map((item) => "give " + bot + " " + item),
+      "tp " + bot + " 0.0 208 -16.5 -90 0",
+    ])
+      await r.command(cmd);
+    await delay(850);
+    const room = makeRoom(client, store);
+    const next = async () => room.provision(await body.observe(), () => false);
+    if (
+      exposed() ||
+      !w.visibleFloor({ ...screen, y: 210 }) ||
+      (await logs()) !== 0 ||
+      !(await check(
+        intact +
+          " if block 1 208 -17 snow if block 1 209 -17 spruce_leaves" +
+          " if block 2 208 -17 spruce_log if block 2 209 -17 spruce_log" +
+          " if block 2 214 -17 spruce_log",
+      ))
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    let cuts = 0;
+    for (let i = 0; i < 12; i++) {
+      const step = await next();
+      const op = step?.op;
+      checkpoint(
+        "spruce-" +
+          (op?.kind === "equip" ? "equip-" + op.item : (op?.kind ?? "idle")),
+      );
+      if (!step || !op) return false;
+      if (cuts < 2 && op.kind !== "dig" && op.kind !== "equip") return false;
+      if (op.kind === "dig") {
+        const p = op.position;
+        if (
+          (cuts === 0 && key(p) !== key(screen)) ||
+          (cuts === 1 && key(p) !== key(first)) ||
+          (cuts > 0 && (p.x !== root.x || p.z !== root.z || p.y <= root.y)) ||
+          step.expectedBlock !== (cuts ? "spruce_log" : "spruce_leaves")
+        )
+          return false;
+      } else if (
+        op.kind !== "collect_item" &&
+        op.kind !== "move_to" &&
+        op.kind !== "equip"
+      )
+        return false;
+      await room.supply(
+        step,
+        async (action, _phase, expected, guard) => {
+          if (action.kind === "dig") {
+            const p = action.position;
+            if (!guard || w.block(p) !== expected)
+              throw new SmokeError("WORLD_FIXTURE_FAILED");
+            await body.execute({
+              kind: "look",
+              target: { x: p.x + 0.5, y: p.y + 0.5, z: p.z + 0.5 },
+            });
+          }
+          const result = await body.execute(
+            action,
+            undefined,
+            action.kind === "dig",
+            guard ? { confirmDig: guard } : undefined,
+          );
+          if (result.status !== "successful") {
+            if (action.kind === "collect_item") return null;
+            throw new SmokeError("JOURNEY_INCOMPLETE");
+          }
+          if (action.kind === "dig") cuts++;
+          return body.observe();
+        },
+        () => true,
+      );
+      await delay(650);
+      if (cuts === 1) {
+        if (
+          !exposed() ||
+          !(await check("if block 1 209 -17 air if block 2 209 -17 spruce_log"))
+        )
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
+        checkpoint("spruce-exposed");
+      }
+      const held = await logs();
+      if (cuts < 2 || !held) continue;
+      const follow = await next();
+      checkpoint(`spruce-held-${held}-next-${follow?.op?.kind ?? "idle"}`);
+      return (
+        !!follow?.op &&
+        w.context().stock.spruce_log === held &&
+        (await check(
+          intact +
+            " if block 1 209 -17 air if block 2 209 -17 air if block 2 208 -17 spruce_log",
+        ))
+      );
+    }
+    return false;
+  } finally {
+    store.close();
+    await r.command("clear " + bot);
+    await r.command("tp " + bot + " 0.5 70 0.5");
+    await r.command("kill @e[type=item,x=-10,y=207,z=-22,dx=18,dy=10,dz=11]");
+    await r.command("fill -10 207 -22 7 216 -12 air");
+  }
+}
+
 // Keep growth and random leaf drops out of this probe. The second sapling
 // remains available both when work resumes and when the same site is revisited.
 export async function replantTreeTrial(

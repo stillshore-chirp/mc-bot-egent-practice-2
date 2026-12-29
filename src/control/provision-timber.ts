@@ -380,6 +380,15 @@ export function treeSearch(
             repeated.until,
           )),
       departure,
+      (a) =>
+        !!a.harvest &&
+        !!a.openingLog &&
+        a.op?.kind === "dig" &&
+        !offLimits(a.op.position, zones) &&
+        !restricted(a.op.position) &&
+        !protectedHarvest(s, w, a.harvest, a.op.position) &&
+        !protectedHarvest(s, w, a.harvest, a.openingLog) &&
+        eligible(purpose(a)),
     );
     if (skipped)
       checks.add(

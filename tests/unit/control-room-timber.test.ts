@@ -13,8 +13,148 @@ import type {
   PlayerOperation,
 } from "../../src/minecraft/player-body.js";
 import { roomSchema } from "../../src/control/model.js";
-import { timberStep } from "../../src/control/planning.js";
+import {
+  afterTreeStep,
+  continueTree,
+  timberStep,
+  type World,
+} from "../../src/control/planning.js";
 import { origin, target, view, setup } from "./control-room-fixture.js";
+
+function spruceCut(mode: string, blocks = new Map<string, string>()) {
+  const root = { ...origin, x: 3 };
+  const first = { ...root, y: root.y + 1 };
+  const leaf = { ...first, x: first.x - 1 };
+  const other = { ...origin, x: -9 };
+  blocks.set(key({ ...root, y: 69 }), "podzol");
+  for (let y = 70; y < 77; y++) blocks.set(key({ ...root, y }), "spruce_log");
+  blocks.set(key({ ...root, y: 77 }), "spruce_leaves");
+  for (const p of [
+    leaf,
+    { ...first, x: 4 },
+    { ...first, z: -1 },
+    { ...first, z: 1 },
+  ])
+    blocks.set(key(p), "spruce_leaves");
+  if (mode === "clear") blocks.delete(key(leaf));
+  if (mode === "oak leaves") blocks.set(key(leaf), "oak_leaves");
+  if (mode === "stone") blocks.set(key(leaf), "stone");
+  blocks.set(key({ ...other, y: 69 }), "grass_block");
+  blocks.set(key(other), "birch_log");
+  blocks.set(key({ ...other, y: 71 }), "birch_leaves");
+  const world: World = {
+    block: (p) => blocks.get(key(p)) ?? "air",
+    recipe: () => undefined,
+    context: () => ({
+      position: { ...origin, x: 0.5, z: 0.5 },
+      dimension: "overworld",
+      day: 1,
+      tick: 500,
+      food: 20,
+      health: 20,
+      rain: false,
+      away: true,
+      stock: {},
+    }),
+    trees: () => (mode === "no route" ? [root] : [root, other]),
+    visibleFloor: (p) => {
+      const below = key({ ...p, y: p.y - 1 });
+      if (below === key(leaf))
+        return mode !== "hidden leaf" && blocks.has(below);
+      return below === key(first) && !blocks.has(key(leaf));
+    },
+    timberRoute: (trees) => {
+      // A route to a distant tree can still exist when the near cut is hidden.
+      const target = trees.find(
+        (p) => key(p) === key(other) || !blocks.has(key(leaf)),
+      );
+      return target ? { target } : undefined;
+    },
+  };
+  const c = world.context();
+  const step = timberStep(
+    world,
+    c,
+    "tree",
+    (p) => mode !== "protected log" || key(p) !== key(first),
+    undefined,
+    [],
+    undefined,
+    undefined,
+    undefined,
+    (a) =>
+      mode !== "protected leaf" ||
+      (a.op?.kind === "dig" && key(a.op.position) !== key(leaf)),
+  );
+  return { world, c, blocks, root, first, leaf, other, step };
+}
+
+it.each([
+  "no route",
+  "distant alternative",
+  "clear",
+  "oak leaves",
+  "stone",
+  "hidden leaf",
+  "protected leaf",
+  "protected log",
+])("checks the first cut of a nearby tall spruce (%s)", (mode) => {
+  const { world, c, blocks, root, first, leaf, other, step } = spruceCut(mode);
+  const cut = { kind: "dig", position: first };
+  if (mode === "clear") {
+    expect(step?.op).toEqual(cut);
+    return;
+  }
+  if (mode !== "no route" && mode !== "distant alternative") {
+    expect(step).toMatchObject({ timber: other, op: { kind: "move_to" } });
+    return;
+  }
+  expect(step).toMatchObject({
+    timber: root,
+    expectedBlock: "spruce_leaves",
+    op: { kind: "dig", position: leaf },
+  });
+  if (!step?.harvest || step.op?.kind !== "dig") throw Error("missing tree");
+  blocks.delete(key(step.op.position));
+  expect(afterTreeStep(world, step.harvest, step.op)).toBe(false);
+  expect(continueTree(world, c, step.harvest, () => false)).toMatchObject({
+    timber: root,
+    expectedBlock: "spruce_log",
+    op: cut,
+  });
+  expect(step.harvest.logs.at(-1)).toEqual(root);
+});
+
+it.each(["gone", "protected", "locked"])(
+  "rechecks the trunk immediately before clearing a leaf (%s)",
+  async (change) => {
+    const { room, send, world, blocks } = setup();
+    const { first, leaf, step } = spruceCut("no route", blocks);
+    if (step?.op?.kind !== "dig") throw Error("missing leaf cut");
+    expect(step.op.position).toEqual(leaf);
+    let checked = false;
+    await room.supply(
+      step,
+      async (_op, _phase, _expected, confirm) => {
+        expect(confirm?.()).toBe(true);
+        if (change === "gone") blocks.delete(key(first));
+        else if (change === "protected")
+          await send({
+            op: "zone",
+            zone: { kind: "protect", a: first, b: first },
+          });
+        else await send({ op: "mode", mode: "auto", locks: ["dig"] });
+        checked = true;
+        if (!confirm?.()) return null;
+        blocks.delete(key(leaf));
+        return view;
+      },
+      () => true,
+    );
+    expect(checked).toBe(true);
+    expect(world.block(leaf)).toBe("spruce_leaves");
+  },
+);
 
 it("retries a missed fourth log after walking under a birch", async () => {
   const { world, blocks, agent, store } = setup();
