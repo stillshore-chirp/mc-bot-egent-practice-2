@@ -69,6 +69,7 @@ export const cases = [
   "grass-contact",
   "grass-descent",
   "grass-tufts",
+  "grass-pickup",
   "first-field",
   "till-bank",
   "recover-field",

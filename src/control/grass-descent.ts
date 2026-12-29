@@ -16,7 +16,7 @@ export function grassDescent(
   home: Point,
   arrival: Point,
   reject: (p: Point) => boolean,
-  started?: Branch,
+  started?: Branch & { pickupFrom?: Point },
 ) {
   const q = cell(c.position);
   const block = (p: Point) => w.block(p) ?? "";
@@ -37,6 +37,31 @@ export function grassDescent(
       !earth.test(block(offset(q, 0, -1))))
   )
     return;
+  // A pickup can climb onto a ledge beyond the last cut. Retrace only
+  // the short walk to a confirmed step, never dig from the ledge itself.
+  if (started?.pickupFrom) {
+    const { origin, dx, dz, pickupFrom: p } = started;
+    const n = origin.y - p.y;
+    if (
+      n >= 0 &&
+      p.x === origin.x + n * dx &&
+      p.z === origin.z + n * dz &&
+      distance(q, p) > 0
+    ) {
+      const support = offset(p, 0, -1);
+      if (
+        Math.hypot(q.x - p.x, q.z - p.z) > 3 ||
+        Math.abs(q.y - p.y) > 1 ||
+        reject(support) ||
+        !ground(support) ||
+        [p, offset(p), offset(p, 0, 2)].some(
+          (v) => reject(v) || !air.test(block(v)),
+        )
+      )
+        return;
+      return { kind: "walk" as const, axis: started, p, rejoin: true };
+    }
+  }
   const headings = started
     ? [started]
     : (
