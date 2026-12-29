@@ -122,7 +122,7 @@ export function retreatSearch(
   return retreat;
 }
 
-function surveyExit(
+export function supplyExit(
   { front, indoors, threatened, v, s, w, c, risk }: SupplyContext,
   fedForWork: boolean,
   blocked: (p: Point) => boolean,
@@ -145,7 +145,7 @@ function surveyExit(
     w.block(gate.outside) === "dirt"
   )
     return;
-  // Only the inside-to-outside passage is an outbound survey step.
+  // Only an inside-to-outside passage can bypass the return restriction.
   const step = { ...gate.step, leavingWorkshop: true as const };
   if (eligible(step)) return { outside: gate.outside, step };
 }
@@ -407,7 +407,7 @@ export function fallbackSearch(
       // The surface flood cannot operate an iron door. Probe from the
       // verified threshold, then replan on the real side after crossing.
       const exit =
-        !hungry && surveyExit(context, fedForWork, blocked, workEligible);
+        !hungry && supplyExit(context, fedForWork, blocked, workEligible);
       if (exit && restart({ ...c, position: exit.outside }))
         return substitute(exit.step, "別方面を確認して作業場から出発");
     }
@@ -460,7 +460,7 @@ export function prospectSearch(
 ): () => Action | undefined {
   const { w, c, front, distantBase, stores, restricted, s, checks, eligible } =
     context;
-  const exit = () => surveyExit(context, fedForWork, restricted, workEligible);
+  const exit = () => supplyExit(context, fedForWork, restricted, workEligible);
   const prospect = (): Action | undefined => {
     const leg: Action | undefined = prospecting.plan(
       w,

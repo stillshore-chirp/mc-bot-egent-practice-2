@@ -260,6 +260,7 @@ export function treeSearch(
   {
     underground,
     needWood,
+    departure,
     timberSearches,
     exp,
     reversesWork,
@@ -272,6 +273,7 @@ export function treeSearch(
   }: {
     underground: boolean;
     needWood: boolean;
+    departure: () => Action | undefined;
     timberSearches: Map<string, Action | undefined>;
     exp: RoomState["experience"];
     reversesWork: (p: Point) => boolean | undefined;
@@ -363,6 +365,7 @@ export function treeSearch(
             "資材を得ずに往復した中継点を見送り",
             repeated.until,
           )),
+      departure,
     );
     if (skipped)
       checks.add(

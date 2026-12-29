@@ -1083,6 +1083,157 @@ it.each([
   },
 );
 
+function surfaceWorkshopWithRelay(mode: string) {
+  const { world, blocks, state, agent, store } = setup();
+  const home = { x: 0, y: 80, z: 6 };
+  const work = { x: 0, y: 26, z: -55 };
+  const chest = { ...work, x: 1 };
+  const table = { ...work, x: -1 };
+  blocks.set(key(chest), "chest");
+  blocks.set(key(table), "crafting_table");
+  const put = (z: number, y: number, name: string, x = 0) =>
+    blocks.set(key({ x, y, z }), name);
+  for (let z = -1; z <= 7; z++)
+    for (let x = -2; x <= 2; x++) {
+      put(z, 79, "oak_planks", x);
+      if (z >= 0 && (z === 0 || z === 7 || Math.abs(x) === 2))
+        for (const y of [80, 81]) put(z, y, "oak_planks", x);
+    }
+  put(6, 80, "chest");
+  put(0, 80, "iron_door");
+  put(0, 81, "iron_door");
+  put(-1, 81, "stone_button", -1);
+  if (mode !== "missing button") put(1, 81, "stone_button", 1);
+  const history = Array.from({ length: 12 }, (_, x) => ({
+    ...home,
+    x: 20 + x,
+  }));
+  store.writeRoom({
+    ...state(),
+    landmarks: { home, respawn: home },
+    prospect: history,
+    experience: initialExperience(world.context().dimension, Date.now()),
+    locks:
+      mode === "use locked"
+        ? ["use"]
+        : mode === "move locked"
+          ? ["move_to"]
+          : mode === "dig locked"
+            ? ["dig"]
+            : [],
+    relay: {
+      dimension: world.context().dimension,
+      work,
+      entry: { ...work, z: -54 },
+      chest,
+      crafting_table: table,
+      placed: ["chest", "crafting_table"],
+      visits: 1,
+    },
+  });
+  return { world, blocks, state, agent, store, put, home, work, history };
+}
+
+function supplyWalk(room: ControlRoom, c: { position: Point }) {
+  const next = () => room.provision(view, () => false);
+  const walk = (a: Parameters<ControlRoom["supply"]>[0]) =>
+    room.supply(
+      a,
+      async (op) => {
+        if (op.kind !== "move_to") throw Error("expected a walk");
+        c.position = op.position;
+        return view;
+      },
+      () => true,
+    );
+  return { next, walk };
+}
+
+it.each([
+  "blocked inside",
+  "direct route",
+  "missing button",
+  "use locked",
+  "move locked",
+  "dig locked",
+  "no tree",
+  "at relay",
+  "equipped outside",
+])(
+  "uses the workshop exit for replacement handles after a surface respawn (%s)",
+  async (mode) => {
+    const { world, state, agent, store, put, work, history } =
+      surfaceWorkshopWithRelay(mode);
+    const root = { x: 0, y: 80, z: -8 };
+    for (let z = -2; z >= root.z; z--) put(z, 79, "grass_block");
+    if (mode !== "no tree") {
+      put(root.z, 80, "birch_log");
+      put(root.z, 81, "birch_leaves");
+    }
+    const equipped = mode === "equipped outside";
+    const c = {
+      ...world.context(),
+      position: work,
+      stock: { bread: 8, torch: 128, stone_pickaxe: equipped ? 2 : 0 },
+    };
+    const room = new ControlRoom(
+      store,
+      {
+        ...world,
+        context: () => c,
+        safeApproach: () => true,
+        recipe: (name) =>
+          equipped && name === "wooden_sword"
+            ? {
+                count: 1,
+                table: true,
+                input: { oak_planks: 2, stick: 1 },
+                missing: 3,
+              }
+            : undefined,
+        trees: () => (mode === "no tree" ? [] : [root]),
+        // The normal pathfinder can stop at a closed iron door.
+        timberRoute: ([target]) =>
+          target && (mode === "direct route" || c.position.z < 0)
+            ? { target }
+            : undefined,
+      },
+      agent,
+    );
+    room.life("死亡", true);
+    const { next, walk } = supplyWalk(room, c);
+    if (mode !== "at relay") c.position = { x: 0.5, y: 80, z: 4.5 };
+    if (equipped) c.position = { x: 0.5, y: 80, z: -14.5 };
+    const approach = next();
+    if (mode !== "blocked inside" && mode !== "direct route") {
+      expect(approach?.workshopDoor).toBeUndefined();
+      expect(approach?.leavingWorkshop).toBeUndefined();
+      if (mode !== "at relay") expect(approach?.timber).toBeUndefined();
+      if (equipped)
+        expect(room.decisions[0]?.checks).toContainEqual(
+          expect.objectContaining({
+            area: "帰路",
+            detail: "前線で継続・本拠点固有の作業なし",
+          }),
+        );
+      expect(state().prospect).toEqual(history);
+      return;
+    }
+    expect(approach).toMatchObject({ workshopDoor: { cross: false } });
+    if (!approach) throw Error("missing approach");
+    await walk(approach);
+    expect(c.position).toEqual({ x: 0.5, y: 80, z: 1.5 });
+    const gate = next();
+    expect(gate).toMatchObject({ workshopDoor: { cross: true } });
+    if (!gate) throw Error("missing crossing");
+    await walk(gate);
+    expect(c.position).toEqual({ x: 0.5, y: 80, z: -0.5 });
+    expect(next()).toMatchObject({ timber: root, op: { kind: "move_to" } });
+    expect(state().prospect).toEqual(history);
+    expect(state().relay?.work).toEqual(work);
+  },
+);
+
 it.each([
   "inside",
   "at button",
@@ -1092,35 +1243,13 @@ it.each([
 ])(
   "leaves the surface workshop for the lit mine after death with a surviving relay (%s)",
   async (mode) => {
-    const { world, blocks, state, agent, store } = setup();
-    const home = { x: 0, y: 80, z: 6 };
-    const work = { x: 0, y: 26, z: -55 };
-    const chest = { ...work, x: 1 };
-    const table = { ...work, x: -1 };
-    blocks.set(key(chest), "chest");
-    blocks.set(key(table), "crafting_table");
-    const put = (z: number, y: number, name: string, x = 0) =>
-      blocks.set(key({ x, y, z }), name);
-    for (let z = -1; z <= 7; z++)
-      for (let x = -2; x <= 2; x++) {
-        put(z, 79, "oak_planks", x);
-        if (z >= 0 && (z === 0 || z === 7 || Math.abs(x) === 2))
-          for (const y of [80, 81]) put(z, y, "oak_planks", x);
-      }
-    put(6, 80, "chest");
-    put(0, 80, "iron_door");
-    put(0, 81, "iron_door");
-    put(-1, 81, "stone_button", -1);
-    if (mode !== "missing button") put(1, 81, "stone_button", 1);
+    const { world, blocks, state, agent, store, put, home, work, history } =
+      surfaceWorkshopWithRelay(mode);
     // A short first leg still ends inside the 24-block home restriction.
     const steps = mode === "near landing" ? 10 : 18;
     const landing = { x: 0, y: home.y - steps, z: -1 - steps };
     for (let z = -2; z >= landing.z; z--) put(z, home.y + z, "stone");
     blocks.set(key(landing), "torch");
-    const history = Array.from({ length: 12 }, (_, x) => ({
-      ...home,
-      x: 20 + x,
-    }));
     const c = {
       ...world.context(),
       position: work,
@@ -1132,22 +1261,6 @@ it.each([
         stick: 8,
       },
     };
-    store.writeRoom({
-      ...state(),
-      landmarks: { home, respawn: home },
-      prospect: history,
-      experience: initialExperience(c.dimension, Date.now()),
-      locks: mode === "use locked" ? ["use"] : [],
-      relay: {
-        dimension: c.dimension,
-        work,
-        entry: { ...work, z: -54 },
-        chest,
-        crafting_table: table,
-        placed: ["chest", "crafting_table"],
-        visits: 1,
-      },
-    });
     const room = new ControlRoom(
       store,
       {
@@ -1159,17 +1272,7 @@ it.each([
       agent,
     );
     room.life("死亡", true);
-    const next = () => room.provision(view, () => false);
-    const walk = (a: Parameters<ControlRoom["supply"]>[0]) =>
-      room.supply(
-        a,
-        async (op) => {
-          if (op.kind !== "move_to") throw Error("expected a walk");
-          c.position = op.position;
-          return view;
-        },
-        () => true,
-      );
+    const { next, walk } = supplyWalk(room, c);
     // The inside button is five blocks from home, beyond the local supply radius.
     c.position = { x: 0.5, y: 80, z: 1.5 };
     if (mode === "inside") {

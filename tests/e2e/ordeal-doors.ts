@@ -321,10 +321,12 @@ export async function resumeOutsideTrial(
   body: PlayerBody,
   r: LocalRcon,
   bot: string,
-  mode: "mine" | "signed" | "pause" | "interrupted" | "relay" = "pause",
+  mode:
+    "mine" | "signed" | "pause" | "interrupted" | "relay" | "timber" = "pause",
 ) {
   const mine = mode !== "pause";
-  const relay = mode === "relay";
+  const timber = mode === "timber";
+  const relay = mode === "relay" || timber;
   const interrupted = mode === "interrupted";
   const signed = mode === "signed" || interrupted;
   // Leave a fresh working face beyond the visited treads.
@@ -412,15 +414,14 @@ export async function resumeOutsideTrial(
       "tp " + bot + " 0.5 208 -6.5 0 0",
       "clear " + bot,
       ...[
-        "iron_pickaxe",
+        ...(timber ? [] : ["iron_pickaxe"]),
         "iron_sword",
         "iron_shovel",
         "iron_axe",
         "iron_hoe",
         "bread 12",
         "torch 48",
-        "stick 8",
-        "stone_pickaxe 2",
+        ...(timber ? [] : ["stick 8", "stone_pickaxe 2"]),
       ].map((item) => "give " + bot + " " + item),
     ])
       await r.command(cmd);
@@ -460,10 +461,18 @@ export async function resumeOutsideTrial(
         ])
           await r.command(cmd);
       }
+      if (timber) {
+        // The tree is reachable from the west side of the landing. Keep
+        // the lit descent open so that it remains an alternative route.
+        await r.command("fill -12 207 -12 -2 207 -2 grass_block");
+        await r.command("fill -7 208 -6 -7 210 -6 oak_log");
+        await r.command("fill -8 211 -7 -6 211 -5 oak_leaves[persistent=true]");
+      }
       await r.command(`tp ${bot} 0.5 208 ${relay ? 1.5 : 3.5} 180 0`);
-      await r.command(
-        "item replace entity " + bot + " weapon.mainhand with iron_pickaxe",
-      );
+      if (!timber)
+        await r.command(
+          "item replace entity " + bot + " weapon.mainhand with iron_pickaxe",
+        );
       await r.command("setblock 0 210 3 sea_lantern");
     }
     await delay(700);
@@ -477,7 +486,9 @@ export async function resumeOutsideTrial(
         async (op) => {
           if (op.kind !== "move_to") return null;
           const res = await body.execute(op, undefined, false, {
-            terrain: () => room.navigation(dimension),
+            ...(step.timberWater
+              ? { timberWater: step.timberWater }
+              : { terrain: () => room.navigation(dimension) }),
             ...(step.workshopDoor ? { workshopDoor: step.workshopDoor } : {}),
             securePassage: (position) =>
               room.permits(
@@ -610,7 +621,14 @@ export async function resumeOutsideTrial(
           key(cell(await readServerPosition(r, bot))) !== "0,208,1" ||
           c.health !== 20 ||
           c.food !== 20 ||
-          !c.stock.iron_pickaxe ||
+          (timber
+            ? !c.stock.iron_axe ||
+              c.stock.stick ||
+              Object.keys(c.stock).some((name) =>
+                /_(?:pickaxe|log|planks)$/u.test(name),
+              ) ||
+              client.survey.block({ x: -7, y: 208, z: -6 }) !== "oak_log"
+            : !c.stock.iron_pickaxe) ||
           (c.stock.bread ?? 0) < 8 ||
           (c.stock.torch ?? 0) < 24 ||
           c.stock.raw_iron ||
@@ -618,7 +636,7 @@ export async function resumeOutsideTrial(
           c.stock.cobblestone
         )
           throw new SmokeError("WORLD_FIXTURE_FAILED");
-        checkpoint("relay-departure-ready");
+        checkpoint(timber ? "timber-exit-ready" : "relay-departure-ready");
       }
       const before = visits().length;
       for (const cross of relay ? [true] : [false, true]) {
@@ -650,6 +668,71 @@ export async function resumeOutsideTrial(
           visits().length !== before
         )
           return false;
+      }
+      if (timber) {
+        const logs = () =>
+          readInventoryCount(r, bot, "oak_log", "#timber", "fixture");
+        if (await logs()) throw new SmokeError("WORLD_FIXTURE_FAILED");
+        let cuts = 0;
+        for (let i = 0; i < 12; i++) {
+          const step = await next();
+          checkpoint("timber-exit-" + (step?.op?.kind ?? "idle"));
+          if (!step?.op || step.workshopDoor || step.survey) return false;
+          if (step.op.kind === "move_to") {
+            await walk(step);
+          } else {
+            await room.supply(
+              step,
+              async (op, _phase, expected, confirmDig) => {
+                if (op.kind === "dig") {
+                  const p = op.position;
+                  if (
+                    p.x !== -7 ||
+                    p.z !== -6 ||
+                    expected !== "oak_log" ||
+                    !confirmDig
+                  )
+                    throw new SmokeError("WORLD_FIXTURE_FAILED");
+                  // Match the runtime's aim before checking the actual log.
+                  await body.execute({
+                    kind: "look",
+                    target: { x: p.x + 0.5, y: p.y + 0.5, z: p.z + 0.5 },
+                  });
+                } else if (op.kind !== "equip" && op.kind !== "collect_item")
+                  throw new SmokeError("JOURNEY_INCOMPLETE");
+                const result = await body.execute(
+                  op,
+                  undefined,
+                  op.kind === "dig",
+                  confirmDig ? { confirmDig } : undefined,
+                );
+                if (result.status !== "successful") {
+                  // A falling log can be picked up before collection starts.
+                  if (op.kind === "collect_item") return null;
+                  throw new SmokeError("JOURNEY_INCOMPLETE");
+                }
+                if (op.kind === "dig") cuts++;
+                return body.observe();
+              },
+              () => true,
+            );
+          }
+          await delay(650);
+          if (cuts !== 3) continue;
+          const held = await logs();
+          if (!held) continue;
+          const follow = await next();
+          checkpoint(
+            `timber-exit-logs-${held}-next-${follow?.op?.kind ?? "idle"}`,
+          );
+          await r.command(
+            `execute store success score #intact fixture run execute if block -7 208 -6 air if block -7 209 -6 air if block -7 210 -6 air if block 0 208 0 iron_door[open=false] if block 0 209 0 iron_door if block -1 209 -1 stone_button if block 1 209 1 stone_button if block -1 208 0 iron_block if block 1 208 0 iron_block if block 0 208 ${home.z} chest if block 2 208 5 crafting_table if block 4 ${bottom} ${chest.z} chest if block 4 ${bottom} ${table.z} crafting_table`,
+          );
+          return (
+            !!follow?.op && (await readScore(r, "#intact", "fixture")) === 1
+          );
+        }
+        return false;
       }
       const down = await next();
       checkpoint(
@@ -867,6 +950,8 @@ export async function resumeOutsideTrial(
     store.close();
     await r.command("clear " + bot);
     await r.command("tp " + bot + " 0.5 70 0.5");
+    if (timber)
+      await r.command("kill @e[type=item,x=-12,y=207,z=-12,dx=10,dy=5,dz=10]");
     if (mine)
       await r.command(`fill -2 ${bottom - 5} ${-depth - 6} 2 208 -2 air`);
     if (relay)
