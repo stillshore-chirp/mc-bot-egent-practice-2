@@ -876,6 +876,177 @@ export async function galleryRetraceTrial(
   }
 }
 
+// Two remembered runs on the same level. The eleven-step dry route
+// turns south before the only natural face comes into view.
+export async function galleryTransferTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+) {
+  const store = CompanionStore.open(":memory:");
+  const w = client.survey;
+  const home = { x: 0, y: 80, z: -18 };
+  const work = { ...home, y: 26 };
+  const start = { x: 11, y: 16, z: -18 };
+  const end = { x: 6, y: 16, z: -12 };
+  const face = { ...end, x: 7, y: 17 };
+  const visible = () => w.visibleFloor({ ...face, y: 18 });
+  const at = async () => cell(await readServerPosition(r, bot));
+  try {
+    for (const cmd of [
+      "difficulty peaceful",
+      "time set 3000",
+      "setblock -2 70 3 air",
+      "fill -4 14 -20 13 20 -10 cobblestone",
+      "fill -2 15 -18 11 15 -12 stone",
+      "fill -2 16 -18 11 18 -18 air",
+      "fill 6 16 -18 6 18 -12 air",
+      "fill -2 16 -12 6 18 -12 air",
+      "fill 7 16 -12 8 18 -12 stone",
+      "setblock 11 16 -18 torch",
+      "setblock 6 16 -18 torch",
+      "setblock 6 16 -15 torch",
+      "fill -1 25 -19 1 25 -17 stone",
+      "fill -1 26 -19 1 28 -17 air",
+      "setblock 0 26 -19 chest",
+      "setblock 0 26 -17 crafting_table",
+      "setblock 1 26 -19 furnace",
+      "setblock -1 26 -18 torch",
+      "clear " + bot,
+      "item replace entity " + bot + " weapon.mainhand with stone_pickaxe",
+      ...["stone_pickaxe", "torch 8", "cooked_beef 11"].map(
+        (item) => "give " + bot + " " + item,
+      ),
+      "tp " + bot + " 11.5 16 -17.5 90 0",
+    ])
+      await r.command(cmd);
+    await delay(900);
+    const c = w.context();
+    const { dimension } = c;
+    const now = Date.now();
+    const experience = initial(dimension, now - 60000);
+    experience.depart = now - 60000;
+    experience.descended = true;
+    experience.alarm = "無収穫の調査が継続";
+    experience.galleries = [
+      { y: 16, line: start.z, alongX: true, low: -2, high: start.x },
+      { y: 16, line: end.z, alongX: true, low: -2, high: end.x },
+    ];
+    if (
+      key(await at()) !== key(start) ||
+      c.food !== 20 ||
+      c.health !== 20 ||
+      c.stock.stone_pickaxe !== 2 ||
+      c.stock.cooked_beef !== 11 ||
+      c.stock.torch !== 8 ||
+      w.block(face) !== "stone" ||
+      visible() ||
+      nearbyWorkface(w, c, experience, () => false, now, home)
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    store.writeRoom(
+      roomSchema.parse({
+        landmarks: { home },
+        experience,
+        prospect: [start],
+        relay: {
+          dimension,
+          work,
+          entry: { ...work, x: -1 },
+          chest: { ...work, z: -19 },
+          crafting_table: { ...work, z: -17 },
+          furnace: { ...work, x: 1, z: -19 },
+          placed: ["chest", "crafting_table"],
+          visits: 1,
+          cache: { at: now, stock: {} },
+          stay: { depart: now - 120000, probes: 0 },
+        },
+      }),
+    );
+    const room = makeRoom(client, store);
+    checkpoint("gallery-transfer-hidden");
+    for (const stage of ["walk", "cut"]) {
+      const step = room.provision(await body.observe(), () => false);
+      const op = step?.op;
+      checkpoint(`gallery-transfer-${stage}-${op?.kind ?? "idle"}`);
+      if (!step || !op) return false;
+      if (op.kind === "move_to" && key(cell(op.position)) === key(work)) {
+        checkpoint("gallery-transfer-return-to-relay");
+        return false;
+      }
+      if (
+        stage === "walk"
+          ? op.kind !== "move_to" || key(cell(op.position)) !== key(end)
+          : op.kind !== "dig" || key(op.position) !== key(face)
+      )
+        return false;
+      const progress = { done: false };
+      await room.supply(
+        step,
+        async (action, _phase, _expected, guard) => {
+          if (action.kind === "dig") {
+            const p = action.position;
+            const looked = await body.execute({
+              kind: "look",
+              target: { x: p.x + 0.5, y: p.y + 0.5, z: p.z + 0.5 },
+            });
+            if (looked.status !== "successful") return null;
+          }
+          const operationId = randomUUID();
+          store.save({
+            activeOperation: {
+              operationId,
+              operation: action,
+              expectedOutcome: step.phase,
+            },
+          });
+          const result = await body.execute(action, undefined, false, {
+            ...(guard ? { confirmDig: guard } : {}),
+            ...(step.survey && step.resumeFace
+              ? { stopOnStall: "resumeFace" as const }
+              : {}),
+          });
+          store.recordOutcome(
+            {
+              operationId,
+              operation: result.operation,
+              status: result.status,
+              summary: step.phase,
+            },
+            result,
+          );
+          progress.done = result.status === "successful";
+          return progress.done ? body.observe() : null;
+        },
+        () => true,
+      );
+      await delay(350);
+      if (!progress.done || key(await at()) !== key(end)) return false;
+      if (stage === "walk") {
+        if (!visible() || w.block(face) !== "stone") return false;
+        checkpoint("gallery-transfer-arrived");
+      }
+    }
+    await r.command(
+      `execute store success score #transfer fixture run execute if block 7 17 -12 air if block 7 16 -12 stone if block 6 15 -12 stone if items entity ${bot} weapon.mainhand stone_pickaxe[damage=1]`,
+    );
+    if (
+      (await readScore(r, "#transfer", "fixture")) !== 1 ||
+      roomSchema.parse(store.readRoom()).experience?.probes !== 1
+    )
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    checkpoint("gallery-transfer-mined");
+    return true;
+  } finally {
+    store.close();
+    await r.command("tp " + bot + " 0.5 70 0.5");
+    await r.command("clear " + bot);
+    await r.command("fill -4 14 -20 13 20 -10 stone");
+    await r.command("fill -1 25 -19 1 28 -17 stone");
+  }
+}
+
 // Begin at a previously reached iron landing. The only visible natural
 // face is one level below it. The room must choose the stance and both cuts.
 export async function lowFaceTrial(

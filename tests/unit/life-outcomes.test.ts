@@ -8,6 +8,7 @@ import {
   Prospect,
   climbBack,
   ironLandings,
+  nearbyGallery,
   nearbyWorkface,
   closerLeg,
   rememberedEntry,
@@ -2826,6 +2827,75 @@ it("ranks only walked iron landings and skips failed or unproductive visits", ()
   expect(ironLandings(c, home, e, 30)).toEqual([far]);
   record(e, "visit", address("gallery", far), "move_to", b, b, true, 30, 40);
   expect(ironLandings(c, home, e, 50)).toEqual([]);
+});
+
+it.each([
+  "dry",
+  "too long",
+  "wall",
+  "water",
+  "protected",
+  "visited",
+  "failed",
+  "adjacent",
+  "unknown",
+  "lower",
+  "other dimension",
+  "no departure",
+] as const)("gallery transfer checks route and history (%s)", (mode) => {
+  const e = initial("overworld", 1);
+  if (mode !== "no departure") e.depart = 1;
+  e.descended = true;
+  const c = {
+    dimension: mode === "other dimension" ? "the_nether" : "overworld",
+    position: { x: 0, y: 16, z: 0 },
+  } as Context;
+  // A U-shaped tunnel puts the nearer end eight blocks away through rock,
+  // but reaching it on foot takes 8 + 8 + 8 steps. The far end takes 28.
+  const end = {
+    x: 0,
+    y: mode === "lower" ? 15 : 16,
+    z: mode === "too long" ? 9 : 8,
+  };
+  e.galleries =
+    mode === "adjacent"
+      ? [{ y: 16, alongX: true, line: 0, low: 0, high: 1 }]
+      : mode === "unknown"
+        ? []
+        : [{ y: end.y, alongX: true, line: end.z, low: -4, high: 0 }];
+  const middle = (p: typeof end) => p.x === 8 && p.z === 4;
+  const w: World = {
+    context: () => c,
+    recipe: () => undefined,
+    visibleFloor: () => false,
+    blockLight: () => 10,
+    block: (p) => {
+      const { x, y, z } = p;
+      if (mode === "lower" && z === end.z && x >= -4 && x <= 0 && y === 15)
+        return "air";
+      if (y !== 16 && y !== 17) return "stone";
+      if (middle(p)) {
+        if (mode === "wall") return "stone";
+        if (mode === "water" && y === 16) return "water";
+      }
+      return (z === 0 && x >= 0 && x <= 8) ||
+        (x === 8 && z >= 0 && z <= end.z) ||
+        (z === end.z && x >= -4 && x <= 8)
+        ? "air"
+        : "stone";
+    },
+  };
+  const site = address("gallery", end);
+  if (mode === "visited") {
+    record(e, "first", site, "move_to", b, b, true, 10, 20);
+    record(e, "again", site, "move_to", b, b, true, 30, 40);
+  }
+  if (mode === "failed")
+    record(e, "miss", site, "move_to", b, undefined, false, 30, 40);
+  const reject = (p: typeof end) => mode === "protected" && middle(p);
+  const target = nearbyGallery(w, c, e, reject, 50);
+  if (mode === "dry") expect(target).toEqual(end);
+  else expect(target).toBeUndefined();
 });
 
 it("tries the other landing after returning without a cut and restores proximity after digging", () => {

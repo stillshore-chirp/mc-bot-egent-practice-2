@@ -114,6 +114,67 @@ export function canWorkAtDepth(home: Point, y: number, resumeFace: boolean) {
   );
 }
 
+// With no visible face left, a known junction around a corner may be
+// closer than a trip to the workshop. Rank by walking distance. Inspect
+// the walls only after arrival, never use unseen ore as a destination.
+export function nearbyGallery(
+  w: World,
+  c: Context,
+  e: Experience,
+  reject: (p: Point) => boolean,
+  now: number,
+) {
+  if (!e.depart || e.dimension !== c.dimension || !e.galleries?.length) return;
+  const here = cell(c.position);
+  const limit = 24;
+  const cut = e.sites.find((s) => s.result === "新しい岩面")?.at ?? 0;
+  const visited = new Set(
+    e.sites
+      .filter(
+        (s) =>
+          s.retry > now ||
+          s.at >= Math.max(cut, e.depart ?? now) ||
+          now - s.at < 120000,
+      )
+      .map((s) => s.key),
+  );
+  const ends = new Set<string>();
+  for (const run of e.galleries) {
+    if (run.y !== here.y) continue;
+    for (const n of [run.low, run.high]) {
+      const p = {
+        x: run.alongX ? n : run.line,
+        y: run.y,
+        z: run.alongX ? run.line : n,
+      };
+      const d = distance(here, p);
+      const key = address("gallery", p);
+      if (d > 1 && d <= limit && !visited.has(key)) ends.add(key);
+    }
+  }
+  if (!ends.size) return;
+  // Restrict the connected survey to the current level and passable,
+  // supported cells. An endpoint in memory does not prove a route.
+  const blocked = (p: Point) =>
+    Math.abs(p.y - here.y) > 1 ||
+    reject(p) ||
+    (p.y < here.y
+      ? !galleryFloor(w.block(p) ?? "")
+      : !/^(air|torch)$/u.test(w.block(p) ?? ""));
+  let next: Point | undefined;
+  surfaceRoutes(
+    w,
+    here,
+    blocked,
+    limit,
+    (p) => {
+      if (!next && ends.has(address("gallery", p))) next = p;
+    },
+    galleryFloor,
+  )();
+  return next;
+}
+
 // A flooded heading or a pickup off the axis does not exhaust the level.
 // Only route to connected dry footing; the next decision observes the face again.
 export function nearbyWorkface(

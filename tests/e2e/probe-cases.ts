@@ -43,6 +43,7 @@ export const cases = [
   "ore-screen",
   "ore-corner",
   "reserve-face",
+  "gallery-transfer",
   "gallery-retrace",
   "low-face",
   "reserve-scan",

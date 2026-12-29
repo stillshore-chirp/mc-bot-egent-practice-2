@@ -951,6 +951,111 @@ it.each([
   },
 );
 
+it.each(["ready", "low torches", "hungry", "move_to", "dig"] as const)(
+  "gallery transfer bypasses the relay only when prepared to mine (%s)",
+  (mode) => {
+    const { store, world, blocks, state, agent } = setup();
+    const home = { x: 0, y: 80, z: 0 };
+    const work = { ...home, y: 26 };
+    const start = { x: 11, y: 16, z: 0 };
+    const end = { x: 6, y: 16, z: 6 };
+    const now = Date.now();
+    const s = state();
+    s.landmarks = { home };
+    s.prospect = [start];
+    s.experience = initialExperience("overworld", now - 60000);
+    s.experience.depart = now - 60000;
+    s.experience.descended = true;
+    s.experience.alarm = "無収穫の調査が継続";
+    s.experience.galleries = [start, end].map((p) => ({
+      y: p.y,
+      line: p.z,
+      alongX: true,
+      low: -2,
+      high: p.x,
+    }));
+    s.relay = {
+      dimension: "overworld",
+      work,
+      entry: { ...work, x: -1 },
+      chest: { ...work, z: -1 },
+      crafting_table: { ...work, z: 1 },
+      furnace: { ...work, x: 1, z: -1 },
+      placed: ["chest", "crafting_table"],
+      visits: 1,
+      stay: { depart: now - 120000, probes: 0 },
+      cache: { at: now, stock: {} },
+    };
+    if (mode === "move_to" || mode === "dig") s.locks.push(mode);
+    store.writeRoom(s);
+    for (const name of ["chest", "crafting_table", "furnace"] as const) {
+      const p = s.relay[name];
+      if (p) blocks.set(key(p), name);
+    }
+    blocks.set(key(s.relay.entry), "torch");
+    const stock = {
+      stone_pickaxe: 2,
+      torch: mode === "low torches" ? 4 : 8,
+      cooked_beef: 11,
+    };
+    const pick = { name: "stone_pickaxe", count: 1, durability: 90, slot: 9 };
+    const held = {
+      ...view,
+      self: {
+        ...view.self,
+        position: start,
+        equipment: { hand: pick },
+        inventory: [
+          pick,
+          { ...pick, slot: 10 },
+          { name: "torch", count: stock.torch, slot: 11 },
+          { name: "cooked_beef", count: 11, slot: 12 },
+        ],
+      },
+    } as unknown as PlayerBodyObservation;
+    const room = new ControlRoom(
+      store,
+      {
+        ...world,
+        context: () => ({
+          ...world.context(),
+          position: start,
+          stock,
+          food: mode === "hungry" ? 13 : 20,
+        }),
+        block: (p) => {
+          const { x, y, z } = p;
+          if (y >= 25) return y === 25 ? "stone" : world.block(p);
+          if (y === 15) return "stone";
+          if (y >= 16 && y <= 18) {
+            if (z === end.z && x === end.x + 1) return "stone";
+            // Five steps west to the bend, then six south to the hidden face.
+            if (
+              (z === 0 && x >= -2 && x <= start.x) ||
+              (x === end.x && z >= 0 && z <= end.z) ||
+              (z === end.z && x >= -2 && x <= end.x)
+            )
+              return "air";
+          }
+          return "cobblestone";
+        },
+        visibleFloor: () => false,
+        blockLight: () => 10,
+      },
+      agent,
+    );
+    const next = room.provision(held, () => false);
+    const direct = {
+      kind: "move_to",
+      position: { x: end.x + 0.5, y: end.y, z: end.z + 0.5 },
+    };
+    if (mode === "ready")
+      expect(next).toMatchObject({ op: direct, survey: end, returning: false });
+    else if (mode === "move_to") expect(next?.op?.kind).not.toBe("move_to");
+    else expect(next?.op ?? {}).not.toMatchObject(direct);
+  },
+);
+
 it.each([
   [8, 8, 20],
   [3, 8, 20],
