@@ -98,6 +98,7 @@ import {
 import {
   blindMealTrial,
   interruptedMealTrial,
+  witchCornerTrial,
   mealContactTrial,
   mealReturnTrial,
   recoveryCropTrial,
@@ -684,6 +685,8 @@ export async function verifyOrdeal(
           "distant",
         ),
       "pinned-miner": () => pinnedMiner(client, body, r, bot, owner, create),
+      "witch-corner": () =>
+        witchCornerTrial(client, body, r, bot, owner, create),
       "meal-stairs": () =>
         interruptedMealTrial(client, body, r, bot, owner, create, true),
       "meal-hit": () =>
