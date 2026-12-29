@@ -634,6 +634,189 @@ export async function treadTurnTrial(
   checkpoint("tread-intact");
 }
 
+// Begin at a previously reached iron landing. The only visible natural
+// face is one level below it. The room must choose the stance and both cuts.
+export async function lowFaceTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+) {
+  const store = CompanionStore.open(":memory:");
+  const home = { x: 0, y: 80, z: -18 };
+  const work = { ...home, y: 26 };
+  const landing = { x: 11, y: 16, z: -18 };
+  const stance = { x: 13, y: 15, z: -18 };
+  const foot = { ...stance, x: 14 };
+  const head = { ...foot, y: 16 };
+  const at = async () => cell(await readServerPosition(r, bot));
+  const w = client.survey;
+  try {
+    for (const cmd of [
+      "difficulty peaceful",
+      "time set 3000",
+      // As with the stair trial, isolate the mining choice from the
+      // shared fixture's uninspected surface storage.
+      "setblock -2 70 3 air",
+      "fill 9 13 -20 16 20 -16 cobblestone",
+      "fill 11 16 -18 13 19 -18 air",
+      "fill 12 15 -18 13 15 -18 air",
+      "fill 12 14 -18 15 14 -18 stone",
+      "fill 14 15 -18 15 16 -18 stone",
+      "setblock 14 17 -18 air",
+      "setblock 11 16 -18 torch",
+      "fill -1 25 -19 1 25 -17 stone",
+      "fill -1 26 -19 1 28 -17 air",
+      "setblock 0 26 -19 chest",
+      "setblock 0 26 -17 crafting_table",
+      "setblock -1 26 -18 torch",
+      "clear " + bot,
+      `item replace entity ${bot} weapon.mainhand with iron_pickaxe`,
+      `item replace entity ${bot} weapon.offhand with shield`,
+      `item replace entity ${bot} armor.head with iron_helmet`,
+      `item replace entity ${bot} armor.chest with iron_chestplate`,
+      `item replace entity ${bot} armor.legs with iron_leggings`,
+      `item replace entity ${bot} armor.feet with iron_boots`,
+      ...[
+        "iron_sword",
+        "iron_shovel",
+        "iron_axe",
+        "iron_hoe",
+        "bread 12",
+        "torch 64",
+        "raw_iron 19",
+      ].map((item) => `give ${bot} ${item}`),
+      `tp ${bot} 11.5 16 -17.5 -90 15`,
+    ])
+      await r.command(cmd);
+    await delay(800);
+    if (
+      key(await at()) !== key(landing) ||
+      w.block(head) !== "stone" ||
+      w.block(foot) !== "stone" ||
+      !w.visibleFloor({ ...head, y: head.y + 1 })
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    const dimension = w.context().dimension;
+    const experience = initial(dimension, Date.now());
+    experience.depart = Date.now();
+    experience.descended = true;
+    experience.galleries = [
+      { y: 16, line: -18, alongX: true, low: 7, high: 11 },
+    ];
+    store.writeRoom(
+      roomSchema.parse({
+        landmarks: { home },
+        experience,
+        prospect: [landing],
+        relay: {
+          dimension,
+          work,
+          entry: { ...work, x: -1 },
+          chest: { ...work, z: -19 },
+          crafting_table: { ...work, z: -17 },
+          placed: ["chest", "crafting_table"],
+          visits: 1,
+          cache: { at: Date.now(), stock: {} },
+          stay: { depart: experience.depart, probes: 0 },
+        },
+      }),
+    );
+    const room = makeRoom(client, store);
+    const stages = [stance, head, foot, foot];
+    const pickups = new Set<number>();
+    for (let i = 0; i < stages.length;) {
+      const target = stages[i];
+      if (!target) return false;
+      const view = await body.observe();
+      const step = room.provision(view, () => false);
+      const op = step?.op;
+      checkpoint(`low-face-${i}-${op?.kind ?? "idle"}`);
+      if (!step || !op || step.returning) return false;
+      const pickup =
+        i >= 2 &&
+        op.kind === "collect_item" &&
+        pickups.size < 2 &&
+        !pickups.has(op.entityId) &&
+        view.perception.nearbyDroppedItems?.entities.some(
+          (d) => d.id === op.entityId && d.droppedItem?.name === "cobblestone",
+        );
+      if (
+        !pickup &&
+        (i === 0 || i === 3
+          ? op.kind !== "move_to" || key(cell(op.position)) !== key(target)
+          : op.kind !== "dig" || key(op.position) !== key(target))
+      )
+        return false;
+      const progress = { dispatched: false };
+      await room.supply(
+        step,
+        async (action, _phase, _expected, guard) => {
+          if (action.kind === "dig") {
+            const p = action.position;
+            const look = await body.execute({
+              kind: "look",
+              target: { x: p.x + 0.5, y: p.y + 0.5, z: p.z + 0.5 },
+            });
+            if (look.status !== "successful") return null;
+          }
+          const operationId = randomUUID();
+          store.save({
+            activeOperation: {
+              operationId,
+              operation: action,
+              expectedOutcome: step.phase,
+            },
+          });
+          const result = await body.execute(action, undefined, false, {
+            ...(guard ? { confirmDig: guard } : {}),
+            ...(i === 0 ? { stopOnStall: "resumeFace" as const } : {}),
+          });
+          store.recordOutcome(
+            {
+              operationId,
+              operation: result.operation,
+              status: result.status,
+              summary: step.phase,
+            },
+            result,
+          );
+          progress.dispatched = true;
+          if (result.status !== "successful") {
+            if (pickup && result.status === "failed") return null;
+            throw new SmokeError("MOVE_NOT_CONFIRMED");
+          }
+          return body.observe();
+        },
+        () => true,
+      );
+      if (!progress.dispatched) return false;
+      await delay(400);
+      if (pickup) {
+        pickups.add(op.entityId);
+        for (let n = 0; !room.provisionDue && n < 10; n++) await delay(100);
+        continue;
+      }
+      if (key(await at()) !== key(i === 3 ? foot : stance)) return false;
+      if (i === 0) checkpoint("low-face-arrived-15");
+      i++;
+    }
+    await r.command(
+      `execute store success score #low fixture run execute if block 14 15 -18 air if block 14 16 -18 air if block 14 14 -18 stone if block 13 14 -18 stone if block 15 16 -18 stone if items entity ${bot} weapon.mainhand iron_pickaxe[damage=2]`,
+    );
+    return (
+      (await readScore(r, "#low", "fixture")) === 1 &&
+      roomSchema.parse(store.readRoom()).experience?.probes === 2
+    );
+  } finally {
+    store.close();
+    await r.command("tp " + bot + " 0.5 70 0.5");
+    await r.command("clear " + bot);
+    await r.command("fill 9 13 -20 16 20 -16 stone");
+    await r.command("fill -1 25 -19 1 28 -17 stone");
+  }
+}
+
 export async function wallDirectionTrial(
   client: MineflayerClient,
   body: PlayerBody,
@@ -641,6 +824,7 @@ export async function wallDirectionTrial(
   bot: string,
 ) {
   const w = client.survey;
+  const home = { x: 11, y: 80, z: -18 };
   for (const dx of [1, -1] as const) {
     const x = 11 + dx;
     const target = { x: x + dx, y: 17, z: -18 };
@@ -660,7 +844,7 @@ export async function wallDirectionTrial(
     const e = initial(w.context().dimension, Date.now());
     const visible = () => w.visibleFloor({ ...target, y: 18 });
     const choose = () =>
-      nearbyWorkface(w, w.context(), e, () => false, Date.now());
+      nearbyWorkface(w, w.context(), e, () => false, Date.now(), home);
     const behind = choose();
     if (visible() || behind?.x !== 11 - dx || w.block(target) !== "stone")
       throw new SmokeError("WORLD_FIXTURE_FAILED");
@@ -726,6 +910,7 @@ export async function faceStallTrial(
   const w = client.survey;
   const driver = client.requireBot();
   const start = { x: 11, y: 15, z: -18 };
+  const home = { ...start, y: 52 };
   for (const cmd of [
     "fill 8 14 -20 14 20 -16 stone",
     "fill 11 15 -18 12 17 -18 air",
@@ -738,7 +923,7 @@ export async function faceStallTrial(
   await delay(850);
   const e = initial(w.context().dimension, Date.now());
   const choose = () =>
-    nearbyWorkface(w, w.context(), e, () => false, Date.now());
+    nearbyWorkface(w, w.context(), e, () => false, Date.now(), home);
   const first = choose();
   if (
     !first ||
@@ -806,7 +991,7 @@ export async function faceStallTrial(
     Date.now(),
   );
   const trip = new Prospect();
-  trip.resumeLevel(w.context(), { ...start, y: 52 });
+  trip.resumeLevel(w.context(), home);
   checkpoint("face-retry-arrived");
   const cut = trip.branchStep(w, w.context(), () => false, e);
   if (cut?.kind !== "dig" || cut.rock !== "stone")

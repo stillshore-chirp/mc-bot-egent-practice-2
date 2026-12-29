@@ -8,6 +8,7 @@ import { address, passageKey } from "./outcomes.js";
 import { move, type Context } from "./planning.js";
 import {
   Prospect,
+  canWorkAtDepth,
   ironLandings,
   nearbyWorkface,
   type Walk,
@@ -261,6 +262,7 @@ export function exploreRock(
       );
       if (
         tip &&
+        canWorkAtDepth(distantBase, tip.y, true) &&
         !exp.sites.some(
           (site) => site.key === address("gallery", tip) && site.retry > now,
         )
@@ -281,6 +283,7 @@ export function exploreRock(
         exp,
         (q) => restricted(q) || protectedWall(s, c.dimension, q),
         now,
+        distantBase,
       );
       if (p) {
         const reposition: Walk = {

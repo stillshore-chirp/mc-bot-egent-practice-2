@@ -103,6 +103,16 @@ export function ironLandings(
         distance(c.position, a) - distance(c.position, b),
     );
 }
+// Repositioning can take a level gallery a few blocks below the target.
+// Keep the descent target and distant landing search unchanged, but use
+// the same working depth when choosing a nearby face and after arrival.
+export function canWorkAtDepth(home: Point, y: number, resumeFace: boolean) {
+  return (
+    home.y - y >= 14 &&
+    (y >= lowestIronLanding(home) || (resumeFace && onIronLevel(home, y)))
+  );
+}
+
 // A flooded heading or a pickup off the axis does not exhaust the level.
 // Only route to connected dry footing; the next decision observes the face again.
 export function nearbyWorkface(
@@ -111,6 +121,7 @@ export function nearbyWorkface(
   e: Experience,
   reject: (p: Point) => boolean,
   now: number,
+  home: Point,
 ) {
   if (c.dimension !== e.dimension) return;
   const here = cell(c.position);
@@ -124,6 +135,7 @@ export function nearbyWorkface(
     (p) => {
       if (
         Math.abs(p.y - here.y) > 2 ||
+        !canWorkAtDepth(home, p.y, true) ||
         !dry(p) ||
         !dry({ ...p, y: p.y + 1 }) ||
         e.sites.some(
@@ -1099,8 +1111,7 @@ export class Prospect {
       !this.home ||
       this.dimension !== c.dimension ||
       this.misses ||
-      this.home.y - here.y < 14 ||
-      here.y < lowestIronLanding(this.home)
+      !canWorkAtDepth(this.home, here.y, this.resumedFace)
     ) {
       if (this.wallStop) checks?.reject("掘進", "作業高度または到達条件外");
       return;

@@ -37,6 +37,7 @@ export const cases = [
   "iron-arrival",
   "ore-screen",
   "reserve-face",
+  "low-face",
   "continue-stairs",
   "stairs",
   "timber",

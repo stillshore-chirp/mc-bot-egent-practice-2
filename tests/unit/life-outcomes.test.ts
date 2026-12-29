@@ -2752,6 +2752,7 @@ it("tries the other landing after returning without a cut and restores proximity
 
 it("finds another visible dry wall on the same level after leaving the axis", () => {
   const e = initial("overworld", 1);
+  const home = { x: 0, y: 80, z: 0 };
   const c = {
     dimension: e.dimension,
     position: { x: 0, y: 16, z: 0 },
@@ -2761,14 +2762,126 @@ it("finds another visible dry wall on the same level after leaving the axis", ()
       p.y === 15 ? "stone" : p.x === 1 && p.z === 1 ? "andesite" : "air",
     visibleFloor: () => true,
   } as unknown as World;
-  const p = nearbyWorkface(w, c, e, () => false, 20);
+  const p = nearbyWorkface(w, c, e, () => false, 20, home);
   expect(p?.y).toBe(16);
   expect(
-    nearbyWorkface({ ...w, visibleFloor: () => false }, c, e, () => false, 20),
+    nearbyWorkface(
+      { ...w, visibleFloor: () => false },
+      c,
+      e,
+      () => false,
+      20,
+      home,
+    ),
   ).toBeUndefined();
   expect(
-    nearbyWorkface(w, c, e, (q) => q.x === 1 && q.z === 1, 20),
+    nearbyWorkface(w, c, e, (q) => q.x === 1 && q.z === 1, 20, home),
   ).toBeUndefined();
+});
+
+function lowWorkface(base: number, y: number) {
+  const home = { x: 0, y: base, z: 0 };
+  const stand = { x: 1, y, z: 0 };
+  const e = initial("overworld", 1);
+  e.depart = 2;
+  e.descended = true;
+  const c = {
+    dimension: e.dimension,
+    position: { x: 0, y: y + 1, z: 0 },
+    food: 20,
+    health: 20,
+  } as Context;
+  // One step down to the only visible wall. Both the current floor
+  // and the block below it would support a further descent.
+  const face = new Set([y, y + 1]);
+  const w = {
+    visibleFloor: () => true,
+    blockLight: () => 10,
+    block: (p: typeof stand) => {
+      if (p.z !== 0 || p.x < 0 || p.x > 2) return "air";
+      if (p.x === 0 && p.y === y) return "cobblestone";
+      if (p.y < y || (p.x === 2 && face.has(p.y))) return "stone";
+      return "air";
+    },
+  } as unknown as World;
+  return { home, stand, c, e, w, face };
+}
+
+it.each([
+  [80, 15, true],
+  [80, 10, true],
+  [80, 9, false],
+  [60, 6, true],
+  [60, 5, false],
+] as const)("selects a low workface from home Y%i at Y%i", (base, y, ok) => {
+  const { home, stand, c, e, w } = lowWorkface(base, y);
+  const candidate = nearbyWorkface(w, c, e, () => false, 20, home);
+  expect(candidate).toEqual(ok ? stand : undefined);
+  expect(nearbyWorkface(w, c, e, (p) => p.x === 2, 20, home)).toBeUndefined();
+});
+
+it.each([
+  [80, 17, "descend"],
+  [80, 16, "level"],
+  [80, 15, "level"],
+  [80, 11, "level"],
+  [80, 10, "level"],
+  [80, 9, "stop"],
+  [60, 6, "level"],
+  [60, 5, "stop"],
+] as const)("resumes a low workface from home Y%i at Y%i", (base, y, mode) => {
+  const { home, stand, c, e, w, face } = lowWorkface(base, y);
+  const trip = new Prospect();
+  // Also revalidate an arrival selected before the height check.
+  trip.recordResult(
+    {
+      phase: "resume",
+      survey: stand,
+      restartFrom: home,
+      gallery: true,
+      resumeFace: true,
+      returning: false,
+    },
+    true,
+    [],
+    c.dimension,
+  );
+  const at = { ...c, position: stand };
+  const next = () => trip.branchStep(w, at, () => false, e);
+  if (mode === "stop") {
+    expect(next()).toBeUndefined();
+    return;
+  }
+  expect(trip.branchStep(w, at, (p) => p.x === 2, e)).toBeUndefined();
+  for (const height of [y + 1, y]) {
+    const cut = next();
+    if (cut?.kind !== "dig") throw Error("missing horizontal cut");
+    expect(cut.p).toEqual({ x: 2, y: height, z: 0 });
+    face.delete(height);
+    record(
+      e,
+      "cut" + String(height),
+      address("probe", cut.p),
+      "dig",
+      b,
+      b,
+      true,
+      3,
+      4,
+    );
+    recordPassageCut(e, cut.branch);
+    trip.rememberBranch(cut.branch, true);
+  }
+  const step = next();
+  if (mode === "descend") {
+    expect(step).toMatchObject({ kind: "dig", p: { x: 2, y: 16, z: 0 } });
+    return;
+  }
+  if (step?.kind !== "walk") throw Error("missing horizontal advance");
+  expect(step.p).toEqual({ x: 2, y, z: 0 });
+  expect(
+    recordPassageWalk(e, step.branch, at, { ...at, position: step.p }, step.p),
+  ).toBe(true);
 });
 
 it("samples visible stone at spaced intervals and resumes the walked tip after a pickup", () => {
