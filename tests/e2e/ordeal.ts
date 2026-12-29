@@ -6910,6 +6910,137 @@ async function blindMealTrial(
 // Two scripted hits from stationary mobs isolate cancellation from natural
 // attack timing. Paper holds the player at the start of the first retreat,
 // then releases them just before the second hit. All walks use real navigation.
+// An attack can interrupt eating before a source is visible. Damage is
+// injected only during distinct meals, never during the intervening walk.
+async function interruptedMealTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+  owner: string,
+  create: Create,
+  stairs = false,
+) {
+  const store = CompanionStore.open(":memory:", { ownerUsername: owner });
+  const runtime = create(body, owner, store, makeRoom(client, store));
+  const from = new Date().toISOString();
+  try {
+    for (const cmd of [
+      ...(stairs
+        ? [
+            "fill -1 230 -1 22 255 1 stone",
+            ...Array.from(
+              { length: 22 },
+              (_, x) =>
+                "fill " + [x, 231 + x, 0, x, 233 + x, 0].join(" ") + " air",
+            ),
+          ]
+        : ["fill -26 230 -26 26 230 26 stone"]),
+      "clear " + bot,
+      "tp " + bot + " 0.5 231 0.5",
+      "effect give " + bot + " instant_health 1 4 true",
+      "give " + bot + " bread 5",
+      "effect give " + bot + " hunger 2 180 true",
+    ])
+      await r.command(cmd);
+    await delay(2600);
+    const start = await body.observe();
+    if (
+      (start.self.food ?? 20) >= 18 ||
+      (start.self.food ?? 0) <= 6 ||
+      visibleThreats(start, owner).length
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    checkpoint("hit-hunger-" + String(start.self.food));
+    await runtime.start();
+    let lastId: string | undefined;
+    let previous: Point | undefined;
+    const hits = 3;
+    let count = 0;
+    const end = Date.now() + 30000;
+    while (Date.now() < end) {
+      await delay(60);
+      const live = store.snapshot().activeOperation;
+      if (live?.operation.kind === "consume" && live.operationId !== lastId) {
+        const p = await readServerPosition(r, bot);
+        const moved = previous
+          ? Math.hypot(p.x - previous.x, p.z - previous.z)
+          : 0;
+        checkpoint(
+          "hit-attempt-" +
+            String(count + 1) +
+            "-distance-" +
+            String(Math.floor(moved)) +
+            "-level-" +
+            String(Math.floor(p.y)),
+        );
+        if (previous && (moved < 2 || (stairs && p.y <= previous.y)))
+          throw new SmokeError("MOVE_NOT_CONFIRMED");
+        previous = p;
+        lastId = live.operationId;
+        if (count < hits) {
+          await delay(350);
+          if (store.snapshot().activeOperation?.operationId !== lastId)
+            throw new SmokeError("WORLD_FIXTURE_FAILED");
+          await expectRconSuccess(r, "damage " + bot + " 2 minecraft:generic");
+          count++;
+        }
+      }
+      if (count < hits) continue;
+      const ops = store.readOutcomeHistory({
+        from,
+        to: new Date().toISOString(),
+        limit: 40,
+      }).records;
+      const ate = ops.find(
+        (o) => o.operation.kind === "consume" && o.status === "successful",
+      );
+      if (!ate) continue;
+      const health = client.survey.context().health;
+      if (health <= (ate.bodyEvidence.before.health ?? 20)) continue;
+      const bread = await readInventoryCount(
+        r,
+        bot,
+        "bread",
+        "#hitBread",
+        "fixture",
+      );
+      await r.command(
+        "execute store result score #hitFed fixture run data get entity " +
+          bot +
+          " foodLevel",
+      );
+      const fed = await readScore(r, "#hitFed", "fixture");
+      const interruptions = ops.filter(
+        (o) => o.operation.kind === "consume" && o.status === "interrupted",
+      ).length;
+      const walks = ops.filter(
+        (o) => o.operation.kind === "move_to" && o.status === "successful",
+      ).length;
+      checkpoint(
+        "hit-finish-" +
+          [interruptions, walks, bread, fed, Math.floor(health)].join("-"),
+      );
+      return (
+        interruptions === hits &&
+        walks >= hits &&
+        bread === 4 &&
+        fed >= 18 &&
+        ops.every((o) => o.bodyEvidence.sameLife)
+      );
+    }
+    throw new SmokeError("SERVER_READBACK_MISMATCH");
+  } finally {
+    await runtime.shutdown();
+    store.close();
+    await r.command("tp " + bot + " 0.5 70 0.5");
+    await r.command("clear " + bot);
+    await r.command(
+      stairs ? "fill -1 230 -1 22 255 1 air" : "fill -26 230 -26 26 230 26 air",
+    );
+  }
+}
+
 async function woundedTrial(
   client: MineflayerClient,
   body: PlayerBody,
@@ -16394,6 +16525,10 @@ export async function verifyOrdeal(
           "repeat",
         ),
       "pinned-miner": () => pinnedMiner(client, body, r, bot, owner, create),
+      "meal-stairs": () =>
+        interruptedMealTrial(client, body, r, bot, owner, create, true),
+      "meal-hit": () =>
+        interruptedMealTrial(client, body, r, bot, owner, create),
       "meal-contact": () =>
         mealContactTrial(client, body, r, bot, owner, create),
       "blind-resupply": () =>
