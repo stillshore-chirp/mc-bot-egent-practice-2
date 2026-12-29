@@ -3758,6 +3758,23 @@ async function stowGearTrial(
     if (mode !== "gear") {
       const start = wooden ? 36 : 35;
       if (used(before) !== start) throw new SmokeError("WORLD_FIXTURE_FAILED");
+      if (copper) {
+        await expectRconSuccess(r, "fill 9 208 -17 11 210 -17 iron_block");
+        await delay(350);
+        // A no-action preview starts the routine supply cooldown.
+        const screened = makeRoom(client, store);
+        screened.noteInspection(p, open);
+        const hidden = screened.provision(
+          await body.observe(),
+          () => false,
+          "preview",
+        );
+        if (hidden?.deposit || client.survey.visibleFloor({ ...p, y: p.y + 1 }))
+          return false;
+        checkpoint("stow-screened");
+        await expectRconSuccess(r, "fill 9 208 -17 11 210 -17 air");
+        await delay(350);
+      }
       for (const remaining of [start - 1, start - 2]) {
         const step = room.provision(await body.observe(), () => false);
         checkpoint("tools-" + (step?.op?.kind ?? "none"));

@@ -2391,6 +2391,7 @@ describe.each(passingItems)("nearby cargo %s", (item) => {
     "roomy",
     "reserved",
     "distant",
+    "occluded",
     "small",
     "locked",
     "less",
@@ -2442,10 +2443,16 @@ describe.each(passingItems)("nearby cargo %s", (item) => {
         count:
           stack?.piles[n] ?? (n < slots ? Math.min(64, amount - 64 * n) : 1),
       }));
+      // visibleFloor tests the block immediately below the supplied point.
+      const above = { ...p, y: p.y + 1 };
+      const visibleFloor = vi.fn(
+        (q: Point) => mode !== "occluded" || key(q) !== key(above),
+      );
       const room = new ControlRoom(
         store,
         {
           ...world,
+          visibleFloor,
           baseChests: () => [p],
           context: () => ({ ...world.context(), stock }),
         },
@@ -2457,6 +2464,7 @@ describe.each(passingItems)("nearby cargo %s", (item) => {
           self: { ...view.self, inventory: bag },
         }) as unknown as PlayerBodyObservation;
       const step = room.provision(observe(), () => false);
+      if (mode === "occluded") expect(visibleFloor).toHaveBeenCalledWith(above);
       const transfer = mode === "near" || !!stack?.count;
       if (!transfer && !["changed", "stale", "freed"].includes(mode)) {
         expect(step?.deposit).toBeUndefined();

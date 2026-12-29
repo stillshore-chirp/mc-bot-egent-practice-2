@@ -797,16 +797,25 @@ export class Stores {
     );
   }
   stowPassing(c: Context, free: Stock, v: View): Trip | undefined {
+    // An incidental deposit cannot justify entering a building. Check the
+    // chest itself (the survey reads the block one below the supplied point).
+    const inReach = (p: Point) =>
+      distance(c.position, p) <= storageReach &&
+      this.world?.visibleFloor?.({ ...p, y: p.y + 1 }) !== false;
     for (const request of passingCargo(c.stock, free, v)) {
       let best: Stockroom | undefined,
         rank = Infinity;
       for (const box of this.accessible) {
-        if (distance(c.position, box.position) > storageReach) continue;
+        const position = inReach(box.position)
+          ? box.position
+          : this.world?.chestMate?.(box.position);
+        if (!position || (position !== box.position && !inReach(position)))
+          continue;
         const snapshot = this.snapshot(box.position);
         if (!snapshot || !fitsCargo(snapshot.space, request)) continue;
         const priority = affinity(snapshot.stock, request.item);
         if (priority < rank) {
-          best = box;
+          best = { ...box, position };
           rank = priority;
         }
         if (priority === 0) break;
