@@ -8027,17 +8027,27 @@ async function hollowTrial(
     ])
       await r.command(line);
     await delay(650);
-    await run({
-      phase: "ground",
-      op: { kind: "place", position: p, item: "dirt" },
-      repair,
-      expectedBlock: "air",
-    });
+    // Use the job selected from the reloaded queue. A hand-built copy
+    // cannot retire that entry when the placement is acknowledged.
+    const patch = room.provision(await body.observe(), () => false);
     if (
-      client.survey.block(p) !== "dirt" ||
-      !roomSchema.parse(store.readRoom()).lastSoilRepair
+      !patch ||
+      !("repair" in patch) ||
+      patch.op?.kind !== "place" ||
+      key(patch.op.position) !== key(p) ||
+      patch.op.item !== "dirt"
     )
       throw new SmokeError("WORLD_FIXTURE_FAILED");
+    await run(patch);
+    const repaired = roomSchema.parse(store.readRoom());
+    if (
+      client.survey.block(p) !== "dirt" ||
+      !repaired.lastSoilRepair ||
+      key(repaired.lastSoilRepair.position) !== key(p) ||
+      repaired.repairs.some((q) => key(q.position) === key(p))
+    )
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    checkpoint("escape-repair-retired");
     await r.command("setblock -18 72 -19 cobblestone_wall");
     await r.command("setblock -17 70 -19 grass_block");
     await delay(500);
