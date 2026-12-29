@@ -34,6 +34,22 @@ export function ironUnits(stock: Context["stock"]) {
   );
 }
 
+export function surfaceShortfall(
+  s: RoomState,
+  dimension: string,
+  home: Point,
+  free: Context["stock"],
+) {
+  const stored = (s.storageMemory ?? []).reduce(
+    (n, m) =>
+      m.dimension === dimension && range(m.position, home) <= 24
+        ? n + ironUnits(m.stock)
+        : n,
+    0,
+  );
+  return Math.max(0, ironReserveTarget - ironUnits(free) - stored);
+}
+
 export function canBridge(s: RoomState, free: Context["stock"]) {
   return (
     !s.locks.includes("place") &&
@@ -105,8 +121,7 @@ export type OreCounts = Record<
   Partial<Record<OreOutcome | "seen", number>>
 >;
 export class SupplyChecks extends DecisionChecks {
-  // The first reserve trip has no relay or equipment shortage. Preserve
-  // the same demand through selection, monitoring and the dispatch check.
+  // Keep an outstanding reserve goal across previews and priority work.
   reserveShortfall = 0;
   orePass = "earlierAction";
   readonly ores = Object.create(null) as OreCounts;

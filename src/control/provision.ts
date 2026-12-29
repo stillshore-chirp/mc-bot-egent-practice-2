@@ -48,7 +48,7 @@ import { ironEquipment } from "./provision-equipment.js";
 import {
   SupplyMemory,
   ironReserveTarget,
-  ironUnits,
+  surfaceShortfall,
   canBridge,
   type Unsafe,
   harvestPicks,
@@ -545,6 +545,22 @@ export class Provisioner {
         }
       }
     }
+    // Lighting or another priority action can return before the reserve
+    // decision. Do not lose the active trip on the way back to the mine.
+    if (
+      front &&
+      home &&
+      mine.depart &&
+      c.position.y > front.work.y + 3 &&
+      (range(c.position, home) < 32 || home.y - c.position.y >= 8) &&
+      mine.galleries?.some((g) => onIronLevel(home, g.y))
+    )
+      checks.reserveShortfall = surfaceShortfall(
+        s,
+        c.dimension,
+        home,
+        availableStock(s, c, w),
+      );
     const evaluate = (): Action | undefined =>
       this.evaluate(
         s,
@@ -2601,16 +2617,17 @@ export class Provisioner {
         }
       }
     }
-    // Walking a level passage records a gallery, not a supply station.
-    // Keep the surface reserve goal until a relay can take it over.
+    // Resume a supply trip across the gap between the surface and
+    // the relay. Keep the same departure checks as a first reserve trip.
     let remainingIron = tripIron;
     if (
       !tripIron &&
       upkeep &&
       distantBase &&
       s.landmarks?.home &&
-      !front &&
-      (!exp?.galleries?.length || !mineAnchor(s, c)) &&
+      (front
+        ? checks.reserveShortfall > 0
+        : !exp?.galleries?.length || !mineAnchor(s, c)) &&
       !needs.length &&
       !shearsIron &&
       !bedTimber &&
@@ -2626,14 +2643,9 @@ export class Provisioner {
       !s.jobs.some((j) => due(j, s, c, now)) &&
       hasBed(s, w, distantBase)
     ) {
-      const stored = (s.storageMemory ?? []).reduce(
-        (n, m) =>
-          m.dimension === c.dimension && range(m.position, distantBase) <= 24
-            ? n + ironUnits(m.stock)
-            : n,
-        0,
-      );
-      remainingIron = Math.max(0, ironReserveTarget - ironUnits(free) - stored);
+      remainingIron = front
+        ? checks.reserveShortfall
+        : surfaceShortfall(s, c.dimension, distantBase, free);
       checks.reserveShortfall = remainingIron;
       if (remainingIron && !underground && !exp?.depart) {
         const field = tendField();
