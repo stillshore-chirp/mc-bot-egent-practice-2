@@ -502,6 +502,11 @@ export async function chaseTrial(
   counter: boolean | "repeat" = false,
 ) {
   const shieldOnly = single === "shield";
+  const blastExit = single === true && species === "creeper";
+  // The longer escape passes behind the ridge. Put the one test block on
+  // its exposed rim so it is still observable from the return route.
+  const ore = blastExit ? { x: 18, y: 71, z: -1 } : { x: 18, y: 70, z: -6 };
+  const oreSite = [ore.x, ore.y, ore.z].join(" ");
   const store = CompanionStore.open(":memory:", { ownerUsername: owner });
   const home = { x: -2, y: 70, z: 3 };
   store.writeRoom(
@@ -531,7 +536,7 @@ export async function chaseTrial(
       await r.command("fill 4 69 1 6 69 3 grass_block");
       await r.command("fill 7 69 -3 8 69 -3 grass_block");
       await r.command("fill 8 70 -12 18 72 -12 stone");
-      await r.command("setblock 18 70 -6 iron_ore");
+      await r.command("setblock " + oreSite + " iron_ore");
       await r.command("give " + bot + " stone_pickaxe");
       if (await readInventoryCount(r, bot, "raw_iron", "#ore", "fixture"))
         throw new SmokeError("WORLD_FIXTURE_FAILED");
@@ -900,7 +905,6 @@ export async function chaseTrial(
       }
       if (a.x < 21 || gap(a) < 10 || gap(b) <= gap(a))
         throw new SmokeError("SERVER_READBACK_MISMATCH");
-      const blastExit = single === true && species === "creeper";
       if (blastExit) {
         if (!blastExitConfirmed(b, await readServerPosition(r, bot)))
           throw new SmokeError("SERVER_READBACK_MISMATCH");
@@ -930,9 +934,7 @@ export async function chaseTrial(
           const cut = history.findIndex(
             ({ operation, status }) =>
               operation.kind === "dig" &&
-              operation.position.x === 18 &&
-              operation.position.z === -6 &&
-              operation.position.y === 70 &&
+              key(operation.position) === key(ore) &&
               status === "successful",
           );
           if (
@@ -944,7 +946,7 @@ export async function chaseTrial(
                   x.operation.kind === "move_to" && x.status === "successful",
               ).length < 2 ||
             client.survey.context().health <= 0 ||
-            client.survey.block({ x: 18, y: 70, z: -6 }) !== "air" ||
+            client.survey.block(ore) !== "air" ||
             (await readInventoryCount(
               r,
               bot,
@@ -977,7 +979,7 @@ export async function chaseTrial(
     store.close();
     if (single) {
       await r.command("fill 8 70 -12 18 72 -12 air");
-      await r.command("setblock 18 70 -6 air");
+      await r.command("setblock " + oreSite + " air");
       await r.command("fill 4 69 1 6 69 3 air");
       await r.command("fill 7 69 -3 8 69 -3 air");
       await r.command("clear " + bot + " stone_pickaxe 1");
