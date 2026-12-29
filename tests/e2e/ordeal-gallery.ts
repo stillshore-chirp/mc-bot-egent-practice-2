@@ -641,10 +641,12 @@ export async function lowFaceTrial(
   body: PlayerBody,
   r: LocalRcon,
   bot: string,
+  reserveScan = false,
 ) {
   const store = CompanionStore.open(":memory:");
   const home = { x: 0, y: 80, z: -18 };
   const work = { ...home, y: 26 };
+  const box = { x: -2, y: 70, z: 3 };
   const landing = { x: 11, y: 16, z: -18 };
   const stance = { x: 13, y: 15, z: -18 };
   const foot = { ...stance, x: 14 };
@@ -655,9 +657,8 @@ export async function lowFaceTrial(
     for (const cmd of [
       "difficulty peaceful",
       "time set 3000",
-      // As with the stair trial, isolate the mining choice from the
-      // shared fixture's uninspected surface storage.
-      "setblock -2 70 3 air",
+      // Only the comparison keeps the shared, uninspected surface chest.
+      ...(reserveScan ? [] : ["setblock -2 70 3 air"]),
       "fill 9 13 -20 16 20 -16 cobblestone",
       "fill 11 16 -18 13 19 -18 air",
       "fill 12 15 -18 13 15 -18 air",
@@ -691,6 +692,10 @@ export async function lowFaceTrial(
       await r.command(cmd);
     await delay(800);
     if (
+      (reserveScan &&
+        (w.block(box) !== "chest" ||
+          (await readInventoryCount(r, bot, "raw_iron", "#raw", "fixture")) !==
+            19)) ||
       key(await at()) !== key(landing) ||
       w.block(head) !== "stone" ||
       w.block(foot) !== "stone" ||
@@ -732,6 +737,27 @@ export async function lowFaceTrial(
       const step = room.provision(view, () => false);
       const op = step?.op;
       checkpoint(`low-face-${i}-${op?.kind ?? "idle"}`);
+      if (reserveScan && i === 1) {
+        // Inspect the candidates from this exact decision before dispatching
+        // the first cut. No additional refresh, opening or route is injected.
+        // eslint-disable-next-line @typescript-eslint/dot-notation
+        const scan = room["stores"].inspect(w.context());
+        if (
+          scan?.op?.kind !== "move_to" ||
+          key(scan.storage.position) !== key(box) ||
+          room.decisions[0]?.needs.length !== 0
+        )
+          throw new SmokeError("WORLD_FIXTURE_FAILED");
+        checkpoint("reserve-scan-unchecked-chest");
+      }
+      if (
+        reserveScan &&
+        ((step?.storage && key(step.storage.position) === key(box)) ||
+          (op?.kind === "move_to" && key(cell(op.position)) === key(box)))
+      ) {
+        checkpoint(`reserve-scan-diverted-${i}`);
+        return false;
+      }
       if (!step || !op || step.returning) return false;
       const pickup =
         i >= 2 &&
@@ -804,9 +830,15 @@ export async function lowFaceTrial(
     await r.command(
       `execute store success score #low fixture run execute if block 14 15 -18 air if block 14 16 -18 air if block 14 14 -18 stone if block 13 14 -18 stone if block 15 16 -18 stone if items entity ${bot} weapon.mainhand iron_pickaxe[damage=2]`,
     );
+    const state = roomSchema.parse(store.readRoom());
     return (
       (await readScore(r, "#low", "fixture")) === 1 &&
-      roomSchema.parse(store.readRoom()).experience?.probes === 2
+      state.experience?.probes === 2 &&
+      (!reserveScan ||
+        (w.block(box) === "chest" &&
+          !state.storageMemory?.some((m) => key(m.position) === key(box)) &&
+          (await readInventoryCount(r, bot, "raw_iron", "#raw", "fixture")) ===
+            19))
     );
   } finally {
     store.close();

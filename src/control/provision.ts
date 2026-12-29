@@ -3116,6 +3116,17 @@ export class Provisioner {
         (free.torch ?? 0) > 4
       )
     ) {
+      // A fully equipped miner may still be building up the iron reserve.
+      // Keep the scan as a fallback if neither this face nor a nearby one
+      // is workable. A pick and a relay alone are not evidence of progress.
+      const reserveScan =
+        remainingIron > 0 &&
+        onLevel &&
+        gathering &&
+        fedForWork &&
+        !this.prospect.returningToBase &&
+        scan.op?.kind === "move_to" &&
+        !shortages(c, v).length;
       // An expired inventory snapshot is not a supply request. Defer
       // only this inspection, never a withdrawal, deposit or return.
       if (
@@ -3123,9 +3134,10 @@ export class Provisioner {
         (this.prospect.undergroundWork || !!shelter || onLevel) &&
         canProbe &&
         !s.smelting &&
-        needs.some(({ items }) =>
-          items.some((name) => name.startsWith("iron_")),
-        )
+        (reserveScan ||
+          needs.some(({ items }) =>
+            items.some((name) => name.startsWith("iron_")),
+          ))
       ) {
         continuation = planProbe();
       }
@@ -3135,8 +3147,9 @@ export class Provisioner {
         delivering && range(c.position, scan.storage.position) > 16;
       if (
         !distantDeliveryScan &&
-        !continuation?.branch &&
-        !(continuation?.pick && (this.prospect.onDescent || shelter))
+        (reserveScan ||
+          (!continuation?.branch &&
+            !(continuation?.pick && (this.prospect.onDescent || shelter))))
       ) {
         // A landing off the tunnel axis can still have a reachable tip
         // or a new face. Let the normal mining planner check both before

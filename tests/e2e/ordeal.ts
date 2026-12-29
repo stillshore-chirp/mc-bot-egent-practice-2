@@ -425,6 +425,7 @@ export async function verifyOrdeal(
       },
       gallery: () => galleryTrial(client, body, r, bot),
       "low-face": () => lowFaceTrial(client, body, r, bot),
+      "reserve-scan": () => lowFaceTrial(client, body, r, bot, true),
       "bank-inspection": async () => {
         await bankTrial(client, body, r, bot, "inspection");
         return true;
