@@ -1,3 +1,9 @@
+import {
+  canPlant,
+  plantStep,
+  rememberStump,
+  type Stump,
+} from "./reforestation.js";
 import { fieldHut, type HutStep } from "./field-hut.js";
 import { recoveryHealth } from "../minecraft/food.js";
 import { forestWork, noteCut } from "./forest.js";
@@ -237,6 +243,7 @@ type Action = (
 ) & {
   relay?: NonNullable<RoomState["relay"]>;
   grove?: ForestSite;
+  stump?: Stump;
   hutStep?: HutStep;
   pair?: Pair;
   workshop?: Point;
@@ -2537,6 +2544,44 @@ export class Provisioner {
       if (commit) {
         if (t === saved) this.interruptedTree = undefined;
         else this.trunk = undefined;
+      }
+    }
+    // Revisit only while passing within reach. The last log, any scaffold
+    // and urgent needs have priority; never wait for a leaf to drop a seed.
+    if (
+      s.stumps?.length &&
+      !pauseHarvest &&
+      !weakened &&
+      !threatened &&
+      !s.replant &&
+      !s.locks.includes("place")
+    ) {
+      for (const stump of s.stumps) {
+        const { sapling, root } = stump;
+        if (!canPlant(s, w, c, stump)) continue;
+        if (free[sapling]) {
+          // A failed pickup is on cooldown. If we need to step aside
+          // anyway, prefer the side where the last log landed.
+          const landed =
+            t && key(root) === key(t.root) && t.dimension === c.dimension
+              ? v.perception.nearbyDroppedItems?.entities.find(
+                  (e) =>
+                    e.droppedItem?.name === t.log &&
+                    e.position.dimension === c.dimension &&
+                    range(e.position, offset(root, 0.5, 0, 0.5)) <= 2 &&
+                    !risk(e.position),
+                )
+              : undefined;
+          const plant = plantStep(s, w, c, stump, landed?.position);
+          if (eligible(plant)) return choose({ ...plant, stump }, "植え直し");
+        } else if (!stump.collected && canReceive(carriedSlots, sapling)) {
+          const seed = drop(
+            [sapling],
+            true,
+            (e) => range(root, e.position) <= 4 && !risk(e.position),
+          );
+          if (eligible(seed)) return choose({ ...seed, stump }, "苗木の回収");
+        }
       }
     }
     const trip = this.timberTrip;
@@ -7142,6 +7187,36 @@ export class Provisioner {
     )
       return;
     let confirmDig: (() => boolean) | undefined;
+    const stump = a.stump;
+    if (stump) {
+      const valid = () => {
+        const live = w.context();
+        return (
+          current() &&
+          s.mode === "auto" &&
+          s.stumps?.includes(stump) === true &&
+          !s.locks.includes("place") &&
+          allowed(op, s, live.dimension) &&
+          canPlant(s, w, live, stump)
+        );
+      };
+      if (op.kind === "place" || op.kind === "move_to") {
+        const ready = () => {
+          const live = w.context();
+          return (
+            valid() &&
+            !!availableStock(s, live, w)[stump.sapling] &&
+            JSON.stringify(plantStep(s, w, live, stump, op.position)?.op) ===
+              JSON.stringify(op)
+          );
+        };
+        if (!ready()) return;
+        if (op.kind === "place") confirmDig = ready;
+        else stump.steppedAside = true;
+      } else if (op.kind === "collect_item" && !stump.collected && valid())
+        stump.collected = true;
+      else return;
+    }
     if (a.restoreButton) {
       const sameAction = () => {
         const live = w.context();
@@ -7518,6 +7593,15 @@ export class Provisioner {
               a.timberWater,
             ).then((v) => !!v && (op.kind !== "sleep" || v.self.sleeping)));
     if (!current()) return;
+    if (stump && op.kind === "place") {
+      ok =
+        ok &&
+        w.context().dimension === stump.dimension &&
+        w.block(op.position) === op.item &&
+        (w.context().stock[op.item] ?? 0) < (before.stock[op.item] ?? 0);
+      // One placement attempt per cut. A failure must release the next job.
+      s.stumps = s.stumps?.filter((t) => t !== stump);
+    }
     if (a.hutStep) {
       const { hut, closed } = a.hutStep;
       if (op.kind === "place")
@@ -7665,7 +7749,8 @@ export class Provisioner {
       stem?.dimension === before.dimension &&
       w.context().dimension === before.dimension
     ) {
-      afterTreeStep(w, stem, op);
+      if (afterTreeStep(w, stem, op))
+        rememberStump(s, stem.dimension, stem.root, stem.log);
       // A failed sightline is no longer evidence after a real displacement
       // or removal of an occluder. Keep all unrelated retry deadlines.
       if (
