@@ -38,29 +38,47 @@ export function torchReaches(w: World, source: Point, target: Point) {
       if (seen.has(id)) continue;
       seen.add(id);
       const block = w.block(q);
-      if ((block === "air" || block === "torch") && clear(q)) return true;
+      if (
+        (block === "air" || block === "cave_air" || block === "torch") &&
+        clear(q)
+      )
+        return true;
     }
     return false;
   }
   return clear(source);
 }
 
-export function canLight(s: RoomState, w: World, c: Context, p: Point) {
+export function canLight(
+  s: RoomState,
+  w: World,
+  c: Context,
+  p: Point,
+  route = false,
+) {
   const base = s.landmarks?.home ?? s.landmarks?.bed ?? s.landmarks?.respawn;
   const under = offset(p, 0, -1);
+  const clear = (b: string | null | undefined) =>
+    b === "air" || (route && b === "cave_air");
+  const surface = w.block(under) ?? "";
   if (
-    !base ||
     !overworld(c.dimension) ||
-    distance(base, p) > 28 ||
-    Math.abs(p.y - base.y) > 4 ||
+    (!route &&
+      (!base || distance(base, p) > 28 || Math.abs(p.y - base.y) > 4)) ||
     Math.abs(c.position.y - p.y) > 1.5 ||
     s.mode !== "auto" ||
     s.locks.includes("place") ||
-    !floor.test(w.block(under) ?? "") ||
-    w.block(p) !== "air" ||
-    w.block(offset(p)) !== "air" ||
+    !(
+      floor.test(surface) ||
+      (route &&
+        /^(deepslate|cobbled_deepslate|tuff|gravel|sand|sandstone|moss_block|podzol|coarse_dirt)$/u.test(
+          surface,
+        ))
+    ) ||
+    !clear(w.block(p)) ||
+    !clear(w.block(offset(p))) ||
     w.blockLight?.(p) !== 0 ||
-    !w.visibleFloor?.(p) ||
+    !w.visibleFloor?.(p, route) ||
     reservedSite(s, c.dimension, p) ||
     reservedSite(s, c.dimension, under) ||
     s.repairs.some(
@@ -74,7 +92,13 @@ export function canLight(s: RoomState, w: World, c: Context, p: Point) {
     const q = offset(p, dx, 0, dz);
     const n = w.block(q);
     const b = w.block(offset(q, 0, -1));
-    if (!n || !b || keepClear.test(n) || b === "farmland" || b === "dirt_path")
+    if (
+      !n ||
+      !b ||
+      keepClear.test(n) ||
+      b === "farmland" ||
+      (!route && b === "dirt_path")
+    )
       return false;
   }
   return true;

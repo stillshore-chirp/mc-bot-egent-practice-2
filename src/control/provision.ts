@@ -584,6 +584,31 @@ export class Provisioner {
   private breachCheck = 0;
   private lightCheck = 0;
   private recentTorches: Point[] = [];
+  recentLight(w: World, p: Point) {
+    return this.recentTorches.some((q) => torchReaches(w, q, p));
+  }
+  rememberTorch(position: Point) {
+    this.recentTorches.unshift(position);
+    this.recentTorches.length = Math.min(24, this.recentTorches.length);
+  }
+  async countTorch(
+    s: RoomState,
+    w: World,
+    before: Context,
+    position: Point,
+    current: () => boolean,
+  ) {
+    if (!remaining(s)) return;
+    const consumed = await observeUse(
+      before,
+      () => w.context(),
+      () => w.block(position) === "torch",
+      current,
+    );
+    if (!current()) return;
+    if (consumed) account(s, "used", before.stock, consumed, 1, Date.now());
+    else if (s.expedition) s.expedition.uncertain++;
+  }
   // Keep failed footing beyond the operation cooldown, across supply trips.
   private readonly repairMisses = new Map<string, Map<string, number>>();
   private blockedRepair:
@@ -7670,15 +7695,8 @@ export class Provisioner {
       if (op.kind === "craft" && op.item === "torch")
         account(s, "made", before.stock, after, op.count, Date.now());
       if (op.kind === "place" && op.item === "torch" && remaining(s)) {
-        const consumed = await observeUse(
-          before,
-          () => w.context(),
-          () => w.block(op.position) === "torch",
-          current,
-        );
+        await this.countTorch(s, w, before, op.position, current);
         if (!current()) return;
-        if (consumed) account(s, "used", before.stock, consumed, 1, Date.now());
-        else if (s.expedition) s.expedition.uncertain++;
       }
       if (
         op.kind === "open_window" &&
@@ -8026,8 +8044,7 @@ export class Provisioner {
       }
       ok = ok && w.block(op.position) === "torch";
       if (ok) {
-        this.recentTorches.unshift(op.position);
-        this.recentTorches.length = Math.min(24, this.recentTorches.length);
+        this.rememberTorch(op.position);
       } else this.lightCheck = Date.now() + 60000;
     }
     if ("garden" in a) {

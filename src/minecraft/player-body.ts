@@ -75,6 +75,7 @@ import {
 } from "./player-body-knowledge.js";
 import {
   IndoorDoors,
+  occupied,
   type DoorClosure,
   type DoorSkip,
 } from "./indoor-doors.js";
@@ -522,6 +523,7 @@ export interface FieldActionChecks {
   readonly confirmFeed?: (held: string) => boolean;
   readonly boatCourse?: BodyBlockCoordinates;
   readonly terrain?: Access;
+  readonly routeLighting?: boolean;
   readonly homeSurface?: number;
   /** Local equip constraint, including after closing a container. */
   readonly minimumDurability?: number;
@@ -3915,6 +3917,17 @@ export class MineflayerPlayerBody implements PlayerBody {
             }
           }
           try {
+            const current = () => this.isCurrentAction(bot, signal, active);
+            const access = () =>
+              current() ? active.checks?.terrain?.() : undefined;
+            const light =
+              active.checks?.routeLighting &&
+              !gap &&
+              !crossing &&
+              !policy &&
+              !active.checks.workshopDoor
+                ? routeLighting(bot, access, signal, target)
+                : undefined;
             const walk = (leg: GoalTypes.Goal) =>
               this.doors.travel(
                 bot,
@@ -3930,6 +3943,8 @@ export class MineflayerPlayerBody implements PlayerBody {
                     1,
                     valid,
                   ),
+                current,
+                light,
               );
             const gate = active.checks?.workshopDoor;
             if (gate) {
@@ -4000,10 +4015,7 @@ export class MineflayerPlayerBody implements PlayerBody {
                 bot,
                 goal,
                 signal,
-                () =>
-                  this.isCurrentAction(bot, signal, active)
-                    ? active.checks?.terrain?.()
-                    : undefined,
+                access,
                 walk,
                 (edit, current) => {
                   active.routeEditStarted = true;
@@ -6218,6 +6230,103 @@ function visibleSupportFace(bot: Bot, block: Block, face: Vec3): boolean {
   return raycastHitPosition(hit)?.equals(block.position) === true;
 }
 
+// A lighting stop belongs to this move. Losing a placement never queues a
+// separate trip or restarts the move timeout. Avoid retrying a failed stop.
+function routeLighting(
+  bot: Bot,
+  access: Access,
+  signal: AbortSignal,
+  target: { x: number; z: number },
+) {
+  const dimension = bot.game.dimension;
+  const hp = bot.health;
+  let failed = false;
+  const attempted = new Set<string>();
+  const current = () =>
+    !signal.aborted &&
+    bot.game.dimension === dimension &&
+    bot.health >= hp &&
+    !bot.currentWindow
+      ? access()
+      : undefined;
+  // A threat can appear after dispatch, including on legs that have
+  // no separate contact monitor. Recheck before interrupting and placing.
+  const clear = () => {
+    try {
+      return travelThreat(bot, target) === undefined;
+    } catch {
+      return false;
+    }
+  };
+  return (feet: Vec3) => {
+    if (
+      failed ||
+      !bot.entity.onGround ||
+      attempted.has(feet.toString()) ||
+      !bot.inventory.items().some((i) => i.name === "torch") ||
+      bot.pathfinder.isMining() ||
+      bot.pathfinder.isBuilding()
+    )
+      return;
+    const policy = current();
+    if (!policy?.canLight || !policy.lit || policy.stock("torch") <= 4) return;
+    const at = [
+      feet.offset(0, 0, 1),
+      feet.offset(0, 0, -1),
+      feet.offset(1, 0, 0),
+      feet.offset(-1, 0, 0),
+    ].find((q) => policy.canLight?.(q) && !occupied(bot, q, 1));
+    if (!at || !clear()) return;
+    attempted.add(feet.toString());
+    return async () => {
+      const before = current();
+      const target = bot.blockAt(at, false);
+      if (
+        !before?.canLight?.(at) ||
+        !target ||
+        !bot.entity.position.floored().equals(feet)
+      )
+        return;
+      const held = bot.heldItem;
+      const slot = held?.slot;
+      failed = true;
+      try {
+        await performRouteEdit(
+          bot,
+          {
+            kind: "place",
+            at,
+            from: feet,
+            state: target.stateId,
+            item: "torch",
+            face: new Vec3(0, 1, 0),
+          },
+          () => (clear() ? current() : undefined),
+          signal,
+        );
+        if (bot.blockAt(at, false)?.name === "torch" && current()) {
+          await before.lit?.(at, () => !!current());
+          failed = false;
+        }
+      } catch {
+        signal.throwIfAborted();
+      } finally {
+        if (
+          held &&
+          held.name !== "torch" &&
+          slot !== undefined &&
+          current()?.equip(held.name) &&
+          bot.heldItem?.name === "torch"
+        ) {
+          const prior = bot.inventory.slots[slot];
+          if (prior?.name === held.name)
+            await bot.equip(prior, "hand").catch(() => signal.throwIfAborted());
+        }
+      }
+    };
+  };
+}
+
 // Use the same server acknowledgements as standalone dig/place. Mineflayer
 // predicts air before the server accepts a dig, so the local map is not proof.
 export async function performRouteEdit(
@@ -6271,7 +6380,12 @@ export async function performRouteEdit(
       bot.blockAt(at, false)?.stateId === state &&
       (edit.kind === "dig"
         ? policy.dig(at)
-        : policy.place(at, edit.item) && policy.stock(edit.item) > 0)
+        : policy.place(at, edit.item) &&
+          policy.stock(edit.item) > 0 &&
+          (edit.item !== "torch" ||
+            (bot.entity.onGround &&
+              !occupied(bot, at, 1) &&
+              policy.canLight?.(at) === true)))
     );
   };
   if (!valid()) return;
@@ -6298,14 +6412,17 @@ export async function performRouteEdit(
         throw Error("Unconfirmed terrain dig");
     } else {
       if (bot.heldItem?.name !== edit.item) return;
-      const faces = [
-        edit.face,
-        new Vec3(0, 1, 0),
-        new Vec3(1, 0, 0),
-        new Vec3(-1, 0, 0),
-        new Vec3(0, 0, 1),
-        new Vec3(0, 0, -1),
-      ];
+      const faces =
+        edit.item === "torch"
+          ? [new Vec3(0, 1, 0)]
+          : [
+              edit.face,
+              new Vec3(0, 1, 0),
+              new Vec3(1, 0, 0),
+              new Vec3(-1, 0, 0),
+              new Vec3(0, 0, 1),
+              new Vec3(0, 0, -1),
+            ];
       for (const face of faces) {
         const reference = bot.blockAt(at.minus(face));
         if (

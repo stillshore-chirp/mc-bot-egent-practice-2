@@ -1649,6 +1649,31 @@ export class CompanionRuntime {
     return site?.sheltered?.() ? site.sheltered.bind(site) : undefined;
   }
 
+  // Opt in only from ordinary work. Escape, defense and owner-follow also
+  // use movement primitives and must never pause for a torch.
+  #canLightRoute(view: PlayerBodyObservation): boolean {
+    const now = Date.now();
+    const pursuit = this.#pursuit;
+    return (
+      this.#room?.mode === "auto" &&
+      !this.#damageReflexPending &&
+      !this.#waterRecoveryTrigger &&
+      !this.#waterRecoveryActive &&
+      now >= this.#escapeUntil &&
+      now >= this.#blastExitUntil &&
+      !(
+        pursuit?.dimension === view.dimension &&
+        pursuit.until > now &&
+        pursuit.nearby()
+      ) &&
+      view.self.inWater === false &&
+      !view.self.inLava &&
+      !view.self.onFire &&
+      !view.self.suffocating &&
+      !visibleThreats(view, this.#ownerUsername).length
+    );
+  }
+
   #dailySupplies(
     room: ControlRoom,
     observation: PlayerBodyObservation,
@@ -2932,7 +2957,7 @@ export class CompanionRuntime {
               return null;
             }
             const probe = stock?.op === op ? stock.probe : undefined;
-            const checks: FieldActionChecks | undefined =
+            let checks: FieldActionChecks | undefined =
               op.kind === "use" &&
               op.target.kind === "entity" &&
               expected &&
@@ -2998,6 +3023,24 @@ export class CompanionRuntime {
                           : probe && op.kind === "equip"
                             ? { minimumDurability: probe.minimumDurability }
                             : undefined;
+            if (
+              op.kind === "move_to" &&
+              !job?.urgent &&
+              job?.intent.kind !== "control" &&
+              wake.travelThreat === undefined &&
+              !timberWater &&
+              !stock?.retreat &&
+              !stock?.exitGuard &&
+              !stock?.swim &&
+              !stock?.passage &&
+              !stock?.hutStep?.entering &&
+              !(
+                stock &&
+                ("loss" in stock || ("exitStep" in stock && stock.exitStep))
+              ) &&
+              this.#canLightRoute(latest)
+            )
+              checks = { ...checks, routeLighting: true };
             const result = await this.#executeLocalAction(
               op,
               phase,
@@ -4014,8 +4057,11 @@ export class CompanionRuntime {
             );
           },
         };
-      } else if (work.owner && selected.kind === "move_to")
-        checks = { allowDoorControls: true };
+      } else if (selected.kind === "move_to") {
+        if (work.owner) checks = { allowDoorControls: true };
+        if (this.#canLightRoute(view))
+          checks = { ...checks, routeLighting: true };
+      }
       result = await this.#executeLocalAction(
         op,
         work.phase,
