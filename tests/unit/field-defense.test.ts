@@ -2259,6 +2259,30 @@ it("keeps the meal response in reach and respects permissions, contact loss and 
   expect(test(z)?.operation).toBeUndefined();
 });
 
+it("rechecks a new approach after pushing a pursuer back before a meal", () => {
+  const d = new FieldDefense();
+  const v = view([], 7.4, null, [
+    "iron_chestplate",
+    "iron_leggings",
+    "iron_sword",
+  ]);
+  Object.assign(v.self.equipment, {
+    torso: v.self.inventory[0],
+    legs: v.self.inventory[1],
+    hand: v.self.inventory[2],
+  });
+  const check = (gap: number, now: number, eating = true) =>
+    d.prepareContact(v, enemy("zombie", gap), body, now, () => true, eating);
+  expect(check(3.1, 0, false)).toBeUndefined();
+  expect(check(3.1, 0)).toEqual({ wait: 180 });
+  expect(
+    d.pushContact(v, [enemy("zombie", 1.32)], body, 200, () => true)?.operation
+      ?.kind,
+  ).toBe("attack");
+  expect(check(4.73, 400)).toEqual({ wait: 180 });
+  expect(check(4.73, 1000)).toBeUndefined();
+});
+
 it("keeps a cornered miner ready only while the same melee enemy closes", () => {
   const d = new FieldDefense();
   const observe = (

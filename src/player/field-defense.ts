@@ -1141,6 +1141,25 @@ export function mealContact(name: string, distance: number, dy: number) {
   );
 }
 
+// Armor buys time to move, but cannot prevent a hit from cancelling food.
+// Reserve the last chance to eat at low hunger, even under pressure.
+export function meleeAtMeal(v: View, mobs: readonly Mob[]) {
+  const s = v.self;
+  return (
+    (s.food ?? 0) > 6 &&
+    (s.food ?? 20) < 20 &&
+    !s.inWater &&
+    !s.inLava &&
+    !s.onFire &&
+    !s.suffocating &&
+    mobs.some(
+      (m) =>
+        m.distance < 5 &&
+        closeMeleeContact(m.name, m.distance, m.position.y - s.position.y),
+    )
+  );
+}
+
 // A stationary miner has no direction of travel. Use the same ranges as
 // the escape decision, including threats approaching from behind.
 export function digContact(v: View) {
@@ -1266,10 +1285,11 @@ export class FieldDefense {
     body: PlayerBody,
     now: number,
     permitted: (op: PlayerOperation) => boolean,
+    protectingMeal = false,
   ): Step | undefined {
     if (
       !body.trackContact ||
-      !exposedToMelee(v) ||
+      (!exposedToMelee(v) && !protectingMeal) ||
       v.self.inWater ||
       v.self.inLava ||
       v.self.onFire ||
@@ -1344,6 +1364,8 @@ export class FieldDefense {
     if (!sameContact()) return;
     if (now < this.strikeAfter) return { wait: 150 };
     this.strikeAfter = now + 720;
+    // A push starts a new approach. The previous minimum distance is stale.
+    if (this.approaching?.id === mob.id) delete this.approaching;
     return { operation, checks: { sameContact }, wait: 150 };
   }
 

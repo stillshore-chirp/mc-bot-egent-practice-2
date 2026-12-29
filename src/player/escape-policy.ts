@@ -17,6 +17,7 @@ import {
   closingMelee,
   circlingPack,
   meleeInReach,
+  meleeAtMeal,
   blastThreat,
   escapeRoute,
   bankExit,
@@ -259,7 +260,13 @@ export class EscapePolicy {
                 v.dimension,
               )),
         );
+    const protectingMeal =
+      !!room &&
+      meleeAtMeal(v, mobs) &&
+      room.permits({ kind: "consume" }, v.dimension) &&
+      mealToProtect();
     const crisis =
+      protectingMeal ||
       intercepted ||
       (!!room &&
         !s.inWater &&
@@ -292,6 +299,7 @@ export class EscapePolicy {
       missiles,
       rangedDanger,
       throwing,
+      protectingMeal,
       mealToProtect,
     };
   }

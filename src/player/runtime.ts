@@ -43,6 +43,7 @@ import {
   blockedInflow,
   visibleThreats,
   mealContact,
+  meleeAtMeal,
   mealCover,
   shouldInterruptWork,
 } from "./field-defense.js";
@@ -1771,6 +1772,21 @@ export class CompanionRuntime {
         this.#fireWake({ reason: "Check daily supplies from fresh inventory" });
         return;
       }
+      // Periodic eating bypasses the normal escape check. Let a fresh
+      // decision look for an exit before taking the maintenance lock.
+      if (
+        this.#room?.mode === "auto" &&
+        this.#body.worksite &&
+        meleeAtMeal(
+          observation,
+          visibleThreats(observation, this.#ownerUsername),
+        ) &&
+        this.#meals.priority(observation, this.#room) === "eat" &&
+        this.#room.permits({ kind: "consume" }, observation.dimension)
+      ) {
+        this.#fireWake({ reason: "Check separation before periodic meal" });
+        return;
+      }
       this.#maintenanceActionInFlight = true;
       let finishMaintenanceAction!: () => void;
       this.#maintenanceActionFinished = new Promise<void>((resolve) => {
@@ -2279,6 +2295,7 @@ export class CompanionRuntime {
               this.#body,
               now,
               permittedAction,
+              danger.protectingMeal,
             )
           : undefined);
       if (contact) {
