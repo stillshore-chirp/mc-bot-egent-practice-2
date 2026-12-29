@@ -752,14 +752,16 @@ export async function chaseTrial(
         const tracked = client.survey
           .live()
           .entities.find((e) => e.name === "husk");
-        if (
-          !tracked ||
-          tracked.x <= 11.75 ||
-          a.x < 20 ||
-          client.survey.context().health <= 0 ||
-          Math.hypot(b.x - tracked.x, b.z - tracked.z) < 7
-        )
+        const mismatch = (stage: string): never => {
+          checkpoint(stage);
           throw new SmokeError("SERVER_READBACK_MISMATCH");
+        };
+        if (!tracked) return mismatch("pursuit-missing");
+        if (tracked.x <= 11.75) mismatch("pursuit-no-advance");
+        if (a.x < 20) mismatch("pursuit-first-leg-short");
+        if (client.survey.context().health <= 0) mismatch("pursuit-defeated");
+        if (Math.hypot(b.x - tracked.x, b.z - tracked.z) < 7)
+          mismatch("pursuit-too-close");
         checkpoint("pursuit-cleared");
         // Stop the loop to compare the same drop before and after the
         // pursuit window, with no other work changing the inventory.
