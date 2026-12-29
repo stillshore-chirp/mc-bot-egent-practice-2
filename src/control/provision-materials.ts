@@ -247,7 +247,17 @@ export function recipeSearch(
     };
     if (!eligible(craft)) return;
     const branch = [...path, name];
-    const batches = Math.ceil(n / recipe.count);
+    let batches = Math.ceil(n / recipe.count);
+    // Pool only the direct inputs of a lighting order. Leave one craft
+    // possible when an input still has to be made (e.g. sticks from logs).
+    // A torch order is credited only from the resulting inventory change.
+    if (name === "torch" && !path.length && batches > 1) {
+      for (const [ingredient, qty] of Object.entries(recipe.input))
+        batches = Math.min(
+          batches,
+          Math.max(1, Math.floor(total(ingredient) / qty)),
+        );
+    }
     for (const [ingredient, qty] of Object.entries(recipe.input)) {
       const missing = qty * batches - (free[ingredient] ?? 0);
       if (missing > 0)
