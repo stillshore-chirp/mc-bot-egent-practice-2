@@ -19,6 +19,186 @@ import {
 import { checkpoint, executeRepairStep, makeRoom } from "./ordeal-shared.js";
 import { workshopTrial } from "./ordeal-workshop.js";
 
+export async function localCharcoalTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+  owner: string,
+) {
+  const store = CompanionStore.open(":memory:", { ownerUsername: owner });
+  const dimension = "overworld";
+  const home = { x: 0, y: 208, z: 0 };
+  const furnace = { ...home, z: -1 };
+  const work = { ...home, y: 154 };
+  const chest = { ...work, z: -1 };
+  const table = { ...work, z: 1 };
+  const state = () => roomSchema.parse(store.readRoom());
+  const relayPresent = () => {
+    const w = client.survey;
+    const site = residence(state(), w, w.context());
+    return (
+      !!site?.stay &&
+      site.visits > 0 &&
+      key(site.work) === key(work) &&
+      key(site.chest) === key(chest) &&
+      key(site.crafting_table) === key(table) &&
+      w.block(chest) === "chest" &&
+      w.block(table) === "crafting_table"
+    );
+  };
+  const held = (item: string) =>
+    readInventoryCount(r, bot, item, "#held", "fixture");
+  try {
+    for (const cmd of [
+      "time set 3000",
+      "fill -3 207 -4 10 207 4 iron_block",
+      "setblock 0 208 -1 furnace[facing=east]",
+      "fill -1 153 -1 0 153 1 stone",
+      "setblock 0 154 -1 chest",
+      "setblock 0 154 1 crafting_table",
+      "clear " + bot,
+      "tp " + bot + " 6.5 208 0.5 90 0",
+      ...[
+        "spruce_log 2",
+        "spruce_planks 4",
+        "stick 3",
+        "wooden_pickaxe",
+        "wooden_sword",
+        "wooden_axe",
+        "cooked_beef 12",
+      ].map((item) => "give " + bot + " " + item),
+    ])
+      await r.command(cmd);
+    await delay(900);
+    const now = Date.now();
+    store.writeRoom(
+      roomSchema.parse({
+        landmarks: { home },
+        experience: initial(dimension, now),
+        storageMemory: [
+          { position: chest, dimension, at: now, stock: {}, space: {} },
+        ],
+        relay: {
+          dimension,
+          work,
+          entry: { ...work, x: -1 },
+          chest,
+          crafting_table: table,
+          placed: ["chest", "crafting_table"],
+          visits: 1,
+          stay: { depart: now - 60000, probes: 0 },
+          cache: { at: now, stock: {} },
+        },
+      }),
+    );
+    const room = makeRoom(client, store);
+    const { stock, position } = client.survey.context();
+    if (
+      !relayPresent() ||
+      Math.abs(position.x - 6.5) > 0.1 ||
+      client.survey.block(furnace) !== "furnace" ||
+      stock.coal ||
+      stock.charcoal ||
+      stock.torch ||
+      stock.spruce_log !== 2 ||
+      stock.spruce_planks !== 4 ||
+      stock.stick !== 3 ||
+      stock.wooden_pickaxe !== 1 ||
+      stock.wooden_axe !== 1 ||
+      stock.wooden_sword !== 1 ||
+      stock.cooked_beef !== 12
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    checkpoint("local-charcoal-relay");
+    const choose = async () => {
+      const step = room.provision(await body.observe(), () => false);
+      checkpoint("local-charcoal-choice-" + (step?.op?.kind ?? "idle"));
+      return step;
+    };
+    const walk = await choose();
+    if (
+      walk?.op?.kind !== "move_to" ||
+      !("furnace" in walk) ||
+      key(walk.furnace) !== key(furnace) ||
+      key(cell(walk.op.position)) !== key(furnace)
+    )
+      return false;
+    await executeRepairStep(room, body, dimension, walk, "local-walk");
+    const at = await readServerPosition(r, bot);
+    if (Math.hypot(at.x - 0.5, at.y - 208, at.z + 0.5) > 3.2)
+      throw new SmokeError("MOVE_NOT_CONFIRMED");
+    const load = await choose();
+    if (
+      load?.op?.kind !== "open_window" ||
+      !("furnace" in load) ||
+      key(load.furnace) !== key(furnace) ||
+      load.input?.ore !== "spruce_log" ||
+      load.input.count !== 2 ||
+      load.input.fuel !== "spruce_planks" ||
+      load.input.units !== 2
+    )
+      return false;
+    await executeRepairStep(room, body, dimension, load, "local-load");
+    const batch = state().smelting;
+    await r.command(
+      "execute store success score #lit fixture run execute if block 0 208 -1 furnace[lit=true] if items block 0 208 -1 container.0 minecraft:spruce_log if items block 0 208 -1 container.1 minecraft:spruce_planks",
+    );
+    if (
+      !batch ||
+      key(batch.position) !== key(furnace) ||
+      (await readScore(r, "#lit", "fixture")) !== 1 ||
+      (await held("spruce_log")) !== 0 ||
+      (await held("spruce_planks")) !== 2
+    )
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    checkpoint("local-charcoal-fired");
+    await delay(Math.max(0, batch.check - Date.now()) + 900);
+    let collect = await choose();
+    for (let i = 0; i < 3 && collect?.op?.kind === "equip"; i++) {
+      await executeRepairStep(room, body, dimension, collect, "local-equip");
+      collect = await choose();
+    }
+    if (
+      collect?.op?.kind !== "open_window" ||
+      !("furnace" in collect) ||
+      key(collect.furnace) !== key(furnace) ||
+      collect.input
+    )
+      return false;
+    await executeRepairStep(room, body, dimension, collect, "local-collect");
+    await delay(650);
+    await r.command(
+      "execute store success score #empty fixture run execute if block 0 208 -1 furnace unless data block 0 208 -1 Items[0] if block 0 154 -1 chest if block 0 154 1 crafting_table",
+    );
+    if (
+      state().smelting ||
+      (await readScore(r, "#empty", "fixture")) !== 1 ||
+      (await held("charcoal")) !== 2
+    )
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    checkpoint("local-charcoal-received");
+    for (let i = 0; i < 2; i++) {
+      const next = await choose();
+      if (next?.op?.kind !== "craft" || next.op.item !== "torch") return false;
+      await executeRepairStep(room, body, dimension, next, "local-light");
+      if ((await held("torch")) === 8) break;
+    }
+    if (
+      !relayPresent() ||
+      (await held("torch")) !== 8 ||
+      (await held("charcoal")) !== 0 ||
+      (await held("stick")) !== 1 ||
+      (await held("spruce_planks")) !== 2
+    )
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    checkpoint("local-charcoal-torches-8");
+    return true;
+  } finally {
+    store.close();
+  }
+}
+
 export async function stackedKilnTrial(
   client: MineflayerClient,
   body: PlayerBody,

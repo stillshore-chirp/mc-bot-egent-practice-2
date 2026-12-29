@@ -59,6 +59,7 @@ export const cases = [
   "herd",
   "river",
   "plank-bank",
+  "local-charcoal",
   "surface-bank",
   "reserved-kiln",
   "late-kiln",
