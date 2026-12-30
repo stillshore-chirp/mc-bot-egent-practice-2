@@ -543,10 +543,17 @@ export class ControlRoom {
       const e = this.data.experience;
       if (choice && e) {
         this.choices.delete(action);
+        // A cancelled move can be finalized after the client disconnected.
+        // Only read a live context when it contributes to the record.
         const now = Date.now(),
-          c = this.world.context();
+          active = current(),
+          c =
+            active || observed.missedRelay || action.op?.kind === "collect_item"
+              ? this.world.context()
+              : undefined;
         const after =
-          current() &&
+          active &&
+          c &&
           (observed.view ?? observed.ironMiss) &&
           c.dimension === e.dimension
             ? observe(c, observed.view ?? undefined)
@@ -554,6 +561,7 @@ export class ControlRoom {
         const op = action.op;
         const missedRelaySite =
           observed.missedRelay &&
+          c &&
           op?.kind === "move_to" &&
           c.dimension === e.dimension &&
           c.health > 0
@@ -584,7 +592,7 @@ export class ControlRoom {
                           : "dig",
                         op.position,
                       )
-                    : op?.kind === "collect_item"
+                    : op?.kind === "collect_item" && c
                       ? address("pickup", c.position)
                       : missedRelaySite;
         const road = action.maintenance?.report;

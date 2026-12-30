@@ -1202,6 +1202,77 @@ it.each(["bone", "bone_meal"])(
   },
 );
 
+it.each([
+  "hurt",
+  "undamaged",
+  "starving",
+  "death",
+  "dimension",
+  "reported",
+  "disconnect",
+])("rechecks an interrupted field approach (%s)", async (mode) => {
+  const { store, world, agent, state } = setup();
+  const start = Date.now(),
+    clock = vi.spyOn(Date, "now").mockReturnValue(start);
+  onTestFinished(() => clock.mockRestore());
+  const s = state(),
+    anchor = { x: 16, y: 69, z: 0 };
+  s.landmarks = { home: origin };
+  s.garden = {
+    dimension: "overworld",
+    anchor,
+    plots: [0, 1, 2, 3].map((z) => ({ ...anchor, z })),
+  };
+  store.writeRoom(s);
+  let health = 15,
+    dimension: "overworld" | "the_nether" = "overworld",
+    current = true;
+  const room = new ControlRoom(
+    store,
+    {
+      ...world,
+      context: () => {
+        if (!current && mode === "disconnect") throw Error("disconnected");
+        return {
+          ...world.context(),
+          dimension,
+          position: origin,
+          food: mode === "starving" ? 0 : 12,
+          health,
+          stock: { wheat: 2 },
+        };
+      },
+      block: (p) => (p.y === 69 ? "grass_block" : "air"),
+      foodCrops: () => [],
+      safeApproach: () => true,
+    },
+    agent,
+  );
+  const next = () => room.provision(view, () => false);
+  const first = next();
+  if (!first?.visitField || first.op?.kind !== "move_to")
+    throw Error("field not selected");
+  await room.supply(
+    first,
+    async () => {
+      current = false;
+      if (mode !== "undamaged") health = mode === "death" ? 0 : 11;
+      if (mode === "dimension") dimension = "the_nether";
+      return mode === "reported" ? view : null;
+    },
+    () => current,
+  );
+  current = true;
+  dimension = "overworld";
+  health = 11;
+  clock.mockReturnValue(start + 3000);
+  const retry = next();
+  if (mode === "hurt") expect(retry?.visitField).not.toBe(true);
+  else expect(retry?.visitField).toBe(true);
+  clock.mockReturnValue(start + 61000);
+  expect(next()?.visitField).toBe(true);
+});
+
 it.each([false, true])(
   "starts the field visit interval only on arrival (reported success: %s)",
   async (reported) => {

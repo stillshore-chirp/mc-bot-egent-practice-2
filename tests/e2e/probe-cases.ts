@@ -200,6 +200,7 @@ export const cases = [
   "field-margin",
   "field-unripe",
   "field-view",
+  "field-hurt",
   "field-meal",
   "recover-bone-meal",
   "recover-work",

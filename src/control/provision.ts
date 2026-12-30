@@ -5228,7 +5228,29 @@ export class Provisioner {
               confirmDig,
               a.timberWater,
             ).then((v) => !!v && (op.kind !== "sleep" || v.self.sleeping)));
-    if (!current()) return;
+    if (!current()) {
+      // Damage can replace the active dispatch before normal move failure
+      // handling. Remember only this unconfirmed approach, never a field
+      // visit. Death discards this planner. Hunger damage at zero food
+      // must not keep the only route to food on cooldown.
+      if (!ok && a.visitField && op.kind === "move_to" && before.food > 0) {
+        let live: Context;
+        try {
+          live = w.context();
+        } catch {
+          // Disconnection can also cancel dispatch. No observation, no miss.
+          return;
+        }
+        if (
+          live.dimension === before.dimension &&
+          live.food > 0 &&
+          live.health > 0 &&
+          live.health < before.health
+        )
+          this.failures.set(JSON.stringify(op), Date.now() + failureRetryMs);
+      }
+      return;
+    }
     if (stump && op.kind === "place") {
       ok =
         ok &&
