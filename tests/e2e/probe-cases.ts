@@ -33,6 +33,7 @@ export const cases = [
   "pickaxe-space",
   "relay-meals",
   "relay-rekit",
+  "relay-step",
   "packed-bench",
   "iron-depth",
   "return-progress",

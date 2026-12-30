@@ -239,7 +239,7 @@ export class ControlRoom {
     return false;
   }
   get provisionDue() {
-    return this.mode === "auto" && this.provisioner.due;
+    return this.mode === "auto" && this.provisioner.due(this.world);
   }
   rememberCut(dimension: string, root: Point, log: string) {
     if (rememberStump(this.data, dimension, root, log)) this.save();

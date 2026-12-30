@@ -1,5 +1,5 @@
-import { type Point } from "../minecraft/survey.js";
-import { retrace } from "./gallery.js";
+import { key, type Point } from "../minecraft/survey.js";
+import { cell, retrace } from "./gallery.js";
 import { fieldExit } from "./garden.js";
 import { reservedSite } from "./homestead.js";
 import { lightStep, torchReaches } from "./lighting.js";
@@ -434,7 +434,6 @@ export function prospectSearch(
     landing,
     noFoodLead,
     workEligible,
-    atWork,
     shelter,
     canProbe,
     workshopReturn,
@@ -451,7 +450,6 @@ export function prospectSearch(
     landing: Point | undefined;
     noFoodLead: boolean;
     workEligible: Eligible;
-    atWork: boolean | undefined;
     shelter: RoomState["relay"];
     canProbe: boolean | undefined;
     workshopReturn: () => (Walk & Action) | undefined;
@@ -483,7 +481,8 @@ export function prospectSearch(
     if (leg?.workshopDoor) return leg;
     if (leg && !leg.returning && noFoodLead && !workEligible(leg)) return;
     if (front && leg?.returning && !leg.retrace) {
-      if (atWork) return;
+      // Arrival is a position fact even if the chest is unusable.
+      if (key(cell(c.position)) === key(front.work)) return;
       const stay: Walk = {
         ...move(front.work, "前線で次の採掘を準備", 0.45),
         survey: front.work,

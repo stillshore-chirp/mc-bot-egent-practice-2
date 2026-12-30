@@ -93,6 +93,45 @@ it("allows uncertain exits and poor light but rejects protected or occupied work
   w.safeApproach = () => false;
   expect(inspect()).toBe(true);
 });
+it("uses the visited bench past a raised entry only from inside and rechecks both fixtures and protection", () => {
+  const { s, c, w, site, blocks, inspect } = tunnel();
+  site.placed.push("chest", "crafting_table");
+  blocks.set(key(site.entry), "cobblestone");
+  blocks.set(key(site.chest), "chest");
+  blocks.set(key({ ...site.chest, y: 33 }), "air");
+  blocks.set(key(site.crafting_table), "crafting_table");
+  const local = (deny?: Point) =>
+    inspectRelay(
+      s,
+      w,
+      c,
+      site,
+      () => true,
+      (p) => !!deny && key(deny) === key(p),
+      undefined,
+      "approach",
+    );
+  expect(local()).toBe(false);
+  site.visits = 1;
+  expect(local()).toBe(true);
+  expect(inspect()).toBe(false);
+  for (const p of [site.entry, site.work, site.chest, site.crafting_table])
+    expect(local(p)).toBe(false);
+  c.position = { ...site.entry, x: -1 };
+  expect(local()).toBe(false);
+  c.position = site.work;
+  for (const p of [site.chest, site.crafting_table]) {
+    const k = key(p);
+    const name = blocks.get(k);
+    if (!name) throw Error("missing fixture");
+    blocks.set(k, "air");
+    expect(local()).toBe(false);
+    blocks.set(k, name);
+  }
+  blocks.set(key(site.entry), "lava");
+  expect(local()).toBe(false);
+});
+
 it("excavates visible side niches, retains path, checks equipment and replenishes from a fresh inventory", () => {
   const { site, w, s, c, blocks, inspect } = tunnel();
   const free = {
