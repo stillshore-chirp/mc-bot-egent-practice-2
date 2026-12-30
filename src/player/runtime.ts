@@ -3182,13 +3182,14 @@ export class CompanionRuntime {
         this.#room?.mode === "auto" &&
         (this.#indoorSupplies(observation) ||
           this.#room.awaitingHarvest ||
+          this.#room.awaitingBedtime ||
           this.#meals.recovering(observation, Date.now()))
       ) {
         this.#setWakeTimer(
           2500,
           {
             reason:
-              "reassess local tasks after retreat, a meal or a field visit",
+              "reassess local tasks near shelter, a meal, a field or a bed",
           },
           true,
         );
