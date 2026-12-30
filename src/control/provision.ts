@@ -7,7 +7,7 @@ import {
   prospectSearch,
   alternateRoute,
 } from "./provision-return.js";
-import { pickupSearch } from "./provision-pickup.js";
+import { HarvestRetry, pickupSearch } from "./provision-pickup.js";
 import {
   wheatSearch,
   berrySearch,
@@ -458,6 +458,7 @@ export class Provisioner {
   // Evidence only. Keep a miss past the retry deadline while the drop
   // remains in view, without persisting an entity ID or extending the ban.
   private missedPickups = new Set<number>();
+  private readonly harvestRetry = new HarvestRetry();
   private readonly craftCounts = new WeakMap<Action, number>();
   private previous = "";
   private repeats = 0;
@@ -687,6 +688,11 @@ export class Provisioner {
     if (alarm && !checks.rows.some((r) => r.area === "安全" && r.blocked))
       checks.add("進捗", alarm);
     if (stage === "selection" && result) {
+      if (
+        result.op?.kind === "collect_item" &&
+        !this.missedPickups.has(result.op.entityId)
+      )
+        this.harvestRetry.observe(v, result.op.entityId);
       if (result.op?.kind === "craft")
         this.craftCounts.set(result, c.stock[result.op.item] ?? 0);
       recordSelection(result, s, exp, c.dimension, now, this.prospect, checks);
@@ -884,6 +890,10 @@ export class Provisioner {
     )
       checks.add("掘進", "直前に掘ったマスへの前進を現在地で確認");
     for (const [k, t] of this.failures) if (t <= now) this.failures.delete(k);
+    this.harvestRetry.recheck(
+      { w, c, v, risk, restricted, threatened },
+      this.failures,
+    );
     for (const [stamp, miss] of this.craftMisses) {
       if (!this.failures.has(stamp)) {
         this.craftMisses.delete(stamp);

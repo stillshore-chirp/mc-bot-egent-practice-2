@@ -520,6 +520,127 @@ it("prefers recovery to more starter tools after a severe hit", () => {
 });
 
 it.each([
+  "shift",
+  "still",
+  "hops",
+  "gap",
+  "water",
+  "protected",
+  "far",
+  "gone",
+  "alternate",
+  "second miss",
+  "other",
+] as const)(
+  "reevaluates a missed grain only on a newly reachable bank (%s)",
+  async (mode) => {
+    const { store, world, agent, blocks, state } = setup();
+    const dimension = "overworld",
+      s = state();
+    const anchor = { x: 2, y: 69, z: 2 };
+    s.garden = {
+      dimension,
+      anchor,
+      plots: [2, 3, 4, 5].map((x) => ({ ...anchor, x })),
+    };
+    if (mode === "protected")
+      s.zones = [
+        {
+          id: 1,
+          dimension,
+          kind: "protect",
+          a: { ...origin, x: 4 },
+          b: { ...origin, x: 4 },
+        },
+      ];
+    store.writeRoom(s);
+    for (let x = 1; x <= 5; x++)
+      blocks.set(key({ x, y: 69, z: 0 }), "grass_block");
+    blocks.set(key(anchor), "farmland");
+    blocks.set(key({ ...anchor, y: 70 }), "wheat");
+    const room = new ControlRoom(
+      store,
+      {
+        ...world,
+        foodCrops: () => [{ ...anchor, y: 70 }],
+        cropAge: () => 0,
+        context: () => ({
+          ...world.context(),
+          position: { ...origin, x: 1.5, z: 0.5 },
+          health: 13,
+          food: 16,
+          stock: { wheat: 2, stone_pickaxe: 1, torch: 8 },
+        }),
+      },
+      agent,
+    );
+    const plan = (x: number | undefined, id = 41, y = 70, name = "wheat") => {
+      const observed = {
+        ...view,
+        perception: {
+          ...view.perception,
+          nearbyDroppedItems: {
+            entities:
+              x === undefined
+                ? []
+                : [
+                    {
+                      id,
+                      position: { dimension, x, y, z: 0.5 },
+                      distance: Math.abs(x - 1.5),
+                      droppedItem: { name, count: 1 },
+                    },
+                  ],
+          },
+        },
+      } as unknown as PlayerBodyObservation;
+      return room.provision(observed, () => false);
+    };
+    const first = plan(2.5);
+    if (first?.op?.kind !== "collect_item") throw Error("missing wheat");
+    await room.supply(
+      first,
+      async () => null,
+      () => true,
+    );
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 750);
+    try {
+      if (mode === "gap") blocks.delete(key({ ...origin, x: 4, y: 69 }));
+      if (mode === "water") blocks.set(key({ ...origin, x: 4 }), "water");
+      const next = plan(
+        mode === "gone"
+          ? undefined
+          : mode === "still"
+            ? 2.8
+            : mode === "far"
+              ? 10.5
+              : 4.5,
+        mode === "alternate" ? 42 : 41,
+        mode === "hops" ? 70.2 : 70,
+        mode === "other" ? "hay_block" : "wheat",
+      );
+      if (mode === "shift" || mode === "second miss" || mode === "alternate") {
+        expect(next?.op).toEqual({
+          kind: "collect_item",
+          entityId: mode === "alternate" ? 42 : 41,
+        });
+        if (next && mode === "second miss") {
+          await room.supply(
+            next,
+            async () => null,
+            () => true,
+          );
+          clock.mockReturnValue(Date.now() + 750);
+          expect(plan(3.5)?.op?.kind).not.toBe("collect_item");
+        }
+      } else expect(next?.op?.kind).not.toBe("collect_item");
+    } finally {
+      clock.mockRestore();
+    }
+  },
+);
+
+it.each([
   "short",
   "trampled",
   "dirt",
