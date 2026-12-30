@@ -299,7 +299,9 @@ export class Garden {
       plan?.dimension !== c.dimension ||
       (free.wheat_seeds ?? 0) < 2 ||
       distance(plan.anchor, c.position) > 6 ||
-      w.block(plan.anchor) !== "farmland"
+      // A trampled anchor can still identify the same field. Each cell
+      // must separately pass the soil, water and protection checks below.
+      !isSoil(w.block(plan.anchor))
     )
       return;
     const plots = [...plan.plots];

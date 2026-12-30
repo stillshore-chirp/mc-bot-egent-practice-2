@@ -189,10 +189,18 @@ export async function fieldClimbTrial(
   bot: string,
   owner: string,
   create: Create,
-  stage: "ripe" | "unripe" | "margin" | "edge" | "washout" | "deficit" = "ripe",
+  stage:
+    | "ripe"
+    | "unripe"
+    | "margin"
+    | "edge"
+    | "washout"
+    | "deficit"
+    | "trampled" = "ripe",
 ) {
   const margin = stage === "margin",
-    deficit = stage === "deficit",
+    trampled = stage === "trampled",
+    deficit = stage === "deficit" || trampled,
     washout = stage === "washout",
     edge = stage === "edge",
     delayed = stage === "margin" || stage === "unripe";
@@ -270,7 +278,9 @@ export async function fieldClimbTrial(
             "fill 14 207 -15 20 207 -10 stone replace grass_block",
             "fill 19 207 -13 19 207 -10 air",
             "fill 15 207 -13 16 207 -13 grass_block",
-            "setblock 17 208 -13 wheat[age=6]",
+            trampled
+              ? "setblock 17 207 -13 dirt"
+              : "setblock 17 208 -13 wheat[age=6]",
           ]
         : washout
           ? ["fill 19 207 -13 19 207 -10 air"]
@@ -325,8 +335,9 @@ export async function fieldClimbTrial(
       start.food !== (margin ? 14 : 16) ||
       (margin && sight.self.foodSaturation !== 0) ||
       (start.stock.wheat ?? 0) !== (deficit || stage === "unripe" ? 0 : 2) ||
-      w.cropAge(crop) !== (washout ? null : delayed || deficit ? 6 : 7) ||
-      w.foodCrops().length !== (margin || deficit ? 1 : 0)
+      w.cropAge(crop) !==
+        (washout || trampled ? null : delayed || deficit ? 6 : 7) ||
+      w.foodCrops().length !== (margin || (deficit && !trampled) ? 1 : 0)
     )
       throw new SmokeError("WORLD_FIXTURE_FAILED");
     const first = room.provision(sight, () => false, "preview");
@@ -415,9 +426,11 @@ export async function fieldClimbTrial(
             "#seeds",
             "fixture",
           );
-          if (remaining === 2) {
+          if (remaining === (trampled ? 1 : 2)) {
             await r.command(
-              "execute store success score #sown fixture if block 15 208 -13 wheat[age=0] if block 16 208 -13 wheat[age=0] if block 17 208 -13 wheat[age=6]",
+              "execute store success score #sown fixture if block 15 208 -13 wheat[age=0] if block 16 208 -13 wheat[age=0] if block 17 208 -13 wheat[age=" +
+                (trampled ? "0" : "6") +
+                "]",
             );
             if ((await readScore(r, "#sown", "fixture")) !== 1) return false;
             await r.command("fill 15 208 -13 17 208 -13 wheat[age=7]");

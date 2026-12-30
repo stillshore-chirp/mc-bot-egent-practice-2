@@ -521,6 +521,7 @@ it("prefers recovery to more starter tools after a severe hit", () => {
 
 it.each([
   "short",
+  "trampled",
   "dirt",
   "tools",
   "stored",
@@ -571,15 +572,15 @@ it.each([
       },
     ];
   store.writeRoom(s);
-  blocks.set(key(anchor), "farmland");
-  blocks.set(key(crop), "wheat");
+  blocks.set(key(anchor), mode === "trampled" ? "dirt" : "farmland");
+  if (mode !== "trampled") blocks.set(key(crop), "wheat");
   if (mode !== "dry") blocks.set(key({ ...anchor, x: 1 }), "water");
   blocks.set(
     key(soil),
     mode === "dirt" ? "dirt" : mode === "paved" ? "dirt_path" : "grass_block",
   );
   if (mode === "blocked") blocks.set(key({ ...soil, y: 70 }), "crafting_table");
-  const crops = [crop];
+  const crops = mode === "trampled" ? [] : [crop];
   if (mode === "growing")
     for (const z of [1, 3]) {
       blocks.set(key({ ...anchor, z }), "farmland");
@@ -616,7 +617,7 @@ it.each([
   );
   if (mode === "tools")
     expect(action?.op).toMatchObject({ kind: "equip", item: "stone_hoe" });
-  else if (mode === "short" || mode === "dirt")
+  else if (mode === "short" || mode === "trampled" || mode === "dirt")
     expect(action?.op).toMatchObject({
       kind: "use",
       target: { kind: "block", position: soil },

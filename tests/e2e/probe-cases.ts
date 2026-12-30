@@ -182,6 +182,7 @@ export const cases = [
   "recover-crop",
   "garden-sparse",
   "garden-recovery",
+  "field-trampled",
   "field-deficit",
   "field-washout",
   "field-edge",
