@@ -38,7 +38,7 @@ const food = [
 ];
 const clear = (cell: string | null) => cell === "air" || cell === "cave_air";
 const usableFloor =
-  /^(?:grass_block|magma_block|stone|dirt|coarse_dirt|podzol|gravel|sand|sandstone|andesite|diorite|granite|tuff|deepslate|cobblestone|bricks|stone_bricks|moss_block|netherrack|[a-z_]+_planks)$/;
+  /^(?:grass_block|magma_block|iron_block|stone|dirt|coarse_dirt|podzol|gravel|sand|sandstone|andesite|diorite|granite|tuff|deepslate|cobblestone|bricks|stone_bricks|moss_block|netherrack|[a-z_]+_planks)$/;
 
 // A second falling block can close the hole faster than we can start
 // another action. Only step directly out of the occupied column.
@@ -416,15 +416,17 @@ export function escapeRoute(
   // An exposed exit can increase distance for several legs without
   // creating time to eat. Trade that extra distance only against observed
   // shooters, never against another pursuer or an unknown source of damage.
-  const seekMealCover =
-    (view.self.health ?? 20) < 20 &&
-    (view.self.food ?? 20) < 20 &&
+  const rangedOnly =
     view.perception.nearbyHostiles?.source ===
       "client_received_unoccluded_nearby_hostiles" &&
     shooters.some(canShoot) &&
     hazards.every((h) =>
       shooters.some((m) => m.position.x === h.x && m.position.z === h.z),
-    ) &&
+    );
+  const seekMealCover =
+    rangedOnly &&
+    (view.self.health ?? 20) < 20 &&
+    (view.self.food ?? 20) < 20 &&
     view.self.inventory.some((i) => i.count > 0 && routineFood(i.name));
   const minimumGap = Math.min(8, start - 0.25);
   // In a concave bank even the first sideways step can cost one block.
@@ -470,8 +472,8 @@ export function escapeRoute(
       ...h,
       gap: Math.hypot(h.x - p.x, h.z - p.z),
     }));
-  let blastExit: PlayerOperation | undefined;
-  let blastScore = -Infinity;
+  let clearExit: PlayerOperation | undefined;
+  let clearScore = -Infinity;
   // A succession of locally optimal exits can lead ever farther into the
   // wilderness. Keep the original exit as a fallback even during a chase.
   // Only an observed shooter already present in the caller's threat set
@@ -654,9 +656,9 @@ export function escapeRoute(
           offScore = score;
         }
         // Keep a covered exit even if a longer, exposed route is open.
-        // Without a meal to protect, retain the ordinary lateral fallback.
+        // An exposed short hop can also need it without food in hand.
         if (
-          (seekMealCover || gap <= start + 0.4) &&
+          (rangedOnly || gap <= start + 0.4) &&
           shooters.length &&
           start >= 5 &&
           closest >= minimumGap &&
@@ -678,15 +680,15 @@ export function escapeRoute(
           // side exit after a recent turn or a step up. Keep a real
           // escape that does not cut across another threat.
           if (
-            blasts.length &&
+            (blasts.length || rangedOnly) &&
             blastSafe &&
             Math.hypot(ux, uz) >= 1.5 &&
             closest >= minimumGap &&
             risk <= 0.6 &&
-            score > blastScore
+            score > clearScore
           ) {
-            blastScore = score;
-            blastExit = exit(x, y, z);
+            clearScore = score;
+            clearExit = exit(x, y, z);
           }
         }
         if (
@@ -757,19 +759,24 @@ export function escapeRoute(
   }
   returnExit = breakaway ?? returnExit ?? flank;
   const preferred = returnExit ?? result;
-  if (blastExit && preferred?.step.kind === "move_to") {
+  // A small gain toward home can win over every real exit and
+  // repeatedly send the player straight back under the same bow.
+  // A distant endpoint can also hide an approach to a creeper.
+  if (preferred?.step.kind === "move_to") {
     const target = preferred.step.position;
-    // A distant endpoint can hide an approach to a creeper before a
-    // bend. Only replace that route when a clear alternative exists.
-    if (
-      !preferred.blastSafe ||
-      Math.hypot(target.x - p.x, target.z - p.z) < 1
-    ) {
+    const short =
+      Math.hypot(target.x - p.x, target.z - p.z) < (rangedOnly ? 1.5 : 1);
+    const alternative = rangedOnly ? (shelter ?? clearExit) : clearExit;
+    if (alternative && (!preferred.blastSafe || short)) {
       preserveClearance?.(minimumGap);
-      return blastExit;
+      return alternative;
     }
   }
-  if (returnExit || (!result && shelter) || (blastExit && hazards.length > 1))
+  if (
+    returnExit ||
+    (!result && shelter) ||
+    (clearExit && blasts.length && hazards.length > 1)
+  )
     preserveClearance?.(minimumGap);
   if (preferred || shelter) return preferred?.step ?? shelter;
   if (turn) preserveClearance?.(cornerGap);
