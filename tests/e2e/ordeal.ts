@@ -129,6 +129,7 @@ import {
   trafficTrial,
 } from "./ordeal-navigation.js";
 import {
+  openWallTrial,
   endermanTrial,
   pinnedMiner,
   pursuitReturnTrial,
@@ -420,6 +421,10 @@ export async function verifyOrdeal(
   // Diagnostic selectors cannot be represented by the acceptance scene enum.
   if (selected?.startsWith("probe/")) {
     const actions = {
+      "potion-wall": () =>
+        openWallTrial(client, body, r, bot, owner, create, false),
+      "potion-turn": () =>
+        openWallTrial(client, body, r, bot, owner, create, true),
       "mine-hut": () => mineHutTrial(client, body, r, bot),
       "forest-hut": () => forestHutTrial(client, body, r, bot, owner, create),
       "table-grid": () => tableTrial(client, body, r, bot),

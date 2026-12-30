@@ -148,6 +148,8 @@ it("maps each registered probe to a trial and rejects missing or duplicate dispa
   const entries = probeIndex(source);
   expect([...entries.keys()].sort()).toEqual([...cases].sort());
   expect(entries.get("table-grid")).toEqual(["ordeal-workshop.ts#tableTrial"]);
+  for (const name of ["potion-wall", "potion-turn"])
+    expect(entries.get(name)).toEqual(["ordeal-pursuit.ts#openWallTrial"]);
   const key = '"table-grid":';
   expect(() => probeIndex(source.replace(key, '"unregistered":'))).toThrow(
     /differ/u,
