@@ -291,6 +291,7 @@ export class ControlRoom {
     stage: "preview" | "selection" = "selection",
     indoors?: (point: Point) => boolean,
     checkEmergencyMeal = false,
+    healingAfterMeal = false,
   ): Action | undefined {
     if (
       !this.provisionDue ||
@@ -315,6 +316,7 @@ export class ControlRoom {
       stage,
       indoors,
       checkEmergencyMeal,
+      healingAfterMeal,
     );
     if (stage === "selection" && action?.miningJob) {
       const target = this.data.jobs.find((j) => j.id === action.miningJob);

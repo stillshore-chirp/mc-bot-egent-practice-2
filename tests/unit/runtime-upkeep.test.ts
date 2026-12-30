@@ -1246,6 +1246,43 @@ describe("CompanionRuntime", () => {
       await runtime.shutdown();
     },
   );
+  it.each([2, 18])(
+    "only checks gear in reach while healing after eating (%i blocks)",
+    async (distance) => {
+      vi.useFakeTimers();
+      const { store } = freshStore();
+      const body = new FakeBody(store);
+      body.foodNames.add("bread");
+      body.observation = makeObservation({
+        health: 6,
+        food: 15,
+        inventory: [foodItem("bread", 9)],
+      });
+      body.executeHandler = async (op, _signal, fake) => {
+        const before = fake.observation;
+        const after = makeObservation({
+          health: 6,
+          food: 20,
+          blocks: [equipmentChestBlock(distance)],
+        });
+        fake.observation = after;
+        return fake.result(op, "meal-chest", "successful", after, before);
+      };
+      const runtime = createRuntime(
+        store,
+        body,
+        new FakeAgent([emptyDecision()]),
+      );
+      await runtime.start();
+      await vi.advanceTimersByTimeAsync(3000);
+      const sequence = body.executed.map((op) => op.kind);
+      expect(sequence[0]).toBe("consume");
+      expect(sequence.includes("open_window")).toBe(distance === 2);
+      expect(sequence).not.toContain("move_to");
+      await runtime.shutdown();
+    },
+  );
+
   it("consumes known inventory food below full hunger and avoids model judgment", async () => {
     const { store } = freshStore();
     const body = new FakeBody(store);

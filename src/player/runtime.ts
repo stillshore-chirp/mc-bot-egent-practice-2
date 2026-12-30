@@ -1700,6 +1700,7 @@ export class CompanionRuntime {
       stage,
       this.#indoorSupplies(observation),
       priority === "check-reserve",
+      this.#meals.recovering(observation, Date.now()),
     );
   }
 
@@ -4597,6 +4598,14 @@ export class CompanionRuntime {
               observation = looked.observation;
               continue;
             }
+            // Declining a recovery trip must not start the same journey
+            // to inspect gear. Leave the chest untried for the next sweep.
+            if (
+              !explicit &&
+              block.distance > equipmentChestReach &&
+              this.#meals.recovering(observation, Date.now())
+            )
+              break;
             inspected += 1;
             const chestKey = search.beginChest(observation, block);
             if (!chestKey) break;

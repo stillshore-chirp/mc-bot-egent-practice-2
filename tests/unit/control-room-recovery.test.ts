@@ -146,6 +146,45 @@ it("targets an observed missing diamond tool beyond 48 blocks after a recent los
   expect(next()).toBeUndefined();
 });
 
+it.each(["preview", "selection"] as const)(
+  "defers a remote recovery trip only during observed healing (%s)",
+  (stage) => {
+    const { store, world, blocks, agent, state } = setup();
+    const s = state(),
+      work = { ...origin, x: 18 };
+    s.landmarks = { home: { ...origin, y: 96 } };
+    s.relay = {
+      dimension: "overworld",
+      work,
+      entry: { ...work, x: 17 },
+      chest: { ...work, z: -1 },
+      crafting_table: { ...work, z: 1 },
+      placed: ["chest", "crafting_table"],
+      visits: 1,
+    };
+    store.writeRoom(s);
+    blocks.set(key(s.relay.chest), "chest");
+    blocks.set(key(s.relay.crafting_table), "crafting_table");
+    const room = new ControlRoom(
+      store,
+      {
+        ...world,
+        context: () => ({
+          ...world.context(),
+          health: 2,
+          food: 18,
+          stock: { torch: 12, stone_pickaxe: 1 },
+        }),
+      },
+      agent,
+    );
+    const next = (healing: boolean) =>
+      room.provision(view, () => false, stage, undefined, false, healing);
+    expect(next(true)?.retreat).not.toBe(true);
+    expect(next(false)).toMatchObject({ retreat: true, bed: work });
+  },
+);
+
 it.each([
   [6, 15, false],
   [12, 15, true],

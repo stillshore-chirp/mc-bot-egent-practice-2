@@ -187,6 +187,7 @@ export const cases = [
   "injured-harvest",
   "distant-crop",
   "recover-crop",
+  "garden-remote",
   "garden-sparse",
   "garden-recovery",
   "field-trampled",
