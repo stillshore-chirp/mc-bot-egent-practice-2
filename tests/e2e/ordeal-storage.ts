@@ -2058,3 +2058,110 @@ export async function wadingStoreTrial(
     await r.command("fill 5 206 -20 15 210 -10 air");
   }
 }
+
+// The furnace and bench are only one step apart on each axis, but
+// the player stands in a diagonally adjoining chunk.
+export async function craftCornerTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+) {
+  const store = CompanionStore.open(":memory:");
+  const table = { x: -1, y: 208, z: -1 };
+  const ore = { x: 1, y: 209, z: 0 };
+  const held = (item: string) =>
+    readInventoryCount(r, bot, item, "#corner", "fixture");
+  try {
+    for (const cmd of [
+      "time set 3000",
+      "fill -5 207 -5 5 207 5 granite",
+      "fill -5 208 -5 5 213 5 air",
+      "setblock -1 208 -1 crafting_table",
+      "setblock 0 208 0 furnace",
+      "setblock 1 209 0 stone",
+      "clear " + bot,
+      "tp " + bot + " 0.5 209 0.5 135 45",
+      ...[
+        "stick 2",
+        "cobblestone 3",
+        "torch 12",
+        "cooked_beef 4",
+        "stone_sword",
+        "wooden_pickaxe",
+      ].map((i) => "give " + bot + " " + i),
+    ])
+      await r.command(cmd);
+    await delay(750);
+    const start = await readServerPosition(r, bot);
+    const know = () =>
+      body
+        .knowledge("stone_pickaxe")
+        .inferences.find((i) => i.itemName === "stone_pickaxe");
+    const initial = know();
+    if (
+      Math.hypot(start.x - 0.5, start.y - 209, start.z - 0.5) > 0.05 ||
+      client.survey.block(table) !== "crafting_table" ||
+      initial?.materialAvailabilityWithTable !== "sufficient"
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    checkpoint("corner-bench-" + String(initial.craftingTableNearby));
+    const room = makeRoom(client, store);
+    const dimension = client.survey.context().dimension;
+    const craft = room.provision(await body.observe(), () => false);
+    checkpoint(
+      "corner-" +
+        (craft?.op?.kind ?? "none") +
+        "-" +
+        (craft?.op?.kind === "craft" ? craft.op.item : ""),
+    );
+    if (craft?.op?.kind !== "craft" || craft.op.item !== "stone_pickaxe")
+      throw new SmokeError("JOURNEY_INCOMPLETE");
+    await executeRepairStep(room, body, dimension, craft, "corner");
+    if (
+      !initial.craftableWithCurrentSurface ||
+      !initial.craftingTableNearby ||
+      (await held("stone_pickaxe")) !== 1 ||
+      (await held("stick")) !== 0 ||
+      (await held("cobblestone")) !== 0 ||
+      know()?.materialAvailabilityWithTable !== "insufficient"
+    )
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    await r.command("setblock 1 209 0 iron_ore");
+    await delay(350);
+    for (let i = 0; i < 3; i++) {
+      const step = room.provision(await body.observe(), () => false);
+      const op = step?.op;
+      checkpoint(
+        "corner-resume-" +
+          (op?.kind ?? "none") +
+          (op?.kind === "equip" ? "-" + op.item : ""),
+      );
+      if (
+        !step ||
+        !op ||
+        !(
+          (op.kind === "equip" &&
+            ["stone_sword", "stone_pickaxe"].includes(op.item)) ||
+          (op.kind === "dig" && key(op.position) === key(ore))
+        )
+      )
+        throw new SmokeError("JOURNEY_INCOMPLETE");
+      await executeRepairStep(room, body, dimension, step, "corner");
+      if (op.kind === "dig") {
+        await r.command(
+          "execute store success score #cut fixture if block 1 209 0 air if block -1 208 -1 crafting_table if items entity " +
+            bot +
+            " weapon.mainhand minecraft:stone_pickaxe",
+        );
+        if ((await readScore(r, "#cut", "fixture")) !== 1)
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
+        checkpoint("corner-cut");
+        return true;
+      }
+    }
+    throw new SmokeError("JOURNEY_INCOMPLETE");
+  } finally {
+    store.close();
+  }
+}

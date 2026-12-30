@@ -1,3 +1,5 @@
+import { craftingTableInReach } from "../../src/minecraft/crafting-table.js";
+import { Vec3 } from "vec3";
 import type { Bot } from "mineflayer";
 import type { Recipe } from "prismarine-recipe";
 import minecraftData from "minecraft-data";
@@ -32,7 +34,7 @@ const craftingTableRecipe = {
   delta: [],
 };
 
-const craftingTable = { name: "crafting_table" };
+const craftingTable = { name: "crafting_table", type: 3 };
 
 function createBot(
   options: {
@@ -72,7 +74,8 @@ function createBot(
         return options.recipesFor?.(surface) ?? [];
       },
     ),
-    findBlock: vi.fn(() => {
+    entity: { position: new Vec3(0, 64, 0) },
+    blockAt: vi.fn(() => {
       if (options.failTableLookup) throw new Error("block search unavailable");
       return options.table ?? null;
     }),
@@ -100,11 +103,64 @@ function createRegistryBot(): Bot {
     registry,
     recipesAll: (itemId: number) => RegistryRecipe.find(itemId, null),
     recipesFor: () => [],
-    findBlock: () => null,
+    entity: { position: new Vec3(0, 64, 0) },
+    blockAt: () => null,
   } as unknown as Bot;
 }
 
 describe("player body knowledge craftability", () => {
+  it.each([
+    [-145, 26, -17, true], // across two horizontal section edges
+    [-145, 25, -17, true],
+    [-148, 27, -17, true],
+    [-148, 25, -17, false],
+    [-149, 27, -16, false],
+  ] as const)(
+    "checks the loaded table at (%i,%i,%i) within the existing radius",
+    (x, y, z, found) => {
+      const bot = createBot({
+        recipesFor: (surface) => (surface ? [craftingTableRecipe] : []),
+      });
+      const block = { ...craftingTable, type: 3, position: new Vec3(x, y, z) };
+      Object.assign(bot, {
+        entity: { position: new Vec3(-143.51, 27, -15.5) },
+        blockAt: (p: Vec3) => (p.equals(block.position) ? block : null),
+      });
+      expect(inference(bot)).toMatchObject({
+        craftingTableNearby: found,
+        craftableWithCurrentSurface: found,
+        materialAvailabilityWithTable: "sufficient",
+      });
+    },
+  );
+  it("rechecks the nearest bench across three boundaries and still allows hand crafting after removal", () => {
+    const bot = createBot();
+    const near = new Vec3(-1, 63, -1),
+      far = new Vec3(0, 64, 3);
+    const blocks = [near, far].map((position) => ({
+      ...craftingTable,
+      position,
+    }));
+    Object.assign(bot, {
+      entity: { position: new Vec3(0.5, 64, 0.5) },
+      blockAt: (p: Vec3) => blocks.find((b) => p.equals(b.position)) ?? null,
+    });
+    expect(craftingTableInReach(bot, 3)?.position).toEqual(near);
+    blocks.shift();
+    expect(craftingTableInReach(bot, 3)?.position).toEqual(far);
+    blocks.pop();
+    expect(craftingTableInReach(bot, 3)).toBeNull();
+    const hand = createBot({
+      recipes: [{ ...craftingTableRecipe, requiresTable: false }],
+      recipesFor: () => [{ ...craftingTableRecipe, requiresTable: false }],
+    });
+    expect(inference(hand)).toMatchObject({
+      tableRequirement: "not_required",
+      craftingTableNearby: false,
+      craftableWithCurrentSurface: true,
+    });
+  });
+
   it("separates table-assumed materials from the unavailable current surface", () => {
     const bot = createBot({
       recipesFor: (surface) => (surface === true ? [craftingTableRecipe] : []),

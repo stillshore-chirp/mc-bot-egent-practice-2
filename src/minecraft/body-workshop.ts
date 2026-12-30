@@ -1,3 +1,4 @@
+import { craftingTableInReach } from "./crafting-table.js";
 import type { Bot } from "mineflayer";
 import type { PlayerOperation } from "./player-body-schema.js";
 import type { PlayerBodyObservation } from "./player-body-observation.js";
@@ -74,9 +75,7 @@ export async function dispatchWorkshop(
         );
       const tableId = bot.registry.blocksByName.crafting_table?.id;
       const craftingTable =
-        tableId === undefined
-          ? null
-          : bot.findBlock({ matching: tableId, maxDistance: 4.5 });
+        tableId === undefined ? null : craftingTableInReach(bot, tableId);
       const recipes = bot.recipesFor(
         item.id,
         null,

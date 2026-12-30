@@ -1,3 +1,4 @@
+import { craftingTableInReach } from "./crafting-table.js";
 import { edible } from "./food.js";
 import type { Bot } from "mineflayer";
 import type { Recipe } from "prismarine-recipe";
@@ -186,7 +187,7 @@ function registryRecipes(
 type CraftingTableLookup =
   | {
       readonly status: "nearby";
-      readonly block: NonNullable<ReturnType<Bot["findBlock"]>>;
+      readonly block: NonNullable<ReturnType<typeof craftingTableInReach>>;
     }
   | { readonly status: "not_found" | "unknown" };
 
@@ -194,7 +195,7 @@ function nearbyCraftingTable(bot: Bot): CraftingTableLookup {
   const tableId = bot.registry.blocksByName.crafting_table?.id;
   if (tableId === undefined) return { status: "unknown" };
   try {
-    const block = bot.findBlock({ matching: tableId, maxDistance: 4.5 });
+    const block = craftingTableInReach(bot, tableId);
     return block === null
       ? { status: "not_found" }
       : { status: "nearby", block };

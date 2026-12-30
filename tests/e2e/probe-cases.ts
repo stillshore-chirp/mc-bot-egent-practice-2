@@ -34,6 +34,7 @@ export const cases = [
   "relay-meals",
   "relay-rekit",
   "relay-step",
+  "craft-corner",
   "packed-bench",
   "iron-depth",
   "return-progress",
