@@ -234,6 +234,7 @@ it.each([
   "empty at surface",
   "unripe",
   "unripe after injury",
+  "unripe while wounded",
   "unripe with bread below",
   "unripe with wheat",
   "unripe with empty plot",
@@ -356,22 +357,27 @@ it.each([
                   ? { ...origin, y: 70.23 }
                   : origin,
           health:
-            mode === "healthy" || departure
-              ? 20
-              : mode === "unripe after injury"
-                ? 10
-                : unripe
-                  ? 13
-                  : 4,
-          food: departure
-            ? mode === "unripe with margin"
+            mode === "unripe while wounded"
+              ? 17
+              : mode === "healthy" || departure
+                ? 20
+                : mode === "unripe after injury"
+                  ? 10
+                  : unripe
+                    ? 13
+                    : 4,
+          food:
+            mode === "unripe while wounded"
               ? 16
-              : 14
-            : mode === "fed"
-              ? 19
-              : unripe
-                ? 8
-                : 15,
+              : departure
+                ? mode === "unripe with margin"
+                  ? 16
+                  : 14
+                : mode === "fed"
+                  ? 19
+                  : unripe
+                    ? 8
+                    : 15,
           stock,
         }),
         recipe: survey.recipe.bind(survey),
@@ -428,6 +434,7 @@ it.each([
     if (
       mode === "unripe" ||
       mode === "unripe after injury" ||
+      mode === "unripe while wounded" ||
       mode === "unripe at threshold"
     ) {
       expect(action).toBeUndefined();
@@ -793,6 +800,9 @@ it.each([
   "no stock",
   "attack",
   "one left",
+  "short stock",
+  "light wound",
+  "fed",
 ] as const)("packs seeds in reach only on a needed food trip (%s)", (mode) => {
   const { store, world, blocks, state, agent } = setup();
   const s = state(),
@@ -820,7 +830,7 @@ it.each([
   };
   if (mode !== "camp") s.extraChests = [{ dimension, position, anchor: chest }];
   const stock: Record<string, number> = {
-    wheat_seeds: mode === "one left" ? 1 : 10,
+    wheat_seeds: mode === "one left" ? 1 : mode === "short stock" ? 2 : 10,
   };
   if (mode === "bread") stock.bread = 3;
   if (mode === "reserve") stock.rotten_flesh = 3;
@@ -846,8 +856,8 @@ it.each([
       ...world,
       context: () => ({
         ...world.context(),
-        health: 10,
-        food: mode === "healing" ? 18 : 16,
+        health: ["light wound", "fed", "short stock"].includes(mode) ? 17 : 10,
+        food: mode === "healing" || mode === "fed" ? 18 : 16,
         stock: bag,
       }),
     },
@@ -870,6 +880,8 @@ it.each([
   if (
     mode === "camp" ||
     mode === "upper" ||
+    mode === "light wound" ||
+    mode === "short stock" ||
     mode === "partial" ||
     mode === "two wheat"
   )
@@ -877,7 +889,12 @@ it.each([
       op: { kind: "open_window" },
       take: {
         item: "wheat_seeds",
-        count: mode === "partial" ? 3 : mode === "two wheat" ? 2 : 4,
+        count:
+          mode === "partial"
+            ? 3
+            : mode === "two wheat" || mode === "short stock"
+              ? 2
+              : 4,
       },
     });
   else if (mode === "bread" || mode === "reserve")

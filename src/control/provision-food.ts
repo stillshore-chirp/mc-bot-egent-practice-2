@@ -246,7 +246,10 @@ function departureSeeds(
     if (trip?.op?.kind !== "open_window" || !eligible(trip)) continue;
     const stock =
       stores.cacheAt(trip.storage.position, c.dimension)?.[item] ?? 0;
-    if (stock + held >= 2) return trip;
+    if (stock > 0 && stock + held >= 2 && trip.take) {
+      trip.take.count = Math.min(count, stock);
+      return trip;
+    }
   }
 }
 
@@ -909,7 +912,15 @@ export function fieldRoute(
           ...(leg ? { fieldDestination: plant } : {}),
         };
         if (eligible(visit)) {
-          const seed = forage && departureSeeds(context, free);
+          // The ordinary food trip also needs a way to replant. Waiting
+          // for severe injury spends the remaining food on empty walks.
+          const seed =
+            (forage ||
+              (c.food < 18 &&
+                !food.some((name) => c.stock[name]) &&
+                (free.wheat ?? 0) < 3 &&
+                !free.hay_block)) &&
+            departureSeeds(context, free);
           if (seed) return choose(seed, "食料の補充", "出発前に畑の種を補充");
           return choose(visit, "食料の補充", "畑の確認");
         }
