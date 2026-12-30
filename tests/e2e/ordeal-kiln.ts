@@ -366,6 +366,120 @@ export async function localCharcoalTrial(
   }
 }
 
+export async function masonryTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+  owner: string,
+) {
+  const store = CompanionStore.open(":memory:", { ownerUsername: owner });
+  const home = { x: 0, y: 208, z: 0 };
+  const state = () => roomSchema.parse(store.readRoom());
+  const inventory = (item: string) =>
+    readInventoryCount(r, bot, item, "#held", "fixture");
+  try {
+    for (const cmd of [
+      "time set 3000",
+      "clear " + bot,
+      "fill -14 206 -14 14 206 14 dirt",
+      "fill -14 207 -14 14 207 14 grass_block",
+      "fill -14 208 -14 14 214 14 air",
+      "setblock -2 208 0 furnace",
+      "setblock 2 208 0 crafting_table",
+      "fill -2 207 3 2 207 3 stone_bricks",
+      "setblock 0 207 3 air",
+      "fill -2 208 -3 2 208 -3 cobblestone_wall",
+      "setblock 0 208 -3 air",
+      "fill 10 207 0 11 208 0 stone",
+      "fill 10 209 0 11 209 0 grass_block",
+      "tp " + bot + " 10.5 208 -2.5 0 0",
+      "item replace entity " + bot + " weapon.mainhand with iron_pickaxe",
+      ...[
+        "bread 12",
+        "torch 32",
+        "stick 8",
+        "iron_sword",
+        "birch_planks 8",
+        "cobblestone 9",
+        "coal",
+      ].map((i) => "give " + bot + " " + i),
+    ])
+      await r.command(cmd);
+    await delay(750);
+    const repair = {
+      dimension: "overworld",
+      evidence: "blast",
+      at: Date.now() - 20000,
+    };
+    store.writeRoom(
+      roomSchema.parse({
+        landmarks: { home },
+        repairs: [
+          {
+            ...repair,
+            item: "stone_bricks",
+            position: { ...home, z: 3, y: 207 },
+          },
+          { ...repair, item: "cobblestone_wall", position: { ...home, z: -3 } },
+        ],
+      }),
+    );
+    const room = makeRoom(client, store);
+    if (
+      (await inventory("cobblestone")) !== 9 ||
+      client.survey
+        .exposedStone()
+        .filter((p) => p.z === 0 && (p.x === 10 || p.x === 11)).length !== 2
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    let acquired = false;
+    for (let i = 0; i < 32; i++) {
+      const next = room.provision(
+        await body.observe(),
+        () => false,
+        "selection",
+      );
+      if (!next?.op) {
+        const batch = state().smelting;
+        if (!batch || batch.check <= Date.now())
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
+        await delay(batch.check - Date.now() + 350);
+        continue;
+      }
+      checkpoint("masonry-" + next.op.kind);
+      if (
+        (i === 0 && next.op.kind !== "dig") ||
+        (i > 0 && next.op.kind === "dig")
+      )
+        throw new SmokeError("SERVER_READBACK_MISMATCH");
+      await executeRepairStep(room, body, "overworld", next, "masonry");
+      await delay(350);
+      if (!acquired && (await inventory("cobblestone")) === 10) {
+        acquired = true;
+        checkpoint("masonry-ten");
+      }
+      if (!state().repairs.length) break;
+    }
+    await r.command(
+      "execute store success score #built fixture run execute if block 0 207 3 stone_bricks if block 0 208 -3 cobblestone_wall if block 10 207 0 stone if block 11 207 0 stone",
+    );
+    if (
+      !acquired ||
+      state().repairs.length ||
+      state().smelting ||
+      (await readScore(r, "#built", "fixture")) !== 1 ||
+      (await inventory("stone_bricks")) !== 3 ||
+      (await inventory("cobblestone_wall")) !== 5
+    )
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    checkpoint("masonry-both-repaired");
+    return true;
+  } finally {
+    store.close();
+  }
+}
+
 export async function pavingWhileSmeltingTrial(
   client: MineflayerClient,
   body: PlayerBody,

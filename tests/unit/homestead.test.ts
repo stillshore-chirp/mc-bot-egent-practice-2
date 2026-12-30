@@ -1094,6 +1094,95 @@ it.each([
   },
 );
 
+it.each([
+  ["four", 4, true],
+  ["six", 6, true],
+  ["nine", 9, true],
+  ["enough", 10, false],
+  ["wall first", 9, true],
+  ["one stone", 9, false],
+  ["finished wall", 4, false],
+  ["unsupported wall", 4, false],
+  ["locked", 4, false],
+  ["distant", 4, false],
+  ["protected", 4, false],
+  ["no pick", 4, false],
+] as const)(
+  "counts shared masonry supplies at the quarry (%s)",
+  (scenario, amount, gather) => {
+    const { c, stock, state, store, put, w } = fixture();
+    const furnace = offset(origin, -2, 0);
+    const bench = offset(origin, 0, 0, 3);
+    const rock =
+      scenario === "protected"
+        ? offset(origin, 7, 0, 2)
+        : offset(origin, 10, 0, scenario === "distant" ? 7 : 2);
+    c.position = offset(origin, 10, 0);
+    put(rock, "stone");
+    put(furnace, "furnace");
+    put(bench, "crafting_table");
+    for (const [item, position] of [
+      ["stone_bricks", floor],
+      ["cobblestone_wall", offset(origin, 5, 0, 4)],
+    ] as const) {
+      put(offset(position, 0, -1), "stone");
+      state.repairs.push({
+        position,
+        item,
+        evidence: "blast",
+        at: Date.now() - 20000,
+        dimension: c.dimension,
+      });
+    }
+    if (scenario === "wall first") state.repairs.reverse();
+    if (scenario === "one stone") stock.stone = 1;
+    if (scenario === "finished wall") stock.cobblestone_wall = 1;
+    if (scenario === "unsupported wall") put(offset(origin, 5, -1, 4), "air");
+    if (scenario === "locked") state.locks.push("dig");
+    store.writeRoom(state);
+    Object.assign(stock, {
+      cobblestone: amount,
+      iron_sword: 1,
+      iron_pickaxe: 1,
+      bread: 12,
+      torch: 32,
+      stick: 8,
+      coal: 2,
+    });
+    if (scenario === "no pick") delete stock.iron_pickaxe;
+    const survey = new Survey(
+      () => ({ registry: minecraftData("1.21.11") }) as unknown as Bot,
+      "test",
+    );
+    const next = () =>
+      new ControlRoom(
+        store,
+        {
+          ...w,
+          ironSites: () => [furnace],
+          exposedStone: () => [rock],
+          recipe: survey.recipe.bind(survey),
+        },
+        { consult: vi.fn(), status: vi.fn() },
+      ).provision(
+        {
+          ...view,
+          self: {
+            ...view.self,
+            equipment:
+              scenario === "no pick" ? {} : { hand: { name: "iron_pickaxe" } },
+          },
+        } as unknown as PlayerBodyObservation,
+        () => false,
+      )?.op;
+    expect(next()).toMatchObject(
+      gather
+        ? { kind: "dig", position: rock }
+        : { kind: "move_to", position: { x: -1.5, z: 0.5 } },
+    );
+  },
+);
+
 it("returns to a base workbench after quarrying instead of leaving for another tree", () => {
   const { state, stock, c, put, store, w } = fixture();
   const bench = offset(origin, 0, 0, 3);
