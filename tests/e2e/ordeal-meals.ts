@@ -189,8 +189,10 @@ export async function fieldClimbTrial(
   bot: string,
   owner: string,
   create: Create,
-  delayed = false,
+  stage: "ripe" | "unripe" | "margin" = "ripe",
 ) {
+  const margin = stage === "margin",
+    delayed = stage !== "ripe";
   const store = CompanionStore.open(":memory:", { ownerUsername: owner });
   const w = client.survey,
     dimension = w.context().dimension;
@@ -248,42 +250,58 @@ export async function fieldClimbTrial(
       "fill 6 207 -15 20 207 -10 grass_block",
       "setblock 17 207 -14 water",
       "setblock 17 207 -13 farmland[moisture=7]",
-      ...(delayed
-        ? [
-            "fill 17 207 -13 17 207 -11 farmland[moisture=7]",
-            "fill 17 208 -13 17 208 -11 wheat[age=6]",
-          ]
-        : ["setblock 17 208 -13 wheat[age=7]"]),
+      ...(margin
+        ? ["setblock 17 208 -13 wheat[age=6]"]
+        : delayed
+          ? [
+              "fill 17 207 -13 17 207 -11 farmland[moisture=7]",
+              "fill 17 208 -13 17 208 -11 wheat[age=6]",
+            ]
+          : ["setblock 17 208 -13 wheat[age=7]"]),
       "setblock 16 208 -12 crafting_table",
       "clear " + bot,
-      "tp " + bot + " 6.5 176 -15.5 90 0",
+      "tp " + bot + (margin ? " 15.5 208 -12.5 -90 0" : " 6.5 176 -15.5 90 0"),
       ...[
-        delayed ? "rotten_flesh 4" : "wheat 2",
+        stage === "unripe" ? "rotten_flesh 4" : "wheat 2",
         "wheat_seeds 4",
         "torch 8",
         "stone_pickaxe",
       ].map((i) => "give " + bot + " " + i),
-      "effect give " + bot + " hunger 2 180 true",
+      "effect give " +
+        bot +
+        (margin ? " hunger 2 220 true" : " hunger 2 180 true"),
     ])
       await r.command(cmd);
     await delay(2250);
-    await r.command("damage " + bot + " 7 minecraft:generic");
+    if (!margin) await r.command("damage " + bot + " 7 minecraft:generic");
     await delay(600);
     const start = w.context();
+    const sight = await body.observe();
+    checkpoint(
+      "field-check-" +
+        [
+          start.health,
+          start.food,
+          sight.self.foodSaturation,
+          w.foodCrops().length,
+        ].join("-"),
+    );
     if (
-      start.health !== 13 ||
-      start.food !== 16 ||
-      (start.stock.wheat ?? 0) !== (delayed ? 0 : 2) ||
+      start.health !== (margin ? 20 : 13) ||
+      start.food !== (margin ? 14 : 16) ||
+      (margin && sight.self.foodSaturation !== 0) ||
+      (start.stock.wheat ?? 0) !== (stage === "unripe" ? 0 : 2) ||
       w.cropAge(crop) !== (delayed ? 6 : 7) ||
-      w.foodCrops().length
+      w.foodCrops().length !== (margin ? 1 : 0)
     )
       throw new SmokeError("WORLD_FIXTURE_FAILED");
-    const first = room.provision(await body.observe(), () => false, "preview");
+    const first = room.provision(sight, () => false, "preview");
     checkpoint("field-climb-start-" + (first?.op?.kind ?? "idle"));
     if (
-      first?.op?.kind !== "move_to" ||
-      first.visitField !== false ||
-      first.op.position.y <= work.y
+      !margin &&
+      (first?.op?.kind !== "move_to" ||
+        first.visitField !== false ||
+        first.op.position.y <= work.y)
     )
       return false;
     const from = new Date().toISOString();
@@ -291,7 +309,7 @@ export async function fieldClimbTrial(
     let last = 0,
       reached = 0,
       ripened = false,
-      high = work.y,
+      high = margin ? 208 : work.y,
       harvested = false,
       crafted = false;
     for (let i = 0; i < 160; i++) {
@@ -308,8 +326,16 @@ export async function fieldClimbTrial(
         }
         // Keep all three plants unripe across a full idle decision.
         if (Date.now() - reached >= 5500) {
-          if (w.cropAge(crop) !== 6 || w.context().stock.wheat) return false;
-          await r.command("fill 17 208 -13 17 208 -11 wheat[age=7]");
+          if (
+            w.cropAge(crop) !== 6 ||
+            (w.context().stock.wheat ?? 0) !== (margin ? 2 : 0)
+          )
+            return false;
+          await r.command(
+            margin
+              ? "setblock 17 208 -13 wheat[age=7]"
+              : "fill 17 208 -13 17 208 -11 wheat[age=7]",
+          );
           ripened = true;
           checkpoint("field-ripened");
         }
@@ -346,6 +372,12 @@ export async function fieldClimbTrial(
           if (!crafted || fed <= start.food || w.cropAge(crop) === 7)
             return false;
           if (!delayed) return true;
+          if (margin) {
+            await r.command(
+              "execute store success score #sown fixture if block 17 208 -13 wheat[age=0]",
+            );
+            return ripened && (await readScore(r, "#sown", "fixture")) === 1;
+          }
           await r.command(
             "execute store success score #sown fixture if block 17 208 -13 wheat[age=0] if block 17 208 -12 wheat[age=0] if block 17 208 -11 wheat[age=0]",
           );

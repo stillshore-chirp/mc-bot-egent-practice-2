@@ -236,6 +236,9 @@ it.each([
   "unripe with wheat",
   "unripe with empty plot",
   "unripe with drop",
+  "unripe at threshold",
+  "unripe after bread",
+  "unripe with margin",
   "unripe under attack",
   "bread",
   "ripe",
@@ -250,6 +253,11 @@ it.each([
   (mode) => {
     const { store, world, blocks, agent, state } = setup();
     const unripe = mode.startsWith("unripe");
+    const departure = [
+      "unripe at threshold",
+      "unripe after bread",
+      "unripe with margin",
+    ].includes(mode);
     const below = mode === "underground" || mode === "fed";
     const above =
       mode === "return" ||
@@ -316,6 +324,7 @@ it.each([
         torch: 11,
         wheat_seeds: 7,
       });
+    if (departure) stock.wheat = 2;
     if (mode === "unripe with wheat") stock.wheat = 3;
     if (mode === "unripe with empty plot") {
       blocks.set(key({ ...anchor, z: 1 }), "farmland");
@@ -344,8 +353,16 @@ it.each([
                 : mode === "landing" || mode === "grounded"
                   ? { ...origin, y: 70.23 }
                   : origin,
-          health: mode === "healthy" ? 20 : unripe ? 13 : 4,
-          food: mode === "fed" ? 19 : unripe ? 8 : 15,
+          health: mode === "healthy" || departure ? 20 : unripe ? 13 : 4,
+          food: departure
+            ? mode === "unripe with margin"
+              ? 16
+              : 14
+            : mode === "fed"
+              ? 19
+              : unripe
+                ? 8
+                : 15,
           stock,
         }),
         recipe: survey.recipe.bind(survey),
@@ -357,6 +374,7 @@ it.each([
         ...view,
         self: {
           ...view.self,
+          foodSaturation: mode === "unripe after bread" ? 6 : 0,
           inWater: mode === "irrigation" || mode === "wet at camp",
         },
         perception: {
@@ -398,7 +416,7 @@ it.each([
       undefined,
       mode === "unchanged",
     );
-    if (mode === "unripe") {
+    if (mode === "unripe" || mode === "unripe at threshold") {
       expect(action).toBeUndefined();
       expect(room.decisions[0]?.reason).toContain("小麦の生育");
       expect(room.awaitingHarvest).toBe(true);
@@ -409,6 +427,9 @@ it.each([
       } finally {
         vi.useRealTimers();
       }
+    } else if (departure) {
+      expect(room.awaitingHarvest).toBe(false);
+      expect(action?.op).toBeDefined();
     } else if (mode === "unripe under attack") {
       expect(room.awaitingHarvest).toBe(false);
       expect(room.decisions[0]?.reason).not.toContain("小麦の生育");
