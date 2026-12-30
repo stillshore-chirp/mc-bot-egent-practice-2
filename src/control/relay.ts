@@ -737,6 +737,73 @@ export function furnaceBay(
   );
 }
 
+// One block recessed into the rock opposite the entry. The side walls
+// already hold the chest and bench. Leave their lids, the floor and the
+// entire route over the original kiln untouched.
+export function furnaceRecess(
+  s: RoomState,
+  w: World,
+  c: Context,
+  workshop: Point,
+  stock: Stock,
+): (Step & { workshop: Point; furnaceRecess: true }) | undefined {
+  const r = s.relay;
+  if (
+    !r?.furnace ||
+    r.dimension !== c.dimension ||
+    !here(workshop, r.work) ||
+    !here(cell(c.position), r.work) ||
+    s.mode !== "auto" ||
+    s.locks.includes("place") ||
+    s.locks.includes("open_window") ||
+    w.block(r.chest) !== "chest" ||
+    w.block(r.crafting_table) !== "crafting_table" ||
+    w.block(r.furnace) !== "furnace"
+  )
+    return;
+  const dx = Math.sign(r.work.x - r.entry.x),
+    dz = Math.sign(r.work.z - r.entry.z);
+  if (Math.abs(dx) + Math.abs(dz) !== 1 || r.work.y !== r.entry.y) return;
+  const p = offset(workshop, dx, 1, dz);
+  const shell = [
+    offset(p),
+    offset(p, 0, -1),
+    offset(p, dx, 0, dz),
+    offset(p, dz, 0, -dx),
+    offset(p, -dz, 0, dx),
+  ];
+  if (
+    shell.some((q) => !stone.test(w.block(q) ?? "")) ||
+    [p, ...shell].some((q) => reservedSite(s, c.dimension, q)) ||
+    s.repairs.some(
+      (a) => a.dimension === c.dimension && distance(a.position, p) < 4,
+    )
+  )
+    return;
+  const name = w.block(p) ?? "";
+  if (empty.test(name) && w.visibleFloor?.(p, true))
+    return {
+      workshop,
+      furnaceRecess: true,
+      expectedBlock: "air",
+      phase: "前線の岩壁にかまどを増設",
+      op: { kind: "place", position: p, item: "furnace", face: "up" },
+    };
+  if (
+    stone.test(name) &&
+    !s.locks.includes("dig") &&
+    Object.entries(stock).some(([k, n]) => k.endsWith("_pickaxe") && n > 0) &&
+    w.visibleFloor?.(offset(p))
+  )
+    return {
+      workshop,
+      furnaceRecess: true,
+      expectedBlock: name,
+      phase: "前線の追加炉のくぼみを掘る",
+      op: { kind: "dig", position: p },
+    };
+}
+
 export function fitFurnace(
   w: World,
   c: Context,

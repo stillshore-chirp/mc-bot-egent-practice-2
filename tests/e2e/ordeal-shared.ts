@@ -113,7 +113,7 @@ export async function executeRepairStep(
 ) {
   await room.supply(
     step,
-    async (op, _phase, expected) => {
+    async (op, _phase, expected, guard) => {
       // Match the production supply dispatcher: turn toward the
       // support before checking visibility and the placement guard.
       const p =
@@ -137,14 +137,16 @@ export async function executeRepairStep(
         op,
         undefined,
         false,
-        op.kind === "place" && expected === "air"
-          ? {
-              repairPlacement: step.op === op && "repair" in step,
-              confirmPlacement: () =>
-                room.permits(op, dimension) &&
-                room.matches(op.position, "air", dimension),
-            }
-          : undefined,
+        op.kind === "dig" && guard
+          ? { confirmDig: guard }
+          : op.kind === "place" && expected === "air"
+            ? {
+                repairPlacement: step.op === op && "repair" in step,
+                confirmPlacement: () =>
+                  room.permits(op, dimension) &&
+                  room.matches(op.position, "air", dimension),
+              }
+            : undefined,
       );
       if (result.detail?.includes("No visible supporting"))
         checkpoint(scenario + "-hidden");

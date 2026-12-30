@@ -649,6 +649,181 @@ export async function reservedKilnTrial(
   }
 }
 
+export async function relayBankTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+  owner: string,
+  wet = false,
+) {
+  const store = CompanionStore.open(":memory:", { ownerUsername: owner });
+  const work = { x: 0, y: 26, z: 0 };
+  const chest = { ...work, z: 1 };
+  const furnace = { ...chest, x: 1 };
+  const dimension = "overworld";
+  const inventory = (item: string) =>
+    readInventoryCount(r, bot, item, "#bank", "fixture");
+  const read = async (condition: string) => {
+    await r.command("scoreboard players set #pair fixture 0");
+    await r.command(
+      "execute store success score #pair fixture run execute " + condition,
+    );
+    return (await readScore(r, "#pair", "fixture")) === 1;
+  };
+  const intact =
+    "if block 0 26 -1 crafting_table if block 0 26 1 chest if block 0 27 1 air if block 0 26 0 torch if block 0 27 0 air if block 1 26 0 air if block 1 27 0 air if block 1 26 1 furnace if block 1 27 1 air if block -1 26 0 granite if block -1 28 0 stone";
+  try {
+    const now = Date.now();
+    store.writeRoom(
+      roomSchema.parse({
+        landmarks: { home: { ...work, y: 70 } },
+        experience: {
+          ...initial(dimension, now),
+          depart: now - 60000,
+          descended: true,
+        },
+        relay: {
+          dimension,
+          work,
+          entry: { ...work, x: 1 },
+          chest,
+          furnace,
+          crafting_table: { ...work, z: -1 },
+          placed: ["chest", "crafting_table"],
+          visits: 2,
+          stay: { depart: now - 60000, probes: 0 },
+          cache: { at: now, stock: {} },
+        },
+        storageMemory: [
+          { position: chest, dimension, at: now, stock: {}, space: {} },
+        ],
+      }),
+    );
+    for (const cmd of [
+      "time set 3000",
+      "clear " + bot,
+      "fill -4 24 -4 5 30 4 stone",
+      "fill 0 26 -1 0 27 1 air",
+      "fill 1 26 0 1 28 1 air",
+      "fill 2 26 1 4 28 1 air",
+      "setblock -1 26 0 granite",
+      ...(wet ? ["setblock -2 27 0 water"] : []),
+      "setblock 0 26 -1 crafting_table",
+      "setblock 0 26 1 chest",
+      "setblock 1 26 1 furnace",
+      "setblock 0 26 0 torch",
+      "kill @e[type=item,x=-5,y=23,z=-5,dx=11,dy=9,dz=11]",
+      "tp " + bot + " 0.5 26 0.5 90 0",
+      ...[
+        "stone_pickaxe",
+        "stone_pickaxe",
+        "iron_sword",
+        "bread 12",
+        "torch 24",
+        "cobblestone 32",
+        "raw_iron 24",
+        "coal 3",
+      ].map((item) => "give " + bot + " " + item),
+    ])
+      await r.command(cmd);
+    await delay(700);
+    const room = makeRoom(client, store);
+    if (
+      !(await read(
+        intact + " if block -1 27 0 stone unless data block 1 26 1 Items[0]",
+      )) ||
+      (await inventory("raw_iron")) !== 24 ||
+      (await inventory("iron_ingot")) !== 0 ||
+      (await inventory("coal")) !== 3 ||
+      (await inventory("cobblestone")) !== 32 ||
+      (await inventory("furnace")) !== 0
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    const started = Date.now();
+    const log = (event: string) =>
+      checkpoint("relay-bank-" + event + "-" + String(Date.now() - started));
+    let overlap = false;
+    let recovered = false;
+    for (let i = 0; i < 32; i++) {
+      const step = room.provision(await body.observe(), () => false);
+      if (!step?.op) {
+        log("idle");
+        return false;
+      }
+      const op = step.op;
+      log(
+        op.kind +
+          (op.kind === "craft" || op.kind === "place" ? "-" + op.item : ""),
+      );
+      await executeRepairStep(room, body, dimension, step, "relay-bank");
+      if (recovered) {
+        if (op.kind !== "craft" || op.item !== "iron_chestplate") return false;
+        return (
+          (await inventory("iron_ingot")) === 16 &&
+          (await inventory("iron_chestplate")) === 1 &&
+          (await read(intact))
+        );
+      }
+      const { smelting, firing } = roomSchema.parse(store.readRoom());
+      if (smelting && !overlap) {
+        if (
+          await read(
+            "if block -1 27 0 stone if block 1 26 1 furnace[lit=true] if items block 1 26 1 container.0 minecraft:raw_iron",
+          )
+        ) {
+          log("single");
+          return (
+            wet &&
+            (await inventory("cobblestone")) === 32 &&
+            (await inventory("furnace")) === 0 &&
+            (await inventory("raw_iron")) === 16 &&
+            (await inventory("coal")) === 2 &&
+            (await read(intact + " if block -2 27 0 water"))
+          );
+        }
+        if (wet) return false;
+        if (
+          await read(
+            "if block -1 27 0 furnace[lit=true] if block 1 26 1 furnace[lit=true] if items block -1 27 0 container.0 minecraft:raw_iron if items block 1 26 1 container.0 minecraft:raw_iron",
+          )
+        ) {
+          if (
+            (await inventory("raw_iron")) !== 8 ||
+            (await inventory("coal")) !== 1 ||
+            !firing?.others.length
+          )
+            throw new SmokeError("SERVER_READBACK_MISMATCH");
+          log("overlap");
+          overlap = true;
+        }
+      }
+      if (overlap && !smelting && !firing) {
+        if (
+          (await inventory("iron_ingot")) !== 24 ||
+          (await inventory("coal")) !== 0 ||
+          (await inventory("raw_iron")) !== 0 ||
+          (await inventory("furnace")) !== 0 ||
+          (await inventory("cobblestone")) !== 25 ||
+          !(await read(
+            intact +
+              " if block -1 27 0 furnace unless data block -1 27 0 Items[0] unless data block 1 26 1 Items[0]",
+          ))
+        )
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
+        recovered = true;
+        log("recovered");
+      }
+      if (smelting && (!firing?.outstanding || firing.others.length))
+        await delay(Math.max(0, smelting.check - Date.now()) + 400);
+      else await delay(300);
+    }
+    return false;
+  } finally {
+    store.close();
+  }
+}
+
 // A chestplate leaves a demand of 7 + 5 + 4. Carry enough ore that even
 // the serial comparison stays above the processing threshold throughout.
 export async function plankBankTrial(

@@ -86,6 +86,7 @@ import {
   distributionTrial,
   localCharcoalTrial,
   plankBankTrial,
+  relayBankTrial,
   reservedKilnTrial,
   kilnTrial,
   sandTripTrial,
@@ -604,6 +605,8 @@ export async function verifyOrdeal(
       "relay-charcoal": () =>
         localCharcoalTrial(client, body, r, bot, owner, "remote"),
       "local-charcoal": () => localCharcoalTrial(client, body, r, bot, owner),
+      "relay-bank-wet": () => relayBankTrial(client, body, r, bot, owner, true),
+      "relay-bank": () => relayBankTrial(client, body, r, bot, owner),
       "plank-bank": () => plankBankTrial(client, body, r, bot, owner),
       "surface-bank": () => plankBankTrial(client, body, r, bot, owner, true),
       "late-kiln": () => reservedKilnTrial(client, body, r, bot, owner, true),
