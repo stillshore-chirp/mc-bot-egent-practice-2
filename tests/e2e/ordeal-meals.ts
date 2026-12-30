@@ -2686,3 +2686,157 @@ export async function fieldBlastTrial(
     await delay(550);
   }
 }
+
+export async function fieldDropTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+  owner: string,
+  create: Create,
+) {
+  const store = CompanionStore.open(":memory:", { ownerUsername: owner });
+  const w = client.survey,
+    dimension = w.context().dimension;
+  const anchor = { x: 15, y: 207, z: -14 };
+  store.writeRoom(
+    roomSchema.parse({
+      garden: {
+        dimension,
+        anchor,
+        plots: [0, 1, 2, 3].map((x) => ({ ...anchor, x: 15 + x })),
+      },
+      landmarks: { home: { ...anchor, y: 210 } },
+    }),
+  );
+  const room = makeRoom(client, store);
+  const runtime = create(body, owner, store, room);
+  try {
+    for (const cmd of [
+      "time set 3000",
+      "fill 6 208 -18 21 212 -12 air",
+      "fill 6 207 -18 21 207 -12 grass_block",
+      "setblock 15 207 -13 water",
+      "setblock 15 207 -14 farmland[moisture=7]",
+      "setblock 15 208 -14 wheat[age=0]",
+      "setblock 17 208 -17 crafting_table",
+      "tp " + bot + " 11.5 208 -15.5 -90 0",
+      "clear " + bot,
+      "give " + bot + " wheat 2",
+      "give " + bot + " stone_pickaxe",
+      "give " + bot + " torch 8",
+      "effect give " + bot + " hunger 2 180 true",
+      'summon item 15.5 208 -15.5 {Tags:["wet_crop"],PickupDelay:32767s,Item:{id:"minecraft:wheat",count:1},Motion:[0.0d,0.0d,0.0d]}',
+    ])
+      await r.command(cmd);
+    await delay(2300);
+    await r.command("damage " + bot + " 7 minecraft:generic");
+    await delay(550);
+    const wheat = () => readInventoryCount(r, bot, "wheat", "#crop", "fixture");
+    const start = await body.observe();
+    const target = start.perception.nearbyDroppedItems?.entities.find(
+      (d) => d.droppedItem?.name === "wheat",
+    );
+    const first = room.provision(start, () => false);
+    checkpoint(
+      [
+        "field-drop-check",
+        target?.distance.toFixed(1) ?? "absent",
+        first?.op?.kind ?? "none",
+        await wheat(),
+        start.self.food,
+      ].join("-"),
+    );
+    if (
+      !target ||
+      first?.op?.kind !== "collect_item" ||
+      first.op.entityId !== target.id ||
+      (await wheat()) !== 2 ||
+      start.self.food !== 16
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    await executeRepairStep(room, body, dimension, first, "field-drop-first");
+    if ((await wheat()) !== 2) return false;
+    // Preserve identity. Move the missed item to another dry cell and
+    // release the fixture delay, without giving the player any wheat.
+    await r.command(
+      "data merge entity @e[type=item,tag=wet_crop,limit=1] {Motion:[0.67d,0.1d,0.0d]}",
+    );
+    await delay(1200);
+    await r.command(
+      "data merge entity @e[type=item,tag=wet_crop,limit=1] {PickupDelay:0s}",
+    );
+    await delay(750);
+    const near = await body.observe();
+    const shifted = near.perception.nearbyDroppedItems?.entities.find(
+      (d) => d.id === target.id,
+    );
+    checkpoint(
+      [
+        "field-drop-shift",
+        Math.round(w.context().position.x * 10),
+        shifted?.distance.toFixed(1) ?? "absent",
+        Math.floor(shifted?.position.x ?? 0),
+        await wheat(),
+        near.perception.nearbyDroppedItems?.entities.length,
+      ].join("-"),
+    );
+    if (
+      !shifted ||
+      shifted.distance > 6 ||
+      Math.floor(shifted.position.x) < 17 ||
+      Math.floor(shifted.position.x) > 20 ||
+      (await wheat()) !== 2
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    const next = room.provision(near, () => false);
+    checkpoint("field-drop-next-" + (next?.op?.kind ?? "none"));
+    if (next?.op?.kind !== "collect_item" || next.op.entityId !== target.id)
+      return false;
+    await executeRepairStep(room, body, dimension, next, "field-drop-shifted");
+    if ((await wheat()) !== 3) return false;
+    checkpoint("field-drop-three");
+    const from = new Date().toISOString();
+    await runtime.start();
+    for (let i = 0; i < 60; i++) {
+      await delay(250);
+      const ops = store.readOutcomeHistory({
+        from,
+        to: new Date().toISOString(),
+        limit: 25,
+      }).records;
+      if (
+        !ops.some(
+          (a) => a.operation.kind === "consume" && a.status === "successful",
+        )
+      )
+        continue;
+      if (
+        !ops.some(
+          (a) =>
+            a.operation.kind === "craft" &&
+            a.operation.item === "bread" &&
+            a.status === "successful",
+        )
+      )
+        return false;
+      await r.command(
+        "execute store result score #fed fixture run data get entity " +
+          bot +
+          " foodLevel",
+      );
+      const fed = await readScore(r, "#fed", "fixture");
+      checkpoint("field-drop-fed-" + String(fed));
+      return (
+        fed > 16 &&
+        w.cropAge({ ...anchor, y: 208 }) === 0 &&
+        ops.every((a) => a.bodyEvidence.sameLife)
+      );
+    }
+    return false;
+  } finally {
+    await runtime.shutdown();
+    store.close();
+    await r.command("kill @e[type=item,tag=wet_crop]");
+  }
+}

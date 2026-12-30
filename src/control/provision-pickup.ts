@@ -1,9 +1,13 @@
+import { cell, standingCell, galleryFloor } from "./gallery.js";
+import { offset } from "./homestead.js";
+import type { Point } from "../minecraft/survey.js";
 import type { BodyVisibleEntity } from "../minecraft/player-body-observation.js";
 import { offLimits, type Step } from "./planning.js";
 import {
   minerals,
   quickPickup,
   type SupplyContext,
+  type Conditions,
 } from "./provision-context.js";
 import { food } from "./provision-needs.js";
 
@@ -75,4 +79,79 @@ export function pickupSearch(
       };
   };
   return drop;
+}
+
+// Keep the original cell only while tracking a missed harvest. A grain
+// carried to a different bank can be close enough for one fresh pickup.
+// The caller never arms this again for an already missed entity.
+export class HarvestRetry {
+  private grain?: { id: number; dimension: string; position: Point };
+
+  observe(v: Conditions["v"], id: number) {
+    const item = v.perception.nearbyDroppedItems?.entities.find(
+      (d) => d.id === id && d.droppedItem?.name === "wheat",
+    );
+    if (item)
+      this.grain = {
+        id,
+        dimension: v.dimension,
+        position: cell(item.position),
+      };
+  }
+
+  recheck(
+    {
+      w,
+      c,
+      v,
+      risk,
+      restricted,
+      threatened,
+    }: Pick<Conditions, "w" | "c" | "v" | "risk" | "restricted" | "threatened">,
+    failures: Map<string, number>,
+  ) {
+    const grain = this.grain;
+    if (!grain) return;
+    const stamp = JSON.stringify({ kind: "collect_item", entityId: grain.id });
+    const drop = v.perception.nearbyDroppedItems?.entities.find(
+      (d) =>
+        d.id === grain.id &&
+        d.position.dimension === c.dimension &&
+        d.droppedItem?.name === "wheat",
+    );
+    if (!drop || c.dimension !== grain.dimension || !failures.has(stamp)) {
+      delete this.grain;
+      return;
+    }
+    if (
+      threatened ||
+      !quickPickup(c.position, drop.position) ||
+      risk(drop.position) ||
+      restricted(drop.position)
+    )
+      return;
+    const p = standingCell(w, drop.position);
+    const floor = offset(p, 0, -1);
+    if (
+      (p.x === grain.position.x && p.z === grain.position.z) ||
+      Math.abs(drop.position.y - p.y) > 1 / 16 ||
+      restricted(p) ||
+      restricted(floor) ||
+      !["air", "wheat"].includes(w.block(p) ?? "") ||
+      w.block(offset(p)) !== "air"
+    )
+      return;
+    const soil = w.block(floor);
+    if (
+      !(
+        soil === "farmland" ||
+        soil === "grass_block" ||
+        galleryFloor(soil ?? "")
+      ) ||
+      w.safeApproach?.(drop.position, "supply") === false
+    )
+      return;
+    failures.delete(stamp);
+    delete this.grain;
+  }
 }

@@ -119,6 +119,7 @@ import {
   mealReturnTrial,
   gardenRecoveryTrial,
   fieldMealTrial,
+  fieldDropTrial,
   fieldBlastTrial,
   fieldClimbTrial,
   fieldViewTrial,
@@ -680,6 +681,10 @@ export async function verifyOrdeal(
       "field-washout": () =>
         withFixedGround(r, () =>
           fieldClimbTrial(client, body, r, bot, owner, create, "washout"),
+        ),
+      "field-drop": () =>
+        withFixedGround(r, () =>
+          fieldDropTrial(client, body, r, bot, owner, create),
         ),
       "field-edge": () =>
         withFixedGround(r, () =>
