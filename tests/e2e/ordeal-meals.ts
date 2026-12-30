@@ -1,3 +1,4 @@
+import { initial } from "../../src/control/outcomes.js";
 import {
   travelContact,
   visibleThreats,
@@ -194,6 +195,7 @@ export async function fieldClimbTrial(
   create: Create,
   stage:
     | "ripe"
+    | "contact"
     | "unripe"
     | "margin"
     | "edge"
@@ -472,6 +474,62 @@ export async function fieldClimbTrial(
         : deficit && first?.op?.kind !== "equip" && first?.op?.kind !== "use"
     )
       return false;
+    if (stage === "contact") {
+      if (!first || first.op?.kind !== "move_to") return false;
+      const watch = travelContact(sight, owner);
+      let active = true;
+      await room.supply(
+        first,
+        async (op) => {
+          const cancel = new AbortController();
+          await expectRconSuccess(
+            r,
+            'summon husk 3.5 179 -15.5 {NoAI:1b,IsBaby:0b,PersistenceRequired:1b,DeathLootTable:"minecraft:empty",Tags:["climb_route"]}',
+          );
+          try {
+            await delay(400);
+            const result = await body.execute(op, cancel.signal, false, {
+              travelContact: watch,
+              onTravelThreat: () => {
+                active = false;
+                cancel.abort();
+              },
+            });
+            if (active || result.status !== "interrupted" || !result.sameLife)
+              throw new SmokeError("WORLD_FIXTURE_FAILED");
+            checkpoint("climb-contact-interrupted");
+            return null;
+          } finally {
+            await r.command("kill @e[tag=climb_route]");
+          }
+        },
+        () => active,
+        () => !active,
+      );
+      await delay(1000);
+      const immediate = room.provision(
+        await body.observe(),
+        () => false,
+        "preview",
+      );
+      if (JSON.stringify(immediate?.op) === JSON.stringify(first.op)) {
+        checkpoint("climb-repeated-waypoint");
+        return false;
+      }
+      await delay(10000);
+      const again = room.provision(
+        await body.observe(),
+        () => false,
+        "preview",
+      );
+      if (
+        again?.visitField !== false ||
+        again.op?.kind !== "move_to" ||
+        again.op.position.y <= work.y
+      )
+        return false;
+      checkpoint("climb-waypoint-retried");
+    }
     const from = new Date().toISOString();
     await runtime.start();
     let low = start.health;
@@ -711,7 +769,7 @@ export async function fieldMealTrial(
   bot: string,
   owner: string,
   create: Create,
-  interruption?: "hurt" | "contact",
+  interruption?: "hurt" | "contact" | "starving",
 ) {
   const store = CompanionStore.open(":memory:", { ownerUsername: owner });
   const w = client.survey;
@@ -719,9 +777,40 @@ export async function fieldMealTrial(
     crop = { ...anchor, y: 208 };
   const home = { x: 12, y: 208, z: -16 };
   const dimension = w.context().dimension;
+  const starving = interruption === "starving";
+  const contact = interruption === "contact" || starving;
+  const pantry = { x: 24, y: 208, z: -16 };
+  const work = { x: 7, y: 166, z: -16 };
+  const relay = {
+    dimension,
+    work,
+    entry: { ...work, x: 6 },
+    chest: { ...work, z: -15 },
+    crafting_table: { ...work, z: -17 },
+    placed: ["chest", "crafting_table"],
+    visits: 1,
+  };
+  const experience = initial(dimension, Date.now());
+  experience.descended = true;
+  experience.depart = Date.now();
   store.writeRoom(
     roomSchema.parse({
-      landmarks: { home },
+      landmarks: { home: contact ? { ...home, x: 49, y: 226 } : home },
+      ...(contact ? { relay, experience } : {}),
+      ...(starving
+        ? {
+            zones: [{ id: 1, dimension, kind: "supply", a: pantry, b: pantry }],
+            storageMemory: [
+              {
+                position: pantry,
+                dimension,
+                stock: { rotten_flesh: 27 },
+                space: {},
+                at: Date.now(),
+              },
+            ],
+          }
+        : {}),
       garden: {
         dimension,
         anchor,
@@ -742,6 +831,13 @@ export async function fieldMealTrial(
   const runtime = create(body, owner, store, room);
   try {
     for (const cmd of [
+      ...(contact
+        ? [
+            "fill 5 165 -18 9 165 -14 stone",
+            "setblock 7 166 -15 chest",
+            "setblock 7 166 -17 crafting_table",
+          ]
+        : []),
       "fill -10 207 -20 18 207 -12 grass_block",
       "fill -10 208 -20 18 212 -12 air",
       "fill 1 208 -17 1 210 -15 stone",
@@ -749,16 +845,34 @@ export async function fieldMealTrial(
       "setblock -5 207 -16 farmland[moisture=7]",
       "setblock -5 208 -16 wheat[age=6]",
       "setblock -2 208 -14 crafting_table",
+      ...(starving
+        ? [
+            "fill 19 207 -20 26 207 -12 grass_block",
+            "fill 19 208 -20 26 212 -12 air",
+            "setblock 24 208 -16 chest",
+            "item replace block 24 208 -16 container.0 with rotten_flesh 27",
+          ]
+        : []),
       "tp " + bot + " 7.5 208 -15.5 90 0",
       "clear " + bot,
       "give " + bot + " wheat 2",
       "give " + bot + " wheat_seeds 1",
-      'summon item 12.5 208 -15.5 {Item:{id:"minecraft:bone",count:1},Motion:[0.0d,0.0d,0.0d]}',
-      "effect give " + bot + " hunger 2 180 true",
+      ...(starving
+        ? []
+        : [
+            'summon item 12.5 208 -15.5 {Item:{id:"minecraft:bone",count:1},Motion:[0.0d,0.0d,0.0d]}',
+          ]),
+      "effect give " +
+        bot +
+        (starving ? " hunger 8 255 true" : " hunger 2 180 true"),
     ])
       await r.command(cmd);
-    await delay(2250);
-    await r.command("damage " + bot + " 4 minecraft:generic");
+    await delay(starving ? 8250 : 2250);
+    if (starving && w.context().food !== 0)
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    await r.command(
+      "damage " + bot + (contact ? " 9" : " 4") + " minecraft:generic",
+    );
     await delay(600);
     const first = room.provision(await body.observe(), () => false);
     checkpoint(
@@ -784,7 +898,7 @@ export async function fieldMealTrial(
           const cancel = new AbortController();
           const hp = w.context().health;
           const interrupted = await (async () => {
-            if (interruption === "contact") {
+            if (contact) {
               const watch = travelContact(await body.observe(), owner);
               await expectRconSuccess(
                 r,
@@ -801,7 +915,7 @@ export async function fieldMealTrial(
                   },
                 });
               } finally {
-                await r.command("kill @e[tag=field_route]");
+                if (!starving) await r.command("kill @e[tag=field_route]");
               }
             }
             const walking = body.execute(operation, cancel.signal);
@@ -823,8 +937,8 @@ export async function fieldMealTrial(
           if (
             interrupted.status !== "interrupted" ||
             !interrupted.sameLife ||
-            (interruption === "contact"
-              ? !dispatch.contact || w.context().health !== hp
+            (contact
+              ? !dispatch.contact || (!starving && w.context().health !== hp)
               : w.context().health >= hp) ||
             w.context().health <= 0 ||
             w.foodCrops().length
@@ -835,6 +949,104 @@ export async function fieldMealTrial(
         () => dispatch.live,
         () => dispatch.contact,
       );
+      if (starving) {
+        // Reproduce a completed retreat on foot. Leave the original
+        // hostile on the field side, beyond the immediate danger radius.
+        const retreat = await body.execute({
+          kind: "move_to",
+          position: { x: 17.5, y: 208, z: -15.5 },
+          range: 0.5,
+        });
+        if (retreat.status !== "successful" || w.context().food !== 0)
+          throw new SmokeError("MOVE_NOT_CONFIRMED");
+        const plan = room.provision(
+          await body.observe(),
+          () => false,
+          "preview",
+        );
+        checkpoint(
+          "starving-choice-" +
+            (plan?.take?.item === "rotten_flesh" ? "reserve" : "other"),
+        );
+        if (
+          !plan ||
+          plan.op?.kind !== "move_to" ||
+          plan.take?.item !== "rotten_flesh" ||
+          plan.take.count !== 1
+        )
+          return false;
+        const from = new Date().toISOString();
+        await runtime.start();
+        for (let i = 0; i < 100; i++) {
+          await delay(250);
+          const moves = store.readOutcomeHistory({
+            from,
+            to: new Date().toISOString(),
+            limit: 60,
+          }).records;
+          const took = moves.findIndex(
+            (a) =>
+              a.operation.kind === "window_transfer" &&
+              a.status === "successful",
+          );
+          const firstAfter =
+            took < 0
+              ? undefined
+              : moves
+                  .slice(took + 1)
+                  .find(
+                    (a) =>
+                      a.operation.kind === "move_to" ||
+                      a.operation.kind === "consume",
+                  );
+          if (firstAfter?.operation.kind === "move_to") {
+            checkpoint("starving-left-before-meal");
+            return false;
+          }
+          if (w.context().health <= 0) return false;
+          if (w.context().food === 0) continue;
+          const eaten = moves.findIndex(
+            (a) =>
+              a.operation.kind === "consume" &&
+              a.operation.item === "rotten_flesh" &&
+              a.status === "successful",
+          );
+          if (eaten < 0) continue;
+          await r.command(
+            "execute store result score #fed fixture run data get entity " +
+              bot +
+              " foodLevel",
+          );
+          await r.command(
+            "execute store result score #left fixture run data get block 24 208 -16 Items[0].count",
+          );
+          await r.command(
+            "execute store result score #mob fixture run data get entity @e[tag=field_route,limit=1] Health 10",
+          );
+          const fed = await readScore(r, "#fed", "fixture"),
+            left = await readScore(r, "#left", "fixture");
+          checkpoint(
+            "starving-fed-" + String(fed) + "-remaining-" + String(left),
+          );
+          return (
+            fed > 0 &&
+            took >= 0 &&
+            took < eaten &&
+            left === 26 &&
+            (await readScore(r, "#mob", "fixture")) > 0 &&
+            moves
+              .slice(0, eaten)
+              .some(
+                (a) =>
+                  a.operation.kind === "open_window" &&
+                  a.status === "successful",
+              ) &&
+            moves.every((a) => a.bodyEvidence.sameLife)
+          );
+        }
+        return false;
+      }
+      const stoppedAt = Date.now();
       await delay(1000);
       if (
         dispatch.live ||
@@ -842,7 +1054,19 @@ export async function fieldMealTrial(
       )
         throw new SmokeError("MOVE_NOT_CONFIRMED");
       checkpoint("field-" + interruption + "-deferred");
-      await delay(60500);
+      if (contact) {
+        await delay(56000 - (Date.now() - stoppedAt));
+        const pending = room.provision(await body.observe(), () => false);
+        checkpoint(
+          "field-contact-retry-" +
+            (pending?.op?.kind ?? "none") +
+            "-" +
+            String(Number(room.awaitingHarvest)),
+        );
+        if (pending || !room.awaitingHarvest)
+          throw new SmokeError("MOVE_NOT_CONFIRMED");
+      }
+      await delay(61500 - (Date.now() - stoppedAt));
       const retry = room.provision(
         await body.observe(),
         () => false,
@@ -975,6 +1199,7 @@ export async function fieldMealTrial(
     throw new SmokeError("JOURNEY_INCOMPLETE");
   } finally {
     await runtime.shutdown();
+    if (starving) await r.command("kill @e[tag=field_route]");
     store.close();
   }
 }

@@ -396,6 +396,13 @@ export class Provisioner {
   >();
   private oreArrival: OreArrival | undefined;
   private fieldCheck = 0;
+  private fieldLeg?: {
+    dimension: string;
+    plant: Point;
+    via: Point;
+    until: number;
+  };
+  private fieldContact?: { dimension: string; target: Point; until: number };
   private fieldHadFertilizer = false;
   private breachCheck = 0;
   private lightCheck = 0;
@@ -819,7 +826,8 @@ export class Provisioner {
     indoors?: (point: Point) => boolean,
     checkEmergencyMeal = false,
   ): Action | undefined {
-    const pause = (reason: string, delay = 5000) => {
+    const recheckMs = 5000;
+    const pause = (reason: string, delay = recheckMs) => {
       const needs: string[] = [];
       const repairs = s.repairs.filter(
         (r) => r.dimension === c.dimension,
@@ -1766,7 +1774,11 @@ export class Provisioner {
     const reserveMeal = canTakeReserve
       ? storedMeal(context, "reserve")
       : undefined;
+    const leg = this.fieldLeg;
+    const interruptedLeg =
+      leg?.dimension === c.dimension && leg.until > now ? leg : undefined;
     const recoveryCropsAction = recoveryCrops(context, {
+      interruptedLeg,
       mealInReach: !!reserveMeal || checkEmergencyMeal,
       recoveryField,
       needMeal,
@@ -3896,6 +3908,7 @@ export class Provisioner {
     }
     // Stock emergency food before investing in another tool.
     let fieldWait: string | undefined;
+    let fieldRetry = Infinity;
     if (provisionMeals && !needs.some((n) => n.items === food)) {
       const ready = take(food, Math.ceil(12 - kit.meals));
       if (eligible(ready)) return choose(ready, "遠征用の食料を確保");
@@ -3957,7 +3970,36 @@ export class Provisioner {
       (forage || upkeep) &&
       !s.locks.includes("dig") &&
       !s.locks.includes("place");
+    const contact = this.fieldContact;
+    const blockedField =
+      contact?.dimension === c.dimension &&
+      contact.until > now &&
+      recoveryField &&
+      !breakingOff &&
+      !threatened &&
+      (key(offset(recoveryField)) === key(contact.target) ||
+        s.garden?.plots.some((p) => key(offset(p)) === key(contact.target)))
+        ? contact.target
+        : undefined;
+    if (
+      blockedField &&
+      c.food === 0 &&
+      !v.self.inWater &&
+      canTakeReserve &&
+      canReceive(v.self.inventory, "rotten_flesh")
+    ) {
+      const meal = stores.fetch(c, ["rotten_flesh"], 1);
+      if (
+        eligible(meal) &&
+        range(c.position, meal.storage.position) <= 24 &&
+        !risk(meal.storage.position) &&
+        w.safeApproach?.(meal.storage.position, "supply") === true
+      )
+        return choose(meal, "食料の補充", "畑で接敵したため備蓄の非常食を確保");
+    }
     const fieldRouteAction = fieldRoute(context, {
+      detour: blockedField,
+      interruptedLeg,
       packedForFood,
       seedDemand,
       recoverSeed,
@@ -3973,8 +4015,12 @@ export class Provisioner {
       take,
       total,
       forage,
-      deferField: (reason) => {
+      deferField: (reason, visit) => {
         fieldWait = reason;
+        if (visit?.visitField) {
+          const until = this.failures.get(JSON.stringify(visit.op));
+          if (until && until > now) fieldRetry = Math.min(fieldRetry, until);
+        }
       },
       fieldCheck,
     });
@@ -3987,6 +4033,20 @@ export class Provisioner {
     // A long descent spent two hunger points before mining could start.
     // A freshly eaten meal can cover that cost through saturation.
     const longReturn = front && range(c.position, front.work) > 24;
+    // A contact interruption can expire one planning tick after the
+    // last uphill waypoint. Do not spend that tick descending to an
+    // empty workshop. Only the exact final walk can reserve this retry.
+    const retryField =
+      needMeal &&
+      forage &&
+      longReturn &&
+      c.position.y > front.work.y + 5 &&
+      fieldRetry - now <= recheckMs &&
+      !breakingOff &&
+      !threatened &&
+      !v.self.inWater &&
+      !s.smelting &&
+      !s.replant;
     const travelReserve = c.food + (v.self.foodSaturation ?? 0);
     // With no way to regenerate, allow a first meal at the field.
     // Waiting for visible crops must also suppress idle exploration.
@@ -3999,7 +4059,7 @@ export class Provisioner {
       !s.replant &&
       !s.smelting;
     if (
-      checkedField &&
+      (checkedField || retryField) &&
       ((needMeal && forage) || awaitingHarvest) &&
       front &&
       c.position.y > front.work.y + 5 &&
@@ -4053,6 +4113,10 @@ export class Provisioner {
     }
     if (afterMealSearch && workEligible(afterMealSearch))
       return choose(afterMealSearch, "不足品の在庫確認");
+    if (retryField) {
+      this.awaitingHarvest = true;
+      return pause("畑への移動を再試行するまで待機", fieldRetry - now);
+    }
     // A checked field can leave us without a meal. Do not start making
     // spare tools or resume mining while the next food check is pending.
     if (needMeal && forage && !breakingOff && !threatened && checkedField)
@@ -5257,7 +5321,11 @@ export class Provisioner {
       // handling. Remember only this unconfirmed approach, never a field
       // visit. Death discards this planner. Hunger damage at zero food
       // must not keep the only route to food on cooldown.
-      if (!ok && a.visitField && op.kind === "move_to" && before.food > 0) {
+      if (
+        !ok &&
+        (a.visitField || a.fieldDestination) &&
+        op.kind === "move_to"
+      ) {
         let live: Context;
         try {
           live = w.context();
@@ -5265,13 +5333,38 @@ export class Provisioner {
           // Disconnection can also cancel dispatch. No observation, no miss.
           return;
         }
-        if (
-          live.dimension === before.dimension &&
-          live.food > 0 &&
-          live.health > 0 &&
-          (live.health < before.health || interruptedByThreat())
-        )
-          this.failures.set(JSON.stringify(op), Date.now() + failureRetryMs);
+        if (live.dimension === before.dimension && live.health > 0) {
+          const contact = interruptedByThreat();
+          if (a.fieldDestination) {
+            // A waypoint is not a visit. Avoid the interrupted corridor
+            // briefly, without putting the only staircase on a minute timer.
+            if (
+              contact ||
+              (live.food > 0 && before.food > 0 && live.health < before.health)
+            )
+              this.fieldLeg = {
+                dimension: live.dimension,
+                plant: a.fieldDestination,
+                via: cell(op.position),
+                until: Date.now() + 10000,
+              };
+            return;
+          }
+          if (
+            live.food > 0 &&
+            before.food > 0 &&
+            (live.health < before.health || contact)
+          )
+            this.failures.set(JSON.stringify(op), Date.now() + failureRetryMs);
+          // Hunger damage is not evidence of a blocked route. Actual
+          // contact can redirect us, but must never remove the last option.
+          if (contact)
+            this.fieldContact = {
+              dimension: live.dimension,
+              target: cell(op.position),
+              until: Date.now() + failureRetryMs,
+            };
+        }
       }
       return;
     }
@@ -5361,6 +5454,8 @@ export class Provisioner {
         live.dimension === before.dimension &&
         range(cell(live.position), cell(op.position)) <= op.range;
       if (ok) {
+        delete this.fieldLeg;
+        delete this.fieldContact;
         this.fieldCheck = Date.now() + 180000;
         const free = availableStock(s, live, w);
         this.fieldHadFertilizer = (free.bone ?? 0) + (free.bone_meal ?? 0) > 0;
