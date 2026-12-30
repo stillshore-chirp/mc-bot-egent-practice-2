@@ -145,6 +145,7 @@ import {
   surfaceRoutes,
   shelterLeg,
   ironLandings,
+  recentRelayDescent,
   type Walk,
 } from "./prospect.js";
 import {
@@ -4041,25 +4042,14 @@ export class Provisioner {
         const stand = surveyStand(context, arrival);
         if (stand) return iron(stand, "接近後の鉄鉱石を再確認");
       }
-      // A low torch reserve normally calls for a stop at the relay. If
-      // we just came down from there without enough light, returning to
-      // the same empty workshop cannot help. Allow one local transfer,
-      // not a general exemption from the checks for setting out.
-      const previous = s.prospect.at(-2);
-      const latest = exp?.sites[0];
-      const freshLanding =
+      // Try other connected faces while the relay we just left
+      // still has no known light supplies. Keep actual restocks first.
+      const localSearch =
         atMiningDepth &&
         front &&
-        previous &&
-        key(previous) === key(front.work) &&
-        latest?.key === address("gallery", cell(c.position)) &&
-        (latest.result === "初回到達" ||
-          latest.result === "再訪・目標差分なし") &&
-        latest.at >= (exp.depart ?? now) &&
-        latest.at <= now &&
-        now - latest.at < 120000 &&
         (free.torch ?? 0) <= 4 &&
         !carried &&
+        recentRelayDescent(s.prospect, front.work, exp, now) &&
         front.cache &&
         ![front.cache.stock, available].some((items) =>
           ["torch", "coal", "charcoal"].some((name) => (items[name] ?? 0) > 0),
@@ -4081,10 +4071,10 @@ export class Provisioner {
         resumeFromCamp,
         exp,
         iron,
-        onLevel: !!onLevel || (transfer && !!freshLanding),
+        onLevel: !!onLevel || (transfer && !!localSearch),
         remainingIron,
         // A remembered junction alone cannot defer a due stock check.
-        canTransfer: transfer && (gathering || !!freshLanding),
+        canTransfer: transfer && (gathering || !!localSearch),
         weakened,
         fitsOre,
         free,

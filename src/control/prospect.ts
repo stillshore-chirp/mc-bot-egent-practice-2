@@ -50,6 +50,34 @@ export interface Walk extends Step {
   alternativeLanding?: boolean;
   inspectFace?: true;
 }
+
+// Keep a short search local after leaving a workshop. Later moves and
+// cuts must not restart the clock or carry it into another expedition.
+export function recentRelayDescent(
+  walked: Point[],
+  work: Point,
+  e: Experience,
+  now: number,
+) {
+  if (!e.depart) return false;
+  const index = walked.findLastIndex((p) => distance(p, work) === 0);
+  const landing = walked[index + 1];
+  if (index < 0 || !landing || landing.y > work.y - 8) return false;
+  const entry = address("gallery", landing);
+  const site = e.sites.find((s) => s.key === entry);
+  const latest = e.sites[0];
+  return (
+    !!site &&
+    (site.result === "初回到達" || site.result === "再訪・目標差分なし") &&
+    site.at >= e.depart &&
+    site.at <= now &&
+    now - site.at < 120000 &&
+    (latest?.result === "初回到達" ||
+      latest?.result === "再訪・目標差分なし" ||
+      latest?.result === "新しい岩面")
+  );
+}
+
 // Only confirmed horizontal walks supply destinations. Choose by depth
 // and travel distance, never by querying remote ore or hidden rock.
 export function ironLandings(

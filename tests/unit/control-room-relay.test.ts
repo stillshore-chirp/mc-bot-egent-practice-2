@@ -970,6 +970,9 @@ it.each([
   "unknown cache",
   "missed landing",
   "partial light",
+  "second landing",
+  "after cut",
+  "old departure",
 ] as const)(
   "gallery transfer bypasses the relay only when prepared to mine (%s)",
   (mode) => {
@@ -991,6 +994,9 @@ it.each([
       "unknown cache",
       "missed landing",
       "partial light",
+      "second landing",
+      "after cut",
+      "old departure",
     ].includes(mode);
     const revisiting = depleted && mode !== "first shortage";
     const depart = now - (depleted ? 1200000 : 60000);
@@ -1070,10 +1076,17 @@ it.each([
           delete s.relay.cache;
           s.storageMemory = [];
         }
+        const via = ["second landing", "after cut", "old departure"].includes(
+          mode,
+        );
+        const intermediate = { ...start, x: start.x + 4 };
+        if (via) s.prospect = [work, intermediate, start];
         const age = mode === "old landing" ? 121000 : 1000;
+        const first = mode === "old departure" ? 121000 : age + 10000;
         const reading = readSupplies({ stock, health: 20, food: 20 });
         for (const [id, p, ago] of [
-          ["relay", work, age + 11000],
+          ["relay", work, first + 11000],
+          ...(via ? [["intermediate", intermediate, first] as const] : []),
           ["landing", start, age],
         ] as const)
           record(
@@ -1086,6 +1099,18 @@ it.each([
             id === "relay" || mode !== "missed landing",
             now - ago - 8000,
             now - ago,
+          );
+        if (mode === "after cut")
+          record(
+            e,
+            "cut",
+            address("probe", { ...start, y: 17 }),
+            "dig",
+            reading,
+            reading,
+            true,
+            now - 800,
+            now - 100,
           );
       }
     }
@@ -1144,7 +1169,15 @@ it.each([
       kind: "move_to",
       position: { x: end.x + 0.5, y: end.y, z: end.z + 0.5 },
     };
-    if (mode === "ready" || mode === "empty relay" || mode === "partial light")
+    if (
+      [
+        "ready",
+        "empty relay",
+        "partial light",
+        "second landing",
+        "after cut",
+      ].includes(mode)
+    )
       expect(next).toMatchObject({ op: direct, survey: end, returning: false });
     else if (
       mode === "first shortage" ||

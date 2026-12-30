@@ -951,6 +951,7 @@ export async function galleryTransferTrial(
       : "gallery-transfer";
   const visited = { x: 1, y: 16, z: -18 };
   const neighbor = { ...visited, x: 2 };
+  const middle = { ...visited, z: -14 };
   const store = CompanionStore.open(":memory:");
   const w = client.survey;
   const home = { x: 0, y: 80, z: -18 };
@@ -1033,13 +1034,23 @@ export async function galleryTransferTrial(
     ];
     if (reentry) {
       experience.galleries = [
-        {
-          y: 16,
-          line: visited.z,
-          alongX: true,
-          low: visited.x,
-          high: neighbor.x,
-        },
+        // Extend the remembered run past the stair junction. Both ends
+        // are blind, so neither arrival can be credited as a new cut.
+        empty
+          ? {
+              y: 16,
+              line: visited.x,
+              alongX: false,
+              low: visited.z,
+              high: middle.z,
+            }
+          : {
+              y: 16,
+              line: visited.z,
+              alongX: true,
+              low: visited.x,
+              high: neighbor.x,
+            },
         { y: 16, line: end.z, alongX: true, low: -10, high: end.x },
       ];
     }
@@ -1123,7 +1134,9 @@ export async function galleryTransferTrial(
       if (close.status !== "successful") return false;
     }
     checkpoint(`${trial}-hidden`);
-    const stages = empty ? ["depart", "walk", "cut"] : ["walk", "cut"];
+    const stages = empty
+      ? ["depart", "middle", "walk", "cut"]
+      : ["walk", "cut"];
     for (const stage of stages) {
       const step = room.provision(await body.observe(), () => false);
       const op = step?.op;
@@ -1141,7 +1154,8 @@ export async function galleryTransferTrial(
         checkpoint(`${trial}-return-to-relay`);
         return false;
       }
-      const goal = stage === "depart" ? visited : end;
+      const goal =
+        stage === "depart" ? visited : stage === "middle" ? middle : end;
       if (
         stage === "cut"
           ? op.kind !== "dig" || key(op.position) !== key(face)
@@ -1190,12 +1204,12 @@ export async function galleryTransferTrial(
       );
       await delay(350);
       if (!progress.done || key(await at()) !== key(goal)) return false;
-      if (stage === "depart") {
+      if (stage === "depart" || stage === "middle") {
         const e = roomSchema.parse(store.readRoom()).experience;
         const here = w.context();
         if (
           !e?.sites.some(
-            (s) => s.key === address("gallery", visited) && s.dry === 1,
+            (s) => s.key === address("gallery", goal) && s.dry === 1,
           ) ||
           e.probes !== 0 ||
           visible() ||
@@ -1205,7 +1219,11 @@ export async function galleryTransferTrial(
           here.stock.stick !== 3
         )
           return false;
-        checkpoint("gallery-empty-relay-dry-landing");
+        checkpoint(
+          stage === "depart"
+            ? "gallery-empty-relay-dry-landing"
+            : "gallery-empty-relay-dry-middle",
+        );
       }
       if (stage === "walk") {
         if (!visible() || w.block(face) !== "stone") return false;
