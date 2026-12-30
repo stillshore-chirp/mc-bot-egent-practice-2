@@ -205,13 +205,15 @@ export async function fieldClimbTrial(
     | "replacement"
     | "washout"
     | "deficit"
+    | "restock"
     | "supplied"
     | "lost"
     | "trampled" = "ripe",
 ) {
   const margin = stage === "margin",
     starving = stage === "starving",
-    supplied = stage === "supplied",
+    restock = stage === "restock",
+    supplied = stage === "supplied" || restock,
     lost = stage === "lost" || supplied,
     trampled = stage === "trampled" || lost,
     replacement = stage === "replacement",
@@ -405,7 +407,10 @@ export async function fieldClimbTrial(
     await delay(starving ? 5250 : 2250);
     if (!margin && !replacement)
       await r.command(
-        "damage " + bot + (supplied ? " 10" : " 7") + " minecraft:generic",
+        "damage " +
+          bot +
+          (restock ? " 3" : supplied ? " 10" : " 7") +
+          " minecraft:generic",
       );
     await delay(600);
     const start = w.context();
@@ -425,7 +430,8 @@ export async function fieldClimbTrial(
       (supplied &&
         ((start.stock.wheat_seeds ?? 0) !== 0 ||
           start.position.y !== work.y)) ||
-      start.health !== (supplied ? 10 : margin || replacement ? 20 : 13) ||
+      start.health !==
+        (restock ? 17 : supplied ? 10 : margin || replacement ? 20 : 13) ||
       start.food !== (starving ? 0 : margin || replacement ? 14 : 16) ||
       (margin && sight.self.foodSaturation !== 0) ||
       (start.stock.wheat ?? 0) !== (deficit || stage === "unripe" ? 0 : 2) ||
@@ -661,8 +667,13 @@ export async function fieldClimbTrial(
                 to: new Date().toISOString(),
                 limit: 80,
               }).records;
-              if (!waited || during.some((e) => e.operation.kind === "move_to"))
+              if (
+                !waited ||
+                during.some((e) => e.operation.kind === "move_to")
+              ) {
+                checkpoint(waited ? "field-left" : "field-no-wait");
                 return false;
+              }
               checkpoint("field-waited");
             }
             await r.command("fill 15 208 -13 17 208 -13 wheat[age=7]");

@@ -4072,6 +4072,7 @@ export class Provisioner {
       !v.self.inWater &&
       !s.smelting &&
       !s.replant;
+    // When wounded, preserve enough food to begin regenerating.
     const travelReserve = c.food + (v.self.foodSaturation ?? 0);
     // With no way to regenerate, allow a first meal at the field.
     // Waiting for visible crops must also suppress idle exploration.
@@ -4079,7 +4080,8 @@ export class Provisioner {
     const awaitingHarvest =
       fieldRouteAction === "immature" &&
       field &&
-      (!fedForWork || (longReturn && travelReserve < 16)) &&
+      (!fedForWork ||
+        (longReturn && travelReserve < (c.health < 20 ? 18 : 16))) &&
       !food.some((item) => c.stock[item]) &&
       !s.replant &&
       !s.smelting;
