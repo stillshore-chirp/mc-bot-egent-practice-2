@@ -350,6 +350,112 @@ export async function failTimberPickup(
 // Cross the workshop recheck boundary while the main expedition is paused.
 // Seed the completed return only. Movement, the next choice and the cut
 // use the same controller and player throughout.
+export async function relayFuelTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+) {
+  const store = CompanionStore.open(":memory:");
+  const work = { x: 0, y: 198, z: 0 };
+  const home = { x: -38, y: 218, z: 0 };
+  const root = { ...work, x: 21 };
+  const inventory = (item: string) =>
+    readInventoryCount(r, bot, item, "#held", "fixture");
+  try {
+    for (const cmd of [
+      "time set 3000",
+      "clear " + bot,
+      "fill -5 197 -5 25 197 5 grass_block",
+      "fill -5 198 -5 25 204 5 air",
+      "setblock 0 198 -1 chest",
+      "setblock 0 198 1 crafting_table",
+      "setblock 1 198 -1 furnace",
+      "setblock 21 198 0 birch_log",
+      "setblock 21 199 0 birch_leaves[persistent=true]",
+      "tp " + bot + " 0.5 198 0.5 -90 0",
+      ...[
+        "iron_sword",
+        "iron_pickaxe",
+        "stone_axe",
+        "bread 8",
+        "torch 16",
+        "raw_iron 33",
+        "stick",
+      ].map((i) => "give " + bot + " " + i),
+    ])
+      await r.command(cmd);
+    await delay(750);
+    const c = client.survey.context();
+    const experience = initial(c.dimension, Date.now() - 20000);
+    experience.depart = 1;
+    experience.descended = true;
+    store.writeRoom(
+      roomSchema.parse({
+        landmarks: { home },
+        experience,
+        relay: {
+          dimension: c.dimension,
+          work,
+          entry: { ...work, x: -1 },
+          chest: { ...work, z: -1 },
+          crafting_table: { ...work, z: 1 },
+          placed: ["chest", "crafting_table"],
+          visits: 1,
+          furnace: { ...work, x: 1, z: -1 },
+        },
+      }),
+    );
+    if (
+      (await inventory("raw_iron")) !== 33 ||
+      (await inventory("birch_log")) !== 0 ||
+      client.survey.block(root) !== "birch_log"
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    const room = makeRoom(client, store);
+    let via = false,
+      log = false;
+    for (let k = 0; k < 24; k++) {
+      const a = room.provision(await body.observe(), () => false);
+      const op = a?.op;
+      if (!a || !op) throw new SmokeError("JOURNEY_INCOMPLETE");
+      checkpoint(
+        "relay-fuel-" +
+          op.kind +
+          (a.timber ? "-tree" : "") +
+          "-" +
+          String(Math.floor(client.survey.context().position.x)),
+      );
+      if (via && !log && op.kind === "move_to" && !a.timber)
+        throw new SmokeError("JOURNEY_INCOMPLETE");
+      await executeRepairStep(room, body, c.dimension, a, "relay-fuel");
+      await delay(350);
+      const x = client.survey.context().position.x;
+      if (!via && op.kind === "move_to" && a.timber && x > 8 && x < 17)
+        via = true;
+      if (await inventory("birch_log")) log = true;
+      if (roomSchema.parse(store.readRoom()).smelting?.ore === "raw_iron")
+        break;
+    }
+    await r.command(
+      "execute store success score #fired fixture run execute if block 21 198 0 air if block 21 197 0 grass_block if items block 1 198 -1 container.0 minecraft:raw_iron if block 1 198 -1 furnace[lit=true]",
+    );
+    const held = await inventory("raw_iron");
+    checkpoint("relay-fuel-remaining-" + String(held));
+    if (
+      !via ||
+      !log ||
+      held >= 33 ||
+      (await readScore(r, "#fired", "fixture")) !== 1
+    )
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    checkpoint("relay-fuel-fired");
+    return true;
+  } finally {
+    store.close();
+  }
+}
+
 export async function localTimberTrial(
   client: MineflayerClient,
   body: PlayerBody,

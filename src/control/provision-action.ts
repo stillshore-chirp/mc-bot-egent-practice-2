@@ -142,6 +142,7 @@ interface Resources {
   harvest?: Harvest;
   kilnFuel?: number;
   surfaceFuel?: true;
+  relayFuel?: true;
   repairWood?: { item: string; log: string };
   spareUntil?: number;
   reopen?: boolean;

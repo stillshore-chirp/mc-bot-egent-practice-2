@@ -253,6 +253,7 @@ export const cases = [
   "timber-yard",
   "timber-circuit",
   "timber-ring",
+  "relay-fuel",
   "timber-relay",
   "timber-break",
   "lit-approach",

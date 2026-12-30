@@ -355,9 +355,8 @@ export function treeSearch(
         )
           return false;
         if (
-          home &&
           memory.timberTrip &&
-          range(p, home) > memory.timberTrip.limit
+          range(p, memory.timberTrip.home) > memory.timberTrip.limit
         )
           return false;
         return true;
@@ -424,6 +423,7 @@ export function gatherFuel(
   { eligible, choose, s, now, c, restricted, checks, commit }: SupplyContext,
   {
     bedTimber,
+    needsRelayFuel,
     drop,
     fallenLogs,
     tree,
@@ -436,6 +436,7 @@ export function gatherFuel(
     memory,
   }: {
     bedTimber: boolean;
+    needsRelayFuel: boolean;
     drop: FindDrop;
     fallenLogs: string[];
     tree: FindTree;
@@ -490,7 +491,7 @@ export function gatherFuel(
             r.item === repair.item &&
             !restricted(r.position),
         )
-      : !wood.length;
+      : !wood.length && (!tripFuel.relayFuel || needsRelayFuel);
     if (ready && needsLog) {
       const pickup = drop(repair ? [repair.log] : fallenLogs, true);
       if (eligible(pickup)) return choose(pickup, "原木の回収");
