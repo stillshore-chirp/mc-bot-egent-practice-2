@@ -78,6 +78,7 @@ export const cases = [
   "home-unload",
   "relay-cargo",
   "relay-sort",
+  "relay-expand",
   "stow",
   "stow-tools",
   "stow-dirt",

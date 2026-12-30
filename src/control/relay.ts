@@ -149,16 +149,34 @@ export function inspectRelay(
 
   for (const name of sides) {
     const p = r[name];
+    const upper = offset(p);
+    const stacked =
+      name === "chest" &&
+      r.placed.includes(name) &&
+      block(upper) === "chest" &&
+      empty.test(block(offset(upper))) &&
+      s.extraChests?.some(
+        (q) =>
+          q.dimension === c.dimension &&
+          here(q.anchor, p) &&
+          here(q.position, upper),
+      );
     // Existing fixtures remain usable after excavation below them.
     if (fromEntry === "approach") {
       if (!safe(p) || block(p) !== name) return false;
       const lid = block(offset(p));
-      if (name === "chest" && !empty.test(lid) && lid !== "cobblestone")
+      if (
+        name === "chest" &&
+        !stacked &&
+        !empty.test(lid) &&
+        lid !== "cobblestone"
+      )
         return false;
       continue;
     }
     if (!safe(p) || !stone.test(block(offset(p, 0, -1))))
       return stop("作業場の支持・保護");
+    if (stacked && block(p) === name) continue;
     for (const a of [p, offset(p)]) {
       if (here(a, p) && r.placed.includes(name)) {
         if (block(p) !== name || !empty.test(block(offset(p))))

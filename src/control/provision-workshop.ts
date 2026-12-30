@@ -1,4 +1,4 @@
-import { reservedByJob } from "./homestead.js";
+import { offset, reservedByJob } from "./homestead.js";
 import { type Point } from "../minecraft/survey.js";
 import { type RoomState } from "./model.js";
 import {
@@ -15,6 +15,77 @@ import { range } from "./provision-policy.js";
 import type { RelayWork } from "./relay.js";
 import { fitFurnace, prepareHandles } from "./relay.js";
 import { heat, type Heat } from "./smelting.js";
+
+// The work cell faces a recessed chest. Attach a second box to the
+// rear wall, leaving the passage and both lids usable without digging.
+function upperChest(
+  s: RoomState,
+  w: SupplyContext["w"],
+  c: Context,
+  site: NonNullable<RoomState["relay"]>,
+  free: Context["stock"],
+  reject: (p: Point) => boolean,
+): RelayWork | undefined {
+  const { work, chest } = site;
+  const dx = work.x - chest.x,
+    dz = work.z - chest.z;
+  const p = offset(chest);
+  const wall = offset(p, -dx, 0, -dz);
+  if (
+    s.mode !== "auto" ||
+    s.smelting ||
+    s.replant ||
+    s.locks.includes("place") ||
+    s.locks.includes("open_window") ||
+    c.dimension !== site.dimension ||
+    Math.floor(c.position.x) !== work.x ||
+    Math.floor(c.position.y) !== work.y ||
+    Math.floor(c.position.z) !== work.z ||
+    Math.abs(dx) + Math.abs(dz) !== 1 ||
+    w.block(chest) !== "chest" ||
+    w.block(site.crafting_table) !== "crafting_table" ||
+    [p, offset(p), wall].some(reject) ||
+    ![p, offset(p)].every((q) => /^(air|cave_air)$/u.test(w.block(q) ?? "")) ||
+    !/^(stone|andesite|granite|diorite|deepslate|tuff|cobblestone)$/u.test(
+      w.block(wall) ?? "",
+    ) ||
+    [
+      offset(p, 0, 0, -1),
+      offset(p, 0, 0, 1),
+      offset(p, -1, 0, 0),
+      offset(p, 1, 0, 0),
+    ].some((q) => w.block(q) === "chest")
+  )
+    return;
+  if (free.chest)
+    return {
+      relay: site,
+      phase: "前線の収納を上段に増設",
+      op: {
+        kind: "place",
+        item: "chest",
+        position: p,
+        face:
+          dx === 1 ? "east" : dx === -1 ? "west" : dz === 1 ? "south" : "north",
+      },
+    };
+  if (s.locks.includes("craft")) return;
+  const recipe = w.recipe("chest", free);
+  if (recipe && !recipe.missing)
+    return {
+      relay: site,
+      phase: "前線の収納用にチェストを製作",
+      op: { kind: "craft", item: "chest", count: 1 },
+    };
+  const boards = Object.entries(free).reduce(
+    (n, [k, v]) =>
+      n + (k.endsWith("_log") ? 4 * v : k.endsWith("_planks") ? v : 0),
+    0,
+  );
+  if (boards < 8) return;
+  const prep = fieldPlanks(w, free, 8);
+  if (prep) return { ...prep, relay: site };
+}
 
 export function relaySupplies(
   {
@@ -74,6 +145,35 @@ export function relaySupplies(
           { ...deposit, sortingAt: siteKey },
           "地下中継拠点",
           "周辺の箱にまとめて収納",
+        );
+    }
+    if (atWork && clearSpace && liveStation && !cargo(front, c)) {
+      const capacity = stores.relayCapacity(c, front, free);
+      if (capacity === "full") {
+        const plan = () => {
+          const live = w.context();
+          const available = availableStock(s, live, w);
+          if (stores.relayCapacity(live, front, available) !== "full") return;
+          if (stores.unload(live, available, true, front.work)) return;
+          return upperChest(s, w, live, front, available, denyBay);
+        };
+        const step = plan();
+        if (step && eligible(step))
+          return choose(
+            {
+              ...step,
+              sortingAt: siteKey,
+              relayGuard: () =>
+                JSON.stringify(plan()?.op) === JSON.stringify(step.op),
+            },
+            "地下中継拠点",
+            "収納を増設",
+          );
+      } else if (eligible(capacity))
+        return choose(
+          { ...capacity, sortingAt: siteKey },
+          "地下中継拠点",
+          "収納の空きを確認",
         );
     }
     if (sorting && !atWork) {
