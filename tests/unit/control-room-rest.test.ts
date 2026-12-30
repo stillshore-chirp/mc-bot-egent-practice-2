@@ -634,57 +634,90 @@ it.each([
   },
 );
 
-it("walks home in short stages for sleep after dusk on a surface trip", () => {
-  const { store, world, agent } = setup();
-  const home = origin;
-  const head = target;
-  const bed = {
-    head,
-    foot: { ...head, z: 1 },
-    indoor: true,
-    occupied: false,
-    unsafe: false,
-  };
-  let position = { ...origin, x: 43 };
-  let tick = 12000;
-  const beds = [bed];
-  const w = {
-    ...world,
-    block: (p: Point) => (p.y === 69 ? "grass_block" : "air"),
-    context: () => ({ ...world.context(), position, tick }),
-    beds: () => beds,
-  };
-  store.writeRoom(roomSchema.parse({ landmarks: { home } }));
-  const room = new ControlRoom(store, w, agent);
-  const step = () => room.provision(view, () => false);
-  expect(step() ?? {}).not.toMatchObject({ voluntaryRest: true });
-  tick = 13000;
-  for (const key of ["occupied", "unsafe"] as const) {
-    bed[key] = true;
+it.each([false, true])(
+  "walks home in short stages for sleep after dusk on a surface trip (relay %s)",
+  (withRelay) => {
+    const { store, world, agent } = setup();
+    const work = { ...origin, x: 32, y: 26 };
+    const relay = withRelay
+      ? {
+          dimension: "overworld",
+          work,
+          entry: { ...work, x: 28 },
+          chest: { ...work, z: 1 },
+          crafting_table: { ...work, z: -1 },
+          placed: ["chest", "crafting_table"],
+          visits: 1,
+        }
+      : undefined;
+    const home = origin;
+    const head = target;
+    const bed = {
+      head,
+      foot: { ...head, z: 1 },
+      indoor: true,
+      occupied: false,
+      unsafe: false,
+    };
+    let position = { ...origin, x: 43 };
+    let tick = 12000;
+    const beds = [bed];
+    const w = {
+      ...world,
+      block: (p: Point) => {
+        if (relay && key(p) === key(relay.chest)) return "chest";
+        if (relay && key(p) === key(relay.crafting_table))
+          return "crafting_table";
+        return p.y === position.y - 1 ? "grass_block" : "air";
+      },
+      context: () => ({ ...world.context(), position, tick }),
+      beds: () => beds,
+    };
+    store.writeRoom(roomSchema.parse({ landmarks: { home }, relay }));
+    const room = new ControlRoom(store, w, agent);
+    const step = () => room.provision(view, () => false);
     expect(step() ?? {}).not.toMatchObject({ voluntaryRest: true });
-    bed[key] = false;
-  }
-  bed.indoor = false;
-  expect(step() ?? {}).not.toMatchObject({ voluntaryRest: true });
-  bed.indoor = true;
-  const nearby = { ...head, x: 42 };
-  beds.push({ ...bed, head: nearby, foot: { ...nearby, z: 1 }, indoor: false });
-  expect(step()?.op).toEqual({ kind: "sleep", position: nearby });
-  beds.pop();
-  expect(room.provision(view, (p) => p.x < 30) ?? {}).not.toMatchObject({
-    voluntaryRest: true,
-  });
-  const leg = step();
-  expect(leg).toMatchObject({
-    bed: head,
-    voluntaryRest: true,
-    op: { kind: "move_to" },
-  });
-  if (leg?.op?.kind !== "move_to") throw Error();
-  expect(leg.op.position.x).toBeGreaterThanOrEqual(position.x - 24);
-  expect(leg.op.position.x).toBeLessThan(position.x - 5);
-  position = leg.op.position;
-  expect(step()?.op).toMatchObject({ kind: "move_to", position: { x: 2.5 } });
-  position = head;
-  expect(step()?.op).toEqual({ kind: "sleep", position: head });
-});
+    tick = 13000;
+    if (relay) {
+      const surface = position;
+      for (const y of [work.y, work.y + 5, origin.y - 9]) {
+        position = { ...surface, y };
+        expect(step() ?? {}).not.toMatchObject({ voluntaryRest: true });
+      }
+      position = surface;
+    }
+    for (const key of ["occupied", "unsafe"] as const) {
+      bed[key] = true;
+      expect(step() ?? {}).not.toMatchObject({ voluntaryRest: true });
+      bed[key] = false;
+    }
+    bed.indoor = false;
+    expect(step() ?? {}).not.toMatchObject({ voluntaryRest: true });
+    bed.indoor = true;
+    const nearby = { ...head, x: 42 };
+    beds.push({
+      ...bed,
+      head: nearby,
+      foot: { ...nearby, z: 1 },
+      indoor: false,
+    });
+    expect(step()?.op).toEqual({ kind: "sleep", position: nearby });
+    beds.pop();
+    expect(room.provision(view, (p) => p.x < 30) ?? {}).not.toMatchObject({
+      voluntaryRest: true,
+    });
+    const leg = step();
+    expect(leg).toMatchObject({
+      bed: head,
+      voluntaryRest: true,
+      op: { kind: "move_to" },
+    });
+    if (leg?.op?.kind !== "move_to") throw Error();
+    expect(leg.op.position.x).toBeGreaterThanOrEqual(position.x - 24);
+    expect(leg.op.position.x).toBeLessThan(position.x - 5);
+    position = leg.op.position;
+    expect(step()?.op).toMatchObject({ kind: "move_to", position: { x: 2.5 } });
+    position = head;
+    expect(step()?.op).toEqual({ kind: "sleep", position: head });
+  },
+);

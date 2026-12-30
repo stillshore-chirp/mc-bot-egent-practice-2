@@ -21,13 +21,32 @@ export async function nightReturnTrial(
   bot: string,
   owner: string,
   create: Create,
+  withRelay = false,
 ) {
   const store = CompanionStore.open(":memory:", { ownerUsername: owner });
   const home = { x: -2, y: 70, z: 3 };
-  store.writeRoom(roomSchema.parse({ landmarks: { home } }));
+  const work = { x: 32, y: 26, z: 5 };
+  const relay = withRelay
+    ? {
+        work,
+        dimension: "overworld",
+        entry: { ...work, x: 28 },
+        chest: { ...work, z: 4 },
+        crafting_table: { ...work, z: 6 },
+        placed: ["chest", "crafting_table"],
+        visits: 1,
+      }
+    : undefined;
+  store.writeRoom(roomSchema.parse({ landmarks: { home }, relay }));
   const room = makeRoom(client, store);
   const runtime = create(body, owner, store, room);
   try {
+    if (relay) {
+      await r.command("fill 28 25 4 32 25 6 stone");
+      await r.command("fill 28 26 4 32 27 6 air");
+      await r.command("setblock 32 26 4 chest");
+      await r.command("setblock 32 26 6 crafting_table");
+    }
     for (const item of [
       "iron_pickaxe",
       "iron_sword",
@@ -43,6 +62,9 @@ export async function nightReturnTrial(
     const s = client.survey;
     const initial = s.context();
     if (
+      (relay &&
+        (s.block(relay.chest) !== "chest" ||
+          s.block(relay.crafting_table) !== "crafting_table")) ||
       initial.tick < 12541 ||
       initial.tick > 12650 ||
       initial.position.x < 39 ||
@@ -61,6 +83,14 @@ export async function nightReturnTrial(
         to: new Date().toISOString(),
         limit: 200,
       }).records;
+      if (
+        relay &&
+        !approach &&
+        history.some((a) => a.operation.kind === "dig")
+      ) {
+        checkpoint("night-relay-dug-before-return");
+        return false;
+      }
       const trip = history.find((a) => a.operation.kind === "move_to");
       if (!approach && trip?.operation.kind === "move_to") {
         const at = await readServerPosition(r, bot);
@@ -106,6 +136,13 @@ export async function nightReturnTrial(
         !last.bodyEvidence.after.sleeping &&
         ["dig", "place", "craft", "collect_item"].includes(last.operation.kind)
       ) {
+        if (
+          relay &&
+          (s.block(relay.chest) !== "chest" ||
+            s.block(relay.crafting_table) !== "crafting_table" ||
+            !roomSchema.parse(store.readRoom()).relay)
+        )
+          return false;
         checkpoint(`night-return-morning-${last.operation.kind}-${now.tick}`);
         return true;
       }
