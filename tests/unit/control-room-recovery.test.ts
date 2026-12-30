@@ -1254,6 +1254,7 @@ it.each([
 
 const fieldRoutes = [
   "climb",
+  "pack",
   "turn",
   "rim",
   "bank",
@@ -1288,6 +1289,16 @@ it.each(fieldRoutes)(
       anchor,
       plots: [0, 1, 2, 3].map((n) => ({ ...anchor, z: 3 + n })),
     };
+    if (mode === "pack")
+      s.storageMemory = [
+        {
+          position: chest,
+          dimension,
+          stock: { wheat_seeds: 10 },
+          space: {},
+          at: Date.now(),
+        },
+      ];
     const turn = { x: -16, y: 42, z: 1 };
     if (mode === "protected")
       s.zones = [{ dimension, kind: "protect", id: 1, a: turn, b: turn }];
@@ -1319,10 +1330,22 @@ it.each(fieldRoutes)(
           mode === "turn"
             ? { x: -15.5, y: 42, z: 0.5 }
             : { ...work, x: 0.5, z: 0.5 },
-        stock: { stone_pickaxe: 1, torch: 8, wheat: 2 },
+        stock: {
+          stone_pickaxe: 1,
+          torch: 8,
+          wheat: 2,
+          stone_hoe: mode === "pack" ? 1 : 0,
+        },
       }),
     };
     const step = new ControlRoom(store, w, agent).provision(view, () => false);
+    if (mode === "pack") {
+      expect(step).toMatchObject({
+        op: { kind: "open_window" },
+        take: { item: "wheat_seeds", count: 2 },
+      });
+      return;
+    }
     if (
       mode === "climb" ||
       mode === "turn" ||

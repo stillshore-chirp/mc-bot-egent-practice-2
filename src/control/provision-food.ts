@@ -651,20 +651,7 @@ function fieldClimb(
 }
 
 export function fieldRoute(
-  {
-    v,
-    threatened,
-    s,
-    eligible,
-    choose,
-    w,
-    restricted,
-    zones,
-    checks,
-    now,
-    front,
-    c,
-  }: SupplyContext,
+  context: SupplyContext,
   {
     packedForFood,
     seedDemand,
@@ -703,6 +690,20 @@ export function fieldRoute(
     fieldCheck: number;
   },
 ): Action | "immature" | undefined {
+  const {
+    v,
+    threatened,
+    s,
+    eligible,
+    choose,
+    w,
+    restricted,
+    zones,
+    checks,
+    now,
+    front,
+    c,
+  } = context;
   if (
     (!packedForFood || seedDemand || recoverSeed) &&
     (hungry || provisionMeals || seedDemand || recoverSeed) &&
@@ -876,12 +877,11 @@ export function fieldRoute(
           ...move(dest, "栽培した畑へ戻って生育を確認", 2),
           visitField: !leg,
         };
-        if (eligible(visit))
-          return choose(
-            { ...visit, visitField: !leg },
-            "食料の補充",
-            "畑の確認",
-          );
+        if (eligible(visit)) {
+          const seed = forage && departureSeeds(context, free);
+          if (seed) return choose(seed, "食料の補充", "出発前に畑の種を補充");
+          return choose(visit, "食料の補充", "畑の確認");
+        }
       }
     }
   }
