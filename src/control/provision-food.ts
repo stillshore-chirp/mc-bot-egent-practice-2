@@ -154,6 +154,9 @@ export function storedMeal(
   const reserve = kind === "reserve",
     returning = reach === "return";
   if (s.locks.includes("open_window")) return;
+  // The player can leave irrigation water for a known meal. Recheck
+  // footing at the box before fetching the emergency portion.
+  if (reserve && v.self.inWater && !returning) return;
   const items = reserve ? ["rotten_flesh"] : food;
   const count = reserve ? 1 : 4;
   for (const site of returning ? [front] : [s.relay, s.forest]) {
@@ -167,7 +170,10 @@ export function storedMeal(
     for (const item of items) {
       if (!stock?.[item] || !canReceive(v.self.inventory, item)) continue;
       const take = stores.takeAtCamp(s, w, c, site.chest, item, count);
-      if ((returning || take?.op?.kind === "open_window") && eligible(take))
+      if (
+        take?.op?.kind === (returning ? "move_to" : "open_window") &&
+        eligible(take)
+      )
         return take;
     }
   }

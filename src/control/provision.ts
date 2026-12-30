@@ -1681,7 +1681,6 @@ export class Provisioner {
       !breakingOff &&
       !threatened &&
       !c.stock.rotten_flesh &&
-      !v.self.inWater &&
       !v.self.inLava &&
       !v.self.onFire &&
       !v.self.suffocating &&

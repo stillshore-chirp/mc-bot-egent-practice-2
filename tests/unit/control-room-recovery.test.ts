@@ -150,6 +150,8 @@ it.each([
   "underground",
   "fed",
   "return",
+  "irrigation",
+  "wet at camp",
   "empty at surface",
   "bread",
   "ripe",
@@ -164,7 +166,8 @@ it.each([
   (mode) => {
     const { store, world, blocks, agent, state } = setup();
     const below = mode === "underground" || mode === "fed";
-    const above = mode === "return" || mode === "empty at surface";
+    const above =
+      mode === "return" || mode === "irrigation" || mode === "empty at surface";
     const s = state(),
       chest = { ...origin, z: mode === "remote" ? 15 : -1 },
       crop = { ...origin, z: 2, y: below ? 96 : 70 },
@@ -240,13 +243,20 @@ it.each([
       agent,
     );
     const action = room.provision(
-      { ...view, perception: { ...view.perception, blocks: [], entities: [] } },
+      {
+        ...view,
+        self: {
+          ...view.self,
+          inWater: mode === "irrigation" || mode === "wet at camp",
+        },
+        perception: { ...view.perception, blocks: [], entities: [] },
+      },
       () => false,
       "selection",
       undefined,
       mode === "unchanged",
     );
-    if (mode === "return")
+    if (mode === "return" || mode === "irrigation")
       expect(action).toMatchObject({
         op: { kind: "move_to", position: { y: 34 } },
         take: { item: "rotten_flesh", count: 1 },
