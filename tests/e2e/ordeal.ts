@@ -136,6 +136,7 @@ import {
   rainyTrial,
   repairOrderTrial,
   submergedRepair,
+  galleryAirTrial,
 } from "./ordeal-repairs.js";
 import { coverTrial, rockTrial } from "./ordeal-rock.js";
 import {
@@ -545,6 +546,8 @@ export async function verifyOrdeal(
       "repair-ceiling": () =>
         ceilingRepair(client, body, r, bot, owner, create),
       "repair-air": () => submergedRepair(client, body, r, bot, owner, create),
+      "gallery-air": () => galleryAirTrial(client, body, r, bot),
+      "gallery-air-low": () => galleryAirTrial(client, body, r, bot, true),
       "repair-retry": () => interruptedRepair(client, body, r, bot, true),
       "repair-resume": () => interruptedRepair(client, body, r, bot),
       upslope: () => repairSupplyTrial(client, body, r, bot, "upslope"),

@@ -143,6 +143,8 @@ export const cases = [
   "repair-oak",
   "iron-support",
   "repair-air",
+  "gallery-air",
+  "gallery-air-low",
   "repair-resume",
   "repair-retry",
   "soil-trip",

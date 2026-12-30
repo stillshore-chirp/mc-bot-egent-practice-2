@@ -20,6 +20,57 @@ const footing = new Set([
 ]);
 const clear = new Set(["air", "cave_air", "short_grass"]);
 
+function waterAt(bot: Bot, p: Vec3) {
+  const b = bot.blockAt(p, false);
+  return (
+    b?.name === "water" || (b?.isWaterlogged === true && b.shapes.length === 0)
+  );
+}
+
+// In a roofed gallery holding jump can pin the player under stone.
+// Search only connected, loaded spaces large enough to swim upright.
+// Return the next cell, not a straight line through a bend or a ledge.
+function airStep(bot: Bot, feet: Vec3): Vec3 | undefined {
+  const start = feet.floored();
+  if (!waterAt(bot, start.offset(0, 1, 0))) return;
+  // Keep a clear vertical ascent ahead of a lateral detour.
+  for (let i = 2; i <= 8; i++) {
+    const q = start.offset(0, i, 0);
+    if (clear.has(bot.blockAt(q, false)?.name ?? "")) return;
+    if (!waterAt(bot, q)) break;
+  }
+  const queue: { at: Vec3; first?: Vec3; steps: number }[] = [
+    { at: start, steps: 0 },
+  ];
+  const seen = new Set([start.toString()]);
+  for (const { at, first, steps } of queue) {
+    if (steps >= 8) continue;
+    for (const [dx, dy, dz] of swimSteps) {
+      const q = at.offset(dx, dy, dz);
+      const key = q.toString();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      if (!waterAt(bot, q)) continue;
+      const below = bot.blockAt(q.offset(0, -1, 0), false);
+      if (!below || below.name === "magma_block" || below.name === "lava")
+        continue;
+      const head = q.offset(0, 1, 0);
+      const next = first ?? q;
+      if (clear.has(bot.blockAt(head, false)?.name ?? "")) return next;
+      if (waterAt(bot, head))
+        queue.push({ at: q, first: next, steps: steps + 1 });
+    }
+  }
+}
+const swimSteps: readonly (readonly [number, number, number])[] = [
+  [0, 1, 0],
+  [1, 0, 0],
+  [-1, 0, 0],
+  [0, 0, 1],
+  [0, 0, -1],
+  [0, -1, 0],
+];
+
 // A straight, loaded stretch of open water with a dry landing at water level.
 // Do not tunnel, assume unknown air, or try to jump over walls.
 function nearestBank(bot: Bot, feet: Vec3): Vec3 | undefined {
@@ -69,8 +120,7 @@ function needsAir(bot: Bot, oxygen: number | null) {
     Number.isFinite(oxygen) &&
     (oxygen <= 5 ||
       (oxygen <= 14 &&
-        bot.blockAt(bot.entity.position.floored().offset(0, 2, 0), false)
-          ?.name === "water"))
+        waterAt(bot, bot.entity.position.floored().offset(0, 1, 0))))
   );
 }
 
@@ -84,6 +134,7 @@ export class WaterRecovery {
   private passive = false;
   private target: Vec3 | undefined;
   private dryTicks = 0;
+  private swim: Vec3 | undefined;
 
   public get active(): boolean {
     return this.ticks > 0;
@@ -114,6 +165,7 @@ export class WaterRecovery {
     this.ticks = 0;
     this.passive = false;
     this.target = undefined;
+    this.swim = undefined;
     this.dryTicks = 0;
     for (const key of ["jump", "forward", "back", "left", "right"] as const)
       bot.setControlState(key, false);
@@ -173,10 +225,25 @@ export class WaterRecovery {
     const p = entity.position;
     // Limit steering, even if flow or collisions prevent progress. When
     // stranded, just float. Recheck the route as the terrain changes.
-    if (this.passive || this.ticks > steeringTicks) this.target = undefined;
-    else if (wet && this.ticks % 5 === 1) this.target = nearestBank(bot, p);
-    const dx = (this.target?.x ?? p.x) - p.x;
-    const dz = (this.target?.z ?? p.z) - p.z;
+    if (this.passive || this.ticks > steeringTicks) {
+      this.target = undefined;
+      this.swim = undefined;
+    } else if (wet && this.ticks % 5 === 1) {
+      this.target = nearestBank(bot, p);
+      this.swim =
+        !this.target && oxygen !== null && oxygen < 16
+          ? airStep(bot, p)
+          : undefined;
+    }
+    const step = this.swim;
+    const level = step?.y === Math.floor(p.y);
+    const lip =
+      level &&
+      p.y - step.y > 0.18 &&
+      bot.blockAt(step.offset(0, 2, 0), false)?.boundingBox === "block";
+    const target = level && !lip ? step.offset(0.5, 0, 0.5) : this.target;
+    const dx = (target?.x ?? p.x) - p.x;
+    const dz = (target?.z ?? p.z) - p.z;
     const length = Math.hypot(dx, dz);
     const sin = Math.sin(entity.yaw),
       cos = Math.cos(entity.yaw);
@@ -188,10 +255,13 @@ export class WaterRecovery {
     // bank the extra impulse is needed to climb the lip.
     const above = bot.blockAt(p.floored().offset(0, 1, 0), false);
     const nearSurface = above && clear.has(above.name);
-    const rise =
-      this.target !== undefined ||
-      !nearSurface ||
-      p.y + 3 * entity.velocity.y < Math.floor(p.y) + 0.1;
+    // Sink first to clear a low overhang. Ascend only after crossing
+    // the lip. Lateral pressure against a wall can also force a jump.
+    const rise = step
+      ? step.y > Math.floor(p.y)
+      : this.target !== undefined ||
+        !nearSurface ||
+        p.y + 3 * entity.velocity.y < Math.floor(p.y) + 0.1;
     bot.setControlState("jump", wet && rise);
     bot.setControlState("forward", forward > threshold);
     bot.setControlState("back", forward < -threshold);
