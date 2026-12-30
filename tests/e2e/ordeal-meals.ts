@@ -196,7 +196,8 @@ export async function fieldClimbTrial(
   const anchor = { x: 17, y: 207, z: -13 },
     crop = { ...anchor, y: 208 },
     work = { x: 6, y: 176, z: -16 };
-  const home = { x: 10, y: 208, z: -13 };
+  // The first turn crosses the 56-block surface retreat boundary.
+  const home = { x: 34, y: 230, z: -13 };
   store.writeRoom(
     roomSchema.parse({
       landmarks: { home },
