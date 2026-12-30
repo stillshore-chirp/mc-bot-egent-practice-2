@@ -293,6 +293,7 @@ export class Garden {
     eligible: (a: Step) => boolean,
     local: boolean,
     starter?: Bed,
+    deferTravel?: (p: Point) => boolean,
   ): GardenWork | undefined {
     if (
       (!starter && this.check > Date.now()) ||
@@ -370,6 +371,7 @@ export class Garden {
         tilled: w.block(p) === "farmland",
       }))
       .sort((a, b) => Number(b.tilled) - Number(a.tilled) || b.links - a.links);
+    let deferred = false;
     for (const { p, tilled } of order) {
       const up = offset(p),
         d = distance(c.position, offset(p, 0.5, 1, 0.5));
@@ -412,9 +414,16 @@ export class Garden {
                 op: { kind: "equip", item: hoe, destination: "hand" },
               }
             : action;
-      if (eligible(step)) return { ...step, garden: p };
+      if (!eligible(step)) continue;
+      // A valid distant plot can wait for recovery. Keep looking for
+      // local work without marking the whole field unavailable for a minute.
+      if (step.op?.kind === "move_to" && deferTravel?.(step.op.position)) {
+        deferred = true;
+        continue;
+      }
+      return { ...step, garden: p };
     }
-    if (!local && !starter) this.check = Date.now() + 60000;
+    if (!local && !starter && !deferred) this.check = Date.now() + 60000;
     return;
   }
 }

@@ -7,6 +7,8 @@ import {
   FakeBody,
   foodItem,
   freshStore,
+  hostileEntity,
+  makeNearbyHostiles,
   makeObservation,
 } from "./runtime-fixture.js";
 
@@ -62,3 +64,38 @@ it("reopens a failed search only on new evidence and gives ordinary food priorit
     kind: "consume",
   });
 });
+
+it.each(["recovered", "hurt", "danger", "hungry", "timeout", "failed"])(
+  "releases the idle meal recovery check on %s",
+  (mode) => {
+    const { meals, inventory } = fixture();
+    const before = makeObservation({ health: 6, food: 15, inventory });
+    const after = makeObservation({ health: 6, food: 19 });
+    const now = Date.now();
+    expect(meals.recovering(before, now)).toBe(false);
+    meals.confirm(
+      before,
+      after,
+      15,
+      inventory,
+      mode !== "failed",
+      () => true,
+      () => false,
+    );
+    expect(meals.recovering(after, now + 2000)).toBe(mode !== "failed");
+    const healing = makeObservation({ health: 7, food: 19 });
+    expect(meals.recovering(healing, now + 4500)).toBe(mode !== "failed");
+    expect(meals.recovering(healing, now + 6500)).toBe(mode !== "failed");
+    const next = makeObservation({
+      health: mode === "recovered" ? 12 : mode === "hurt" ? 5 : 7,
+      food: mode === "hungry" ? 17 : 19,
+      ...(mode === "danger"
+        ? { nearbyHostiles: makeNearbyHostiles([hostileEntity(8, 3)]) }
+        : {}),
+    });
+    expect(
+      meals.recovering(next, now + (mode === "timeout" ? 11000 : 7000)),
+    ).toBe(false);
+    expect(meals.recovering(healing, now + 11500)).toBe(false);
+  },
+);

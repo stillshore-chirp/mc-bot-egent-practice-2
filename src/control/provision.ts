@@ -1504,7 +1504,7 @@ export class Provisioner {
     // regenerating health. Apply only to work, not food or escape routes.
     const reversesWork = (p: Point) =>
       overworld &&
-      outsideRecovery(p) &&
+      !!outsideRecovery(p) &&
       (weakened ||
         strandedAt(p) ||
         recentlyContestedWork(s, c.dimension, p, now));
@@ -2792,7 +2792,18 @@ export class Provisioner {
     }
     const grow = () =>
       upkeep && !growing.length && !s.replant
-        ? this.garden.next(s, w, c, v, free, restricted, eligible, local)
+        ? this.garden.next(
+            s,
+            w,
+            c,
+            v,
+            free,
+            restricted,
+            eligible,
+            local,
+            undefined,
+            reversesWork,
+          )
         : undefined;
     if (local) {
       const plot = grow();
