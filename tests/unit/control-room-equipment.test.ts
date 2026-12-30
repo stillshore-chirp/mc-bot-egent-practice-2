@@ -1607,6 +1607,59 @@ it.each([
   },
 );
 
+it("prepares a sword locally before going back to a remote furnace after losing all equipment", () => {
+  const { store, world, blocks, agent, state } = setup();
+  const position = { x: -35, y: 16, z: 5 };
+  const batch = {
+    position,
+    dimension: "overworld",
+    ore: "oak_log",
+    count: 2,
+    check: 0,
+  };
+  const survey = new Survey(
+    () => ({ registry: minecraftData("1.21.11") }) as unknown as Bot,
+    "test",
+  );
+  const tree = { ...origin, x: 3 };
+  const stock: Record<string, number> = {};
+  const w = {
+    ...world,
+    context: () => ({ ...world.context(), stock }),
+    recipe: survey.recipe.bind(survey),
+    trees: () => [tree],
+  };
+  const next = () =>
+    new ControlRoom(store, w, agent).provision(view, () => false, "selection");
+  blocks.set(key(position), "furnace");
+  blocks.set(key(target), "crafting_table");
+  for (const [y, b] of [
+    [69, "grass_block"],
+    [70, "spruce_log"],
+    [71, "spruce_log"],
+    [72, "spruce_leaves"],
+  ] as const)
+    blocks.set(key({ ...tree, y }), b);
+  store.writeRoom({ ...state(), smelting: batch });
+  expect(next()?.op).toMatchObject({ kind: "dig", position: tree });
+  stock.spruce_log = 1;
+  expect(next()?.op).toMatchObject({ kind: "craft", item: "spruce_planks" });
+  delete stock.spruce_log;
+  stock.spruce_planks = 4;
+  expect(next()?.op).toMatchObject({ kind: "craft", item: "stick" });
+  stock.spruce_planks = 2;
+  stock.stick = 4;
+  expect(next()?.op).toMatchObject({ kind: "craft", item: "wooden_sword" });
+  delete stock.spruce_planks;
+  stock.wooden_sword = 1;
+  stock.stick = 3;
+  expect(next()?.op).toMatchObject({
+    kind: "move_to",
+    position: { x: -34.5, y: 16, z: 5.5 },
+  });
+  expect(state().smelting).toEqual(batch);
+});
+
 it("resumes a distant receipt after respawn without discarding it or starting a second firing", () => {
   const { store, world, blocks, agent, state } = setup();
   const position = { x: -35, y: 16, z: 5 };

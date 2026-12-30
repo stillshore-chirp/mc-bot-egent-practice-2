@@ -4723,8 +4723,15 @@ export class Provisioner {
         }
       }
     }
+    const canReturnForBatch =
+      !!distantReceipt &&
+      fedForWork &&
+      !breakingOff &&
+      !threatened &&
+      !v.self.inWater;
     const essentialSuppliesAction = essentialSupplies(context, {
       needs,
+      distantReceipt: canReturnForBatch,
       total,
       sources,
       drop,
@@ -4798,10 +4805,7 @@ export class Provisioner {
     if (
       distantReceipt &&
       s.smelting === batch &&
-      !threatened &&
-      !breakingOff &&
-      fedForWork &&
-      !v.self.inWater &&
+      canReturnForBatch &&
       workEligible(distantReceipt)
     )
       return choose(

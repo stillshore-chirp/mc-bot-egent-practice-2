@@ -669,6 +669,8 @@ export async function verifyOrdeal(
       river: () => riverTrial(client, body, r, bot, owner),
       "rock-kiln": () =>
         localCharcoalTrial(client, body, r, bot, owner, "rock"),
+      "armed-receipt": () =>
+        localCharcoalTrial(client, body, r, bot, owner, "armed"),
       "remote-receipt": () =>
         localCharcoalTrial(client, body, r, bot, owner, "receipt"),
       "relay-charcoal": () =>

@@ -26,10 +26,11 @@ export async function localCharcoalTrial(
   r: LocalRcon,
   bot: string,
   owner: string,
-  mode: "local" | "rock" | "remote" | "receipt" = "local",
+  mode: "local" | "rock" | "remote" | "receipt" | "armed" = "local",
 ) {
   const rock = mode === "rock";
-  const receipt = mode === "receipt";
+  const armed = mode === "armed";
+  const receipt = mode === "receipt" || armed;
   const remote = receipt || mode === "remote";
   const store = CompanionStore.open(":memory:", { ownerUsername: owner });
   const dimension = "overworld";
@@ -106,7 +107,12 @@ export async function localCharcoalTrial(
         ? ["item replace entity " + bot + " weapon.mainhand with stone_pickaxe"]
         : []),
       ...(receipt
-        ? ["item replace block " + xyz(kiln) + " container.2 with charcoal 2"]
+        ? [
+            "item replace block " + xyz(kiln) + " container.2 with charcoal 2",
+            ...(armed
+              ? ["give " + bot + " spruce_planks 2", "give " + bot + " stick 1"]
+              : []),
+          ]
         : [
             "spruce_log 2",
             "spruce_planks " + String(boards),
@@ -171,16 +177,45 @@ export async function localCharcoalTrial(
     if (receipt) {
       if (
         !relayPresent() ||
-        Object.values(stock).some(Boolean) ||
+        (armed
+          ? stock.spruce_planks !== 2 ||
+            stock.stick !== 1 ||
+            !!stock.wooden_sword
+          : Object.values(stock).some(Boolean)) ||
         Math.abs(position.x - 67.5) > 0.1 ||
         client.survey.block(kiln) !== "furnace"
       )
         throw new SmokeError("WORLD_FIXTURE_FAILED");
       const next = async () =>
         room.provision(await body.observe(), () => false, "selection");
-      const walk = await next();
+      if (armed) {
+        const prepare = await next();
+        checkpoint("receipt-prepare-" + (prepare?.op?.kind ?? "idle"));
+        if (prepare?.op?.kind !== "craft" || prepare.op.item !== "wooden_sword")
+          throw new SmokeError("JOURNEY_INCOMPLETE");
+        await executeRepairStep(
+          room,
+          body,
+          dimension,
+          prepare,
+          "receipt-sword",
+        );
+        if ((await held("wooden_sword")) !== 1 || !state().smelting)
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
+      }
+      let walk = await next();
+      if (armed && walk?.op?.kind === "equip") {
+        await executeRepairStep(room, body, dimension, walk, "receipt-equip");
+        walk = await next();
+      }
+      if (
+        armed &&
+        (await body.observe()).self.equipment.hand?.name !== "wooden_sword"
+      )
+        throw new SmokeError("SERVER_READBACK_MISMATCH");
       checkpoint("receipt-" + (walk?.op?.kind ?? "idle"));
-      if (walk?.op?.kind !== "move_to") return false;
+      if (walk?.op?.kind !== "move_to")
+        throw new SmokeError("JOURNEY_INCOMPLETE");
       await executeRepairStep(room, body, dimension, walk, "receipt-walk");
       const pending = state().smelting;
       if (
@@ -198,7 +233,7 @@ export async function localCharcoalTrial(
         key(pickup.furnace) !== key(kiln) ||
         pickup.input
       )
-        return false;
+        throw new SmokeError("JOURNEY_INCOMPLETE");
       await executeRepairStep(room, body, dimension, pickup, "receipt-pickup");
       await r.command(
         "execute store success score #empty fixture run execute unless data block " +
