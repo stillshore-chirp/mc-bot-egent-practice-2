@@ -146,6 +146,71 @@ it("targets an observed missing diamond tool beyond 48 blocks after a recent los
 });
 
 it.each([
+  [6, 15, false],
+  [12, 15, true],
+  [6, -2, true],
+  [6, 5, true],
+] as const)(
+  "reserves distant garden expansion for recovery (health %i, row %i)",
+  (health, x, expand) => {
+    const { store, world, blocks, agent, state } = setup();
+    const s = state();
+    const anchor = { x, y: 69, z: 0 };
+    const chest = { ...origin, z: -1 };
+    s.landmarks = { home: { ...origin, y: 96 } };
+    s.relay = {
+      dimension: "overworld",
+      work: origin,
+      entry: { ...origin, x: -1 },
+      chest,
+      crafting_table: target,
+      placed: ["chest", "crafting_table"],
+      visits: 1,
+    };
+    s.garden = {
+      dimension: "overworld",
+      anchor,
+      plots: [0, 1, 2, 3].map((z) => ({ ...anchor, z })),
+    };
+    store.writeRoom(s);
+    blocks.set(key(chest), "chest");
+    blocks.set(key(target), "crafting_table");
+    blocks.set(key(anchor), "farmland");
+    blocks.set(key({ ...anchor, x: x + 1 }), "water");
+    let hp: number = health;
+    const room = new ControlRoom(
+      store,
+      {
+        ...world,
+        context: () => ({
+          ...world.context(),
+          health: hp,
+          food: 19,
+          stock: { wheat_seeds: 8, torch: 12, stone_pickaxe: 1 },
+        }),
+      },
+      agent,
+    );
+    const step = room.provision(view, () => false, "selection");
+    if (expand)
+      expect(step).toMatchObject({
+        garden: anchor,
+        op: { kind: x > 3 ? "move_to" : "place" },
+      });
+    else {
+      expect(step).not.toHaveProperty("garden");
+      if (step?.op?.kind === "move_to")
+        expect(step.op.position.x).toBeLessThan(8);
+      hp = 12;
+      expect(room.provision(view, () => false, "selection")).toMatchObject({
+        garden: anchor,
+        op: { kind: "move_to" },
+      });
+    }
+  },
+);
+
+it.each([
   "reserve",
   "underground",
   "fed",

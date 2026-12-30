@@ -116,6 +116,7 @@ import {
   witchCornerTrial,
   mealContactTrial,
   mealReturnTrial,
+  gardenRecoveryTrial,
   fieldMealTrial,
   recoveryCropTrial,
   woundedTrial,
@@ -637,6 +638,14 @@ export async function verifyOrdeal(
         recoveryCropTrial(client, body, r, bot, owner, create, "harvest"),
       "distant-crop": () =>
         recoveryCropTrial(client, body, r, bot, owner, create, true),
+      "garden-sparse": () =>
+        withFixedGround(r, () =>
+          gardenRecoveryTrial(client, body, r, bot, owner, create, false),
+        ),
+      "garden-recovery": () =>
+        withFixedGround(r, () =>
+          gardenRecoveryTrial(client, body, r, bot, owner, create, true),
+        ),
       "field-meal": () =>
         withFixedGround(r, () =>
           fieldMealTrial(client, body, r, bot, owner, create),

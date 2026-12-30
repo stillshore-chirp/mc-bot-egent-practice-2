@@ -22,6 +22,164 @@ import {
   makeRoom,
 } from "./ordeal-shared.js";
 
+// An empty row is future stock, not a meal. Start at the relay with
+// enough seeds and a meal, then observe the whole trip through planting.
+export async function gardenRecoveryTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+  owner: string,
+  create: Create,
+  stocked: boolean,
+) {
+  const store = CompanionStore.open(":memory:", { ownerUsername: owner });
+  const w = client.survey;
+  const anchor = { x: -5, y: 207, z: -16 };
+  const work = { x: 10, y: 208, z: -16 };
+  const dimension = w.context().dimension;
+  store.writeRoom(
+    roomSchema.parse({
+      landmarks: { home: { ...work, y: 225 } },
+      relay: {
+        dimension,
+        work,
+        entry: { ...work, x: 9 },
+        chest: { ...work, z: -15 },
+        crafting_table: { ...work, z: -17 },
+        placed: ["chest", "crafting_table"],
+        visits: 1,
+      },
+      garden: {
+        dimension,
+        anchor,
+        plots: [0, 1, 2, 3].map((n) => ({ ...anchor, z: anchor.z + n })),
+      },
+    }),
+  );
+  const room = makeRoom(client, store);
+  const runtime = create(body, owner, store, room);
+  try {
+    for (const cmd of [
+      "fill -10 207 -20 18 207 -12 grass_block",
+      "fill -10 208 -20 18 212 -12 air",
+      "setblock -6 207 -16 water",
+      "fill -5 207 -16 -5 207 -13 farmland[moisture=7]",
+      "setblock 10 208 -15 chest",
+      "setblock 10 208 -17 crafting_table",
+      "tp " + bot + " 10.5 208 -15.5 90 0",
+      "clear " + bot,
+      "give " + bot + " wheat_seeds 8",
+      "give " + bot + " cooked_beef 1",
+      "give " + bot + " torch 12",
+      "give " + bot + " stone_pickaxe 1",
+      ...(stocked
+        ? [
+            "give " + bot + " stone_axe 1",
+            "give " + bot + " oak_log 4",
+            "give " + bot + " stick 5",
+            "give " + bot + " cobblestone 64",
+          ]
+        : []),
+    ])
+      await r.command(cmd);
+    await delay(2500);
+    await r.command("effect give " + bot + " minecraft:hunger 2 205 true");
+    await delay(2250);
+    await r.command("damage " + bot + " 14 minecraft:generic");
+    await delay(600);
+    const start = w.context();
+    if (
+      start.food !== 15 ||
+      start.health !== 6 ||
+      start.stock.wheat_seeds !== 8 ||
+      w.block(anchor) !== "farmland"
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    const from = new Date().toISOString();
+    await runtime.start();
+    let last = 0;
+    for (let i = 0; i < 120; i++) {
+      await delay(250);
+      const ops = store.readOutcomeHistory({
+        from,
+        to: new Date().toISOString(),
+        limit: 80,
+      }).records;
+      for (const a of ops.slice(last)) {
+        if (!a.bodyEvidence.sameLife) return false;
+        const { before, after } = a.bodyEvidence;
+        checkpoint(
+          "garden-" +
+            a.operation.kind +
+            (a.expectedOutcome?.includes("次の列へ")
+              ? "-sow"
+              : a.expectedOutcome?.includes("原木")
+                ? "-wood"
+                : a.expectedOutcome?.includes("採掘")
+                  ? "-mine"
+                  : "") +
+            "-" +
+            a.status +
+            "-hp" +
+            String(Math.floor(before.health ?? 0)) +
+            "-food" +
+            String(after.food) +
+            (a.operation.kind === "move_to"
+              ? "-x" +
+                String(Math.floor(a.operation.position.x)) +
+                "-z" +
+                String(Math.floor(a.operation.position.z))
+              : ""),
+        );
+        if (
+          a.operation.kind === "move_to" &&
+          Math.hypot(
+            a.operation.position.x - work.x - 0.5,
+            a.operation.position.y - work.y,
+            a.operation.position.z - work.z - 0.5,
+          ) > 8 &&
+          (before.health ?? 0) < 12
+        )
+          return false;
+      }
+      last = ops.length;
+      const planted = ops.find(
+        (a) =>
+          a.operation.kind === "place" &&
+          a.operation.item === "wheat_seeds" &&
+          a.status === "successful",
+      );
+      if (planted?.operation.kind !== "place") continue;
+      const meal = ops.find(
+        (a) => a.operation.kind === "consume" && a.status === "successful",
+      );
+      const trip = ops.find(
+        (a) =>
+          a.operation.kind === "move_to" &&
+          a.operation.position.x < 0 &&
+          a.status === "successful",
+      );
+      const p = planted.operation.position;
+      return (
+        !!meal &&
+        !!trip &&
+        ops.indexOf(meal) < ops.indexOf(trip) &&
+        ops.indexOf(trip) < ops.indexOf(planted) &&
+        (meal.bodyEvidence.after.food ?? 0) >= 18 &&
+        p.x === anchor.x &&
+        w.block(p) === "wheat" &&
+        (await readInventoryCount(r, bot, "wheat_seeds", "#seeds", "fixture")) <
+          8
+      );
+    }
+    throw new SmokeError("JOURNEY_INCOMPLETE");
+  } finally {
+    await runtime.shutdown();
+    store.close();
+  }
+}
+
 // The plot was already visited before a bone was found behind a wall.
 // No more natural growth, teleports or inventory grants after departure.
 export async function fieldMealTrial(
