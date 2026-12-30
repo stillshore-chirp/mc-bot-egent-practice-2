@@ -868,6 +868,10 @@ it("resumes food work after losing seeds without losing either unplanted cell on
 it.each([
   "lost",
   "walk",
+  "walk across",
+  "fed",
+  "fed unknown",
+  "fed survivor",
   "starter",
   "unsafe",
   "locked",
@@ -887,7 +891,7 @@ it.each([
       work = { x: 0, y: 18, z: 0 },
       water = { x: 5, y: 69, z: 0 },
       grass = { x: 1, y: 70, z: 0 };
-    s.landmarks = { home: { ...origin, x: -6 } };
+    s.landmarks = { home: { ...origin, x: mode === "walk across" ? 26 : -6 } };
     s.relay = {
       dimension,
       work,
@@ -915,7 +919,7 @@ it.each([
       plots: [anchor, other, { ...anchor, x: 10 }, { ...other, x: 10 }],
     };
     blocks.set(key(anchor), "water");
-    blocks.set(key(other), mode === "survivor" ? "farmland" : "air");
+    blocks.set(key(other), mode.endsWith("survivor") ? "farmland" : "air");
     if (mode !== "dry") blocks.set(key(water), "water");
     blocks.set(key(grass), "short_grass");
     blocks.set(key({ ...grass, y: 69 }), "grass_block");
@@ -940,15 +944,17 @@ it.each([
       {
         ...world,
         block: (p) =>
-          mode === "unknown" && key(p) === key(other) ? null : world.block(p),
+          mode.endsWith("unknown") && key(p) === key(other)
+            ? null
+            : world.block(p),
         context: () => ({
           ...world.context(),
-          food: 16,
+          food: mode.startsWith("fed") ? 19 : 16,
           health: 20,
           stock: {
             stone_hoe: 1,
             bread: mode === "bread" ? 1 : 0,
-            wheat_seeds: mode === "walk" ? 1 : 0,
+            wheat_seeds: mode.startsWith("walk") ? 1 : 0,
           },
         }),
         safeApproach: () => mode !== "unsafe",
@@ -961,13 +967,14 @@ it.each([
     const step = room.provision(view, () => false);
     const cut = { kind: "dig", position: grass };
     if (mode === "lost" || mode === "starter") expect(step?.op).toEqual(cut);
-    else if (mode === "walk")
+    else if (mode.startsWith("walk"))
       expect(step).toMatchObject({
         op: { kind: "move_to" },
         firstField: { starting: true },
         garden: plots[0],
       });
     else expect(step?.op).not.toEqual(cut);
+    if (mode.startsWith("fed")) expect(!!step?.visitField).toBe(mode !== "fed");
     expect(state().garden).toEqual(s.garden);
   },
 );

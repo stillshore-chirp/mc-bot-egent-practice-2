@@ -876,7 +876,13 @@ export function fieldRoute(
           ? (j.field?.plots ?? [])
           : [],
       );
-      if (s.garden?.dimension === c.dimension) known.push(s.garden.anchor);
+      // A fully observed washout cannot replenish a stocked-up player.
+      // Retain its location for replanting, hunger and unloaded terrain.
+      if (
+        s.garden?.dimension === c.dimension &&
+        (c.food < 18 || free.wheat_seeds || !gardenLost(w, s.garden))
+      )
+        known.push(s.garden.anchor);
       if (known.length) deferField("畑までの安全な経路を再確認");
       known.sort((a, b) => range(c.position, a) - range(c.position, b));
       if (detour && s.garden?.dimension === c.dimension) {

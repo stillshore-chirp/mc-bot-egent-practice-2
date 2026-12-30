@@ -1135,14 +1135,19 @@ export class Provisioner {
       // Only sleepPlan tags this local approach. A bed used as a hint
       // for finding a workshop must not start a trip home.
       if ("voluntaryRest" in a) return true;
+      // Two points on the same bank can straddle the home radius.
+      // Keep local planting available without authorizing a return from the mine.
+      if (
+        planting &&
+        c.position.y > front.work.y + 5 &&
+        range(p, c.position) <= 32
+      )
+        return true;
       // On the surface, departure through a verified exit and the first
       // marked descent can both be inside the home radius.
       if (homeArea(c.position)) {
         const at = range(c.position, distantBase);
         if (at <= 4 || a.leavingWorkshop) return true;
-        // Short walks to seeds and new rows on this bank are not a
-        // return from the mine. Never extend this exception below ground.
-        if (planting && range(p, c.position) <= 32) return true;
         // Empty-site checks precede the first load. Keep both the
         // inspection and its funded work inside this same workshop.
         if (bank && range("furnace" in a ? a.furnace : p, bank) <= 8)
@@ -4032,9 +4037,14 @@ export class Provisioner {
         s.garden?.plots.some((p) => key(offset(p)) === key(contact.target)))
         ? contact.target
         : undefined;
-    if (blockedField && c.food <= 6 && !v.self.inWater && reserveAllowed) {
-      // Once the entire crop is gone, switch to the normal last-resort
-      // food threshold. Waiting for starvation spends the trip's health.
+    if (
+      blockedField &&
+      (c.food <= 6 || needMeal) &&
+      !v.self.inWater &&
+      reserveAllowed
+    ) {
+      // Match the meal policy after losing the entire crop. A wounded
+      // player who cannot regenerate may not survive until starvation.
       const lostField =
         s.garden &&
         !food.some((item) => c.stock[item]) &&

@@ -795,7 +795,13 @@ export async function fieldMealTrial(
   owner: string,
   create: Create,
   interruption?:
-    "hurt" | "contact" | "starving" | "detour" | "distant" | "depleted",
+    | "hurt"
+    | "contact"
+    | "starving"
+    | "detour"
+    | "distant"
+    | "depleted"
+    | "injured",
 ) {
   const store = CompanionStore.open(":memory:", { ownerUsername: owner });
   const w = client.survey;
@@ -804,7 +810,8 @@ export async function fieldMealTrial(
   const home = { x: 12, y: 208, z: -16 };
   const dimension = w.context().dimension;
   const depleted = interruption === "depleted";
-  const distant = interruption === "distant" || depleted;
+  const injured = interruption === "injured";
+  const distant = interruption === "distant" || depleted || injured;
   const starving = interruption === "starving" || distant;
   const detour = interruption === "detour";
   const contact = interruption === "contact" || starving || detour;
@@ -897,24 +904,39 @@ export async function fieldMealTrial(
           ]),
       "effect give " +
         bot +
-        (depleted
-          ? " hunger 4 205 true"
-          : starving
-            ? " hunger 8 255 true"
-            : " hunger 2 180 true"),
+        (injured
+          ? " hunger 2 220 true"
+          : depleted
+            ? " hunger 4 205 true"
+            : starving
+              ? " hunger 8 255 true"
+              : " hunger 2 180 true"),
     ])
       await r.command(cmd);
-    await delay(depleted ? 4250 : starving ? 8250 : 2250);
+    await delay(depleted ? 4250 : starving && !injured ? 8250 : 2250);
     const initialFood = w.context().food;
+    if (injured) checkpoint("field-initial-food-" + String(initialFood));
     if (
       starving &&
-      (depleted ? initialFood < 1 || initialFood > 6 : initialFood !== 0)
+      (injured
+        ? initialFood < 7 || initialFood >= 18
+        : depleted
+          ? initialFood < 1 || initialFood > 6
+          : initialFood !== 0)
     )
       throw new SmokeError("WORLD_FIXTURE_FAILED");
     await r.command(
       "damage " +
         bot +
-        (depleted ? " 7" : detour ? " 3" : contact ? " 9" : " 4") +
+        (injured
+          ? " 17"
+          : depleted
+            ? " 7"
+            : detour
+              ? " 3"
+              : contact
+                ? " 9"
+                : " 4") +
         " minecraft:generic",
     );
     await delay(600);
@@ -1012,9 +1034,13 @@ export async function fieldMealTrial(
         );
         if (
           retreat.status !== "successful" ||
-          (depleted
-            ? afterRetreat < 1 || afterRetreat > 6 || w.context().health !== 13
-            : afterRetreat !== 0)
+          (injured
+            ? afterRetreat < 7 || afterRetreat >= 18 || w.context().health !== 3
+            : depleted
+              ? afterRetreat < 1 ||
+                afterRetreat > 6 ||
+                w.context().health !== 13
+              : afterRetreat !== 0)
         )
           throw new SmokeError("MOVE_NOT_CONFIRMED");
         const plan = room.provision(
