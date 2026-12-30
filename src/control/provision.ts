@@ -139,7 +139,7 @@ import {
   workRetry,
 } from "./provision-policy.js";
 import { quarryStands } from "./quarry.js";
-import { Garden, canCultivate, hoes } from "./garden.js";
+import { Garden, canCultivate, hoes, plotsWashedOut } from "./garden.js";
 import { drySandEdge } from "./yard.js";
 import {
   expansionRadius,
@@ -4014,9 +4014,19 @@ export class Provisioner {
       canReceive(v.self.inventory, "rotten_flesh")
     ) {
       const meal = stores.fetch(c, ["rotten_flesh"], 1);
+      // Storage already limits trips to known, accessible boxes. If
+      // every row is gone and we cannot resow, do not prefer another
+      // walk into the same threat to a usable reserve beyond 24 blocks.
+      const lostField =
+        s.garden &&
+        !free.wheat_seeds &&
+        !free.hay_block &&
+        (free.wheat ?? 0) < 3 &&
+        !w.foodCrops?.().length &&
+        plotsWashedOut(w, s.garden);
       if (
         eligible(meal) &&
-        range(c.position, meal.storage.position) <= 24 &&
+        (range(c.position, meal.storage.position) <= 24 || lostField) &&
         !risk(meal.storage.position) &&
         w.safeApproach?.(meal.storage.position, "supply") === true
       )

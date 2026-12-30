@@ -14,6 +14,16 @@ import {
 } from "./planning.js";
 
 type Bed = NonNullable<RoomState["garden"]>;
+export function plotsWashedOut(w: World, plan: Bed) {
+  return (
+    plan.plots.length > 0 &&
+    plan.plots.every((p) => {
+      const block = w.block(p);
+      return block === "water" || block === "air";
+    })
+  );
+}
+
 export interface GardenWork extends Step {
   garden: Point;
   firstField?: Bed;
@@ -356,12 +366,7 @@ export class Garden {
     // has disappeared before considering a fresh bank.
     const washedOut = anchor === "water" || anchor === "air";
     if (!washedOut && !isSoil(anchor)) return;
-    const erased =
-      plan.plots.length > 0 &&
-      plan.plots.every((p) => {
-        const block = w.block(p);
-        return block === "water" || block === "air";
-      });
+    const erased = plotsWashedOut(w, plan);
     const radius = washedOut && erased ? 4 : 2;
     const plots: Point[] = washedOut ? [] : [...plan.plots];
     const bank: Point[] = [];
