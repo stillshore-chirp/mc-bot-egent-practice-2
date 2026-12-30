@@ -531,32 +531,10 @@ export async function firstFieldTrial(
     checkpoint("sow-bank-below");
     await r.command("tp " + bot + " 0.5 208 0.5 -90 0");
     await delay(500);
-    if (injured || lost) {
-      await r.command("difficulty normal");
-      await r.command(
-        "effect give " +
-          bot +
-          (lost
-            ? " minecraft:hunger 2 220 true"
-            : " minecraft:hunger 2 205 true"),
-      );
-      await delay(2300);
-      if (injured) await r.command("damage " + bot + " 9 minecraft:generic");
-      await delay(500);
-      if (lost)
-        checkpoint(
-          "sow-setup-" +
-            String(w.context().health) +
-            "-" +
-            String(w.context().food),
-        );
-      if (w.context().health !== (lost ? 20 : 11) || w.context().food >= 18)
-        return false;
-      checkpoint(lost ? "sow-lost" : "sow-injured");
-    }
     store.writeRoom(
       roomSchema.parse({
-        landmarks: { home: { x: -4, y: 208, z: 0 } },
+        // The chosen bank is inside the home radius. The player is just outside.
+        landmarks: { home: { x: lost ? 26 : -4, y: 208, z: 0 } },
         ...(lost
           ? {
               relay: {
@@ -586,6 +564,38 @@ export async function firstFieldTrial(
           : {}),
       }),
     );
+    if (lost) {
+      const full = makeRoom(client, store).provision(
+        await body.observe(),
+        () => false,
+        "preview",
+      );
+      checkpoint("sow-fed-" + (full?.visitField ? "old" : "other"));
+      if (w.context().food < 18 || full?.visitField) return false;
+    }
+    if (injured || lost) {
+      await r.command("difficulty normal");
+      await r.command(
+        "effect give " +
+          bot +
+          (lost
+            ? " minecraft:hunger 2 220 true"
+            : " minecraft:hunger 2 205 true"),
+      );
+      await delay(2300);
+      if (injured) await r.command("damage " + bot + " 9 minecraft:generic");
+      await delay(500);
+      if (lost)
+        checkpoint(
+          "sow-setup-" +
+            String(w.context().health) +
+            "-" +
+            String(w.context().food),
+        );
+      if (w.context().health !== (lost ? 20 : 11) || w.context().food >= 18)
+        return false;
+      checkpoint(lost ? "sow-lost" : "sow-injured");
+    }
     let room = makeRoom(client, store);
     let succeeded = false;
     let firstAnchor: string | undefined;

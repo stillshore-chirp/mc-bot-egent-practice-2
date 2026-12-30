@@ -2125,6 +2125,8 @@ it("chooses food and a tended field before a distant blind inspection and resume
   s.landmarks = { home: origin };
   store.writeRoom(s);
   blocks.set(key(chest), "chest");
+  // This field still exists even when its plants are out of sight.
+  for (const p of s.garden.plots) blocks.set(key(p), "farmland");
   let health = 0.7,
     food = 17;
   const room = new ControlRoom(
