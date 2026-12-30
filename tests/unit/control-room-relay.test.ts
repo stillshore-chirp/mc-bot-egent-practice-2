@@ -1,3 +1,5 @@
+import { recordWork } from "../../src/control/provision-policy.js";
+import { move } from "../../src/control/planning.js";
 import {
   address,
   initial as initialExperience,
@@ -959,6 +961,12 @@ it.each([
   "hungry",
   "move_to",
   "dig",
+  "via failed",
+  "via short",
+  "via missed",
+  "via gap",
+  "via locked",
+  "via direct",
   "first shortage",
   "empty relay",
   "torch supply",
@@ -975,7 +983,7 @@ it.each([
   "old departure",
 ] as const)(
   "gallery transfer bypasses the relay only when prepared to mine (%s)",
-  (mode) => {
+  async (mode) => {
     const { store, world, blocks, state, agent } = setup();
     const home = { x: 0, y: 80, z: 0 };
     const work = { ...home, y: 26 };
@@ -1114,6 +1122,16 @@ it.each([
           );
       }
     }
+    if (mode.startsWith("via")) {
+      s.experience.galleries = [];
+      blocks.set(key({ ...work, y: work.y - 1 }), "stone");
+      const direct = move(work, "", 0.45).op;
+      if (!direct) throw Error();
+      if (mode !== "via direct")
+        for (const t of [now - 2000, now - 1000])
+          recordWork(s, world, world.context(), direct, false, t);
+      if (mode === "via locked") s.locks.push("move_to");
+    }
     store.writeRoom(s);
     const pick = { name: "stone_pickaxe", count: 1, durability: 90, slot: 9 };
     const held = {
@@ -1132,13 +1150,14 @@ it.each([
         ].filter((item) => item.count > 0),
       },
     } as unknown as PlayerBodyObservation;
+    let position = start;
     const room = new ControlRoom(
       store,
       {
         ...world,
         context: () => ({
           ...world.context(),
-          position: start,
+          position,
           stock,
           food: mode === "hungry" || mode === "hungry after visit" ? 13 : 20,
         }),
@@ -1147,6 +1166,9 @@ it.each([
           if (y >= 25) return y === 25 ? "stone" : world.block(p);
           if (y === 15) return "stone";
           if (y >= 16 && y <= 18) {
+            if (mode === "via short" && x < 5) return "cobblestone";
+            if (mode === "via gap" && x === 7) return "water";
+            if (mode === "via short" && !z && x === 7) return "cave_air";
             if (mode === "cut off" && z === 3 && x === end.x) return "water";
             if (z === end.z && x === end.x + 1) return "stone";
             // Five steps west to the bend, then six south to the hidden face.
@@ -1165,6 +1187,60 @@ it.each([
       agent,
     );
     const next = room.provision(held, () => false);
+    if (mode.startsWith("via")) {
+      if (mode === "via locked" || mode === "via gap")
+        expect(next?.op?.kind).not.toBe("move_to");
+      else if (mode === "via direct") expect(next?.survey).toEqual(work);
+      else
+        expect(next).toMatchObject({
+          via: true,
+          survey: { x: mode === "via short" ? 5 : 0, y: 16, z: 0 },
+          op: { kind: "move_to", range: 0.45 },
+        });
+      if (mode === "via short" || mode === "via missed") {
+        if (!next?.survey) throw Error();
+        const goal = next.survey;
+        await room.supply(
+          next,
+          async () => {
+            // A transport acknowledgement alone must not unlock a retry.
+            if (mode === "via short") position = goal;
+            return held;
+          },
+          () => true,
+        );
+        const saved = roomSchema.parse(store.readRoom());
+        expect(saved.relay?.visits).toBe(1);
+        expect(
+          saved.workMisses?.find((m) => m.target === s.workMisses?.[0]?.target)
+            ?.count,
+        ).toBe(mode === "via short" ? 1 : 2);
+        if (mode === "via short") {
+          const there = {
+            ...held,
+            self: {
+              ...held.self,
+              position: { ...held.self.position, ...position },
+            },
+          };
+          const again = room.provision(there, () => false);
+          expect(again?.survey).toEqual(work);
+          if (!again) throw Error();
+          await room.supply(
+            again,
+            async () => null,
+            () => true,
+          );
+          expect(
+            roomSchema
+              .parse(store.readRoom())
+              .workMisses?.find((m) => m.target === s.workMisses?.[0]?.target)
+              ?.count,
+          ).toBe(2);
+        }
+      }
+      return;
+    }
     const direct = {
       kind: "move_to",
       position: { x: end.x + 0.5, y: end.y, z: end.z + 0.5 },

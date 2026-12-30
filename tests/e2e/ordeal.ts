@@ -438,12 +438,14 @@ export async function verifyOrdeal(
         return true;
       },
       gallery: () => galleryTrial(client, body, r, bot),
+      "relay-waypoint": () => galleryTransferTrial(client, body, r, bot, "via"),
       "gallery-transfer": () => galleryTransferTrial(client, body, r, bot),
       "gallery-reentry": () => galleryTransferTrial(client, body, r, bot, true),
       "gallery-empty-relay": () =>
         galleryTransferTrial(client, body, r, bot, "empty"),
       "gallery-retrace": () => galleryRetraceTrial(client, body, r, bot),
       "gallery-dead-end": () => galleryRetraceTrial(client, body, r, bot, true),
+      "relay-ledge": () => lowFaceTrial(client, body, r, bot, "ledge"),
       "low-face": () => lowFaceTrial(client, body, r, bot),
       "reserve-scan": () => lowFaceTrial(client, body, r, bot, true),
       "granite-bank": async () => {

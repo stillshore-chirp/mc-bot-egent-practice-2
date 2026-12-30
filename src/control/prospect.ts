@@ -38,6 +38,7 @@ export interface Walk extends Step {
   survey: Point;
   returning: boolean;
   via?: true;
+  relayWaypointFor?: Point;
   retrace?: true;
   surveyRetreat?: boolean;
   gallery?: true;
@@ -239,55 +240,71 @@ export function nearbyWorkface(
   reject: (p: Point) => boolean,
   now: number,
   home: Point,
+  allowLedge = false,
 ) {
   if (c.dimension !== e.dimension) return;
   const here = cell(c.position);
   const options: { p: Point; score: number }[] = [];
   const dry = (p: Point) => /^(air|cave_air|torch)$/u.test(w.block(p) ?? "");
-  surfaceRoutes(
-    w,
-    here,
-    reject,
-    12,
-    (p) => {
-      if (
-        Math.abs(p.y - here.y) > 2 ||
-        !canWorkAtDepth(home, p.y, true) ||
-        !dry(p) ||
-        !dry({ ...p, y: p.y + 1 }) ||
-        e.sites.some(
-          (s) =>
-            s.key === address("gallery", p) &&
-            (s.retry > now || now - s.at < 120000),
-        )
+  const inspect = (p: Point) => {
+    if (
+      Math.abs(p.y - here.y) > 2 ||
+      !canWorkAtDepth(home, p.y, true) ||
+      !dry(p) ||
+      !dry({ ...p, y: p.y + 1 }) ||
+      e.sites.some(
+        (s) =>
+          s.key === address("gallery", p) &&
+          (s.retry > now || now - s.at < 120000),
       )
-        return;
-      for (const [dx, dz] of [
-        [1, 0],
-        [0, 1],
-        [-1, 0],
-        [0, -1],
-      ] as const) {
-        const face = { x: p.x + dx, y: p.y + 1, z: p.z + dz };
-        if (
-          reject(face) ||
-          reject({ ...face, y: p.y }) ||
-          !/^(stone|andesite|granite|diorite|tuff|deepslate)$/u.test(
-            w.block(face) ?? "",
-          ) ||
-          !w.visibleFloor?.({ ...face, y: face.y + 1 }) ||
-          e.sites.some((s) => s.key === address("probe", face) && s.retry > now)
-        )
-          continue;
-        const cost = overlap(e, p, { origin: p, dx, dz });
-        options.push({
-          p,
-          score: cost * 10 + distance(here, p) + Math.abs(ironLevel - p.y) * 2,
-        });
-      }
-    },
-    galleryFloor,
-  )();
+    )
+      return;
+    for (const [dx, dz] of [
+      [1, 0],
+      [0, 1],
+      [-1, 0],
+      [0, -1],
+    ] as const) {
+      const face = { x: p.x + dx, y: p.y + 1, z: p.z + dz };
+      if (
+        reject(face) ||
+        reject({ ...face, y: p.y }) ||
+        !/^(stone|andesite|granite|diorite|tuff|deepslate)$/u.test(
+          w.block(face) ?? "",
+        ) ||
+        !w.visibleFloor?.({ ...face, y: face.y + 1 }) ||
+        e.sites.some((s) => s.key === address("probe", face) && s.retry > now)
+      )
+        continue;
+      const cost = overlap(e, p, { origin: p, dx, dz });
+      options.push({
+        p,
+        score: cost * 10 + distance(here, p) + Math.abs(ironLevel - p.y) * 2,
+      });
+    }
+  };
+  surfaceRoutes(w, here, reject, 12, inspect, galleryFloor)();
+  // A two-block drop is not a reversible stair. Only consider a short
+  // visible landing after the ordinary routes and the relay have failed.
+  if (allowLedge && !options.length) {
+    for (const [dx, dz] of [
+      [1, 0],
+      [0, 1],
+      [-1, 0],
+      [0, -1],
+    ] as const) {
+      const p = { x: here.x + 2 * dx, y: here.y - 2, z: here.z + 2 * dz };
+      const floor = { ...p, y: p.y - 1 };
+      if (!galleryFloor(w.block(floor) ?? "") || reject(floor)) continue;
+      const clear = [0, 1, 2, 3].every((h) =>
+        [1, 2].every((n) => {
+          const q = { x: here.x + n * dx, y: p.y + h, z: here.z + n * dz };
+          return !reject(q) && dry(q);
+        }),
+      );
+      if (clear && w.visibleFloor?.(p, true)) inspect(p);
+    }
+  }
   return options.sort((a, b) => a.score - b.score)[0]?.p;
 }
 
@@ -1085,7 +1102,7 @@ export class Prospect {
     reject: (p: Point) => boolean,
     available?: (step: Walk) => boolean,
     checks?: DecisionChecks,
-    purpose: "survey" | "smelt" = "smelt",
+    purpose: "survey" | "smelt" | "relay" = "smelt",
   ): Walk | undefined {
     if (reject(home)) return;
     const from = c.position;
@@ -1099,14 +1116,14 @@ export class Prospect {
     const primary = via
       ? leg(
           via,
-          purpose === "survey"
+          purpose !== "smelt"
             ? "資材探索の帰路・階段を上る"
             : "製錬の帰路・照明をたどって階段を上る",
           1.5,
         )
       : leg(
           home,
-          purpose === "survey"
+          purpose !== "smelt"
             ? "資材の探索を終え拠点に戻る"
             : "製錬の帰路・拠点への経路を探索",
           2.8,
@@ -1122,6 +1139,9 @@ export class Prospect {
     }
     // The stair may only come into view after crossing a level gallery.
     // A waypoint must make net progress even with the arrival tolerance.
+    // At a relay the last cell can expose a workface behind a corner.
+    // Spend the smaller arrival tolerance on shorter connected legs.
+    const relay = purpose === "relay";
     const left = distance(from, home);
     const candidates: Point[] = [];
     surfaceRoutes(
@@ -1132,7 +1152,7 @@ export class Prospect {
       (p) => {
         if (
           p.y >= Math.floor(from.y) &&
-          distance(p, home) <= left - 4 &&
+          distance(p, home) <= left - (relay ? 3 : 4) &&
           distance(p, primary.survey) >= 3 &&
           !w.block(p)?.endsWith("_door")
         )
@@ -1143,7 +1163,11 @@ export class Prospect {
     for (const p of candidates.sort(
       (a, b) => distance(a, home) - distance(b, home),
     )) {
-      const step = leg(p, "帰路の未到達区間を避けて坑道の中継点へ", 1);
+      const step = leg(
+        p,
+        "帰路の未到達区間を避けて坑道の中継点へ",
+        relay ? 0.45 : 1,
+      );
       if (available(step)) {
         checks?.add("帰路", "再試行待ちの間に開通済みの区間を進む");
         return step;
@@ -1942,7 +1966,7 @@ export function surfaceRoutes(
     const b = w.block(p);
     return (
       !!b &&
-      (/^(?:air|fire|soul_fire|sweet_berry_bush|wither_rose|short_grass|fern|torch|wall_torch|[a-z_]+_pressure_plate)$/u.test(
+      (/^(?:air|cave_air|fire|soul_fire|sweet_berry_bush|wither_rose|short_grass|fern|torch|wall_torch|[a-z_]+_pressure_plate)$/u.test(
         b,
       ) ||
         b.endsWith("_fence_gate") ||

@@ -3129,6 +3129,35 @@ function lowWorkface(base: number, y: number) {
   return { home, stand, c, e, w, face };
 }
 
+it("considers a visible two-block drop only on a stalled relay route", () => {
+  const { home, c, e, w, stand } = lowWorkface(80, 14);
+  c.position = { x: -1, y: 16, z: 0 };
+  const world = {
+    ...w,
+    block: (p: typeof stand) => (p.x === 0 && p.y === 14 ? "air" : w.block(p)),
+  };
+  const find = (enabled: boolean, deny = false, visible = true, wet = false) =>
+    nearbyWorkface(
+      {
+        ...world,
+        block: (p) =>
+          wet && p.x === 0 && p.y === 14 ? "water" : world.block(p),
+        visibleFloor: (_, top) => !top || visible,
+      },
+      c,
+      e,
+      (p) => deny && p.x === 0,
+      20,
+      home,
+      enabled,
+    );
+  expect(find(false)).toBeUndefined();
+  expect(find(true)).toEqual(stand);
+  expect(find(true, true)).toBeUndefined();
+  expect(find(true, false, false)).toBeUndefined();
+  expect(find(true, false, true, true)).toBeUndefined();
+});
+
 it.each([
   [80, 15, true],
   [80, 10, true],

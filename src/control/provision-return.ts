@@ -492,7 +492,27 @@ export function prospectSearch(
         returning: false,
       };
       if (eligible(stay)) return stay;
-      return;
+      // The homeward leg was redirected to the relay, so look for
+      // connected intermediate steps toward that same destination.
+      if (
+        !stay.op ||
+        !workRetry(s, w, c, stay.op, context.now) ||
+        context.v.self.inWater ||
+        context.threatened ||
+        context.indoors ||
+        s.locks.includes("move_to")
+      )
+        return;
+      const via = prospecting.returnLeg(
+        w,
+        c,
+        front.work,
+        (p) => restricted(p) || reservedSite(s, c.dimension, p),
+        eligible,
+        checks,
+        "relay",
+      );
+      return via?.via ? { ...via, relayWaypointFor: front.work } : undefined;
     }
     if (
       !shelter ||
