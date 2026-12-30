@@ -1017,6 +1017,42 @@ it("rechecks the last approach after reconnect and refuses a newly flooded cross
   expect(rememberedEntry(w, home, home, () => false, saved)).toBeUndefined();
 });
 
+it("keeps both timber shuttles suppressed until their own expiry or log pickup", () => {
+  const e = initial("overworld", 0);
+  for (const [i, x] of [1, 2, 1, 2, 3, 4, 3, 4].entries()) {
+    record(
+      e,
+      String(i),
+      "timber/" + String(x) + "/16/1",
+      "move_to",
+      b,
+      b,
+      true,
+      i * 4000,
+      i * 4000 + 1000,
+    );
+  }
+  const saved = experience.parse(e);
+  expect(saved.supply?.hold).toBe("timber/3/16/1");
+  expect(saved.supply?.previous).toContainEqual({
+    key: "timber/1/16/1",
+    until: 133000,
+  });
+  const gained = { ...b, logs: 1 };
+  record(
+    saved,
+    "picked",
+    "pickup/4/16/1",
+    "collect_item",
+    b,
+    gained,
+    true,
+    31000,
+    32000,
+  );
+  expect(saved.supply).toBeUndefined();
+});
+
 it("interrupts repeated supply shuttles but not productive deliveries, gaps or missed arrivals", () => {
   for (const mode of ["shuttle", "delivery", "gap", "failed"]) {
     const e = initial("overworld", 0);

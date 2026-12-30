@@ -355,12 +355,21 @@ export async function localTimberTrial(
   body: PlayerBody,
   r: LocalRcon,
   bot: string,
-  mode: "pending" | "early" | "miss" | "split" | "standard" | "relay" | "yard",
+  mode:
+    | "pending"
+    | "early"
+    | "miss"
+    | "split"
+    | "standard"
+    | "relay"
+    | "circuit"
+    | "yard",
 ) {
   const pending = mode === "pending",
     early = mode === "early",
     miss = mode === "miss",
-    relay = mode === "relay",
+    circuit = mode === "circuit",
+    relay = mode === "relay" || circuit,
     yard = mode === "yard",
     splitFloor = mode === "split";
   const store = CompanionStore.open(":memory:");
@@ -475,13 +484,25 @@ export async function localTimberTrial(
         throw new SmokeError("WORLD_FIXTURE_FAILED");
       const reading = observe(c, await body.observe());
       const outbound = address("timber", route.op.position);
-      for (let i = 0; i < 4; i++) {
-        const reached = i % 2 === 0;
-        const at = now - 20000 + i * 5000;
+      // The second shuttle goes through another pair of stops before
+      // the route finder proposes the original outbound leg again.
+      const stops = [
+        outbound,
+        "timber/-27/208/-17",
+        "timber/-25/208/-22",
+        "timber/-27/208/-19",
+      ];
+      for (let i = 0; i < (circuit ? 8 : 4); i++) {
+        const reached = circuit || i % 2 === 0;
+        const at = now - 20000 + i * (circuit ? 2400 : 5000);
         record(
           experience,
           randomUUID(),
-          reached ? outbound : "timber-relay/-26/154/-20",
+          circuit
+            ? (stops[(i < 4 ? 0 : 2) + (i % 2)] ?? "")
+            : reached
+              ? outbound
+              : "timber-relay/-26/154/-20",
           "move_to",
           reading,
           reached ? reading : undefined,
