@@ -214,6 +214,8 @@ export const cases = [
   "field-blast",
   "field-margin",
   "field-unripe",
+  "field-unripe-reserve",
+  "field-empty-reserve",
   "field-view",
   "field-contact",
   "field-detour",

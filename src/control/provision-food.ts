@@ -169,6 +169,23 @@ export function storedMeal(
   }
 }
 
+// A remembered portion only justifies a trip. The window observation
+// replaces that memory, even if the box has since been emptied.
+export function fieldReserve(
+  { c, v, stores, w, eligible, risk }: SupplyContext,
+  allowDistant: boolean,
+) {
+  if (!canReceive(v.self.inventory, "rotten_flesh")) return;
+  const meal = stores.fetch(c, ["rotten_flesh"], 1);
+  if (
+    eligible(meal) &&
+    (allowDistant || range(c.position, meal.storage.position) <= 24) &&
+    !risk(meal.storage.position) &&
+    w.safeApproach?.(meal.storage.position, "supply") === true
+  )
+    return meal;
+}
+
 export function nearbyFood(
   { threatened, front, s, c, risk, v, eligible, choose }: SupplyContext,
   {

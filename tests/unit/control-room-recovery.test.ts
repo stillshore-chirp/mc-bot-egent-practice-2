@@ -550,6 +550,122 @@ it.each([
   },
 );
 
+it.each([
+  "near",
+  "ordinary",
+  "bake",
+  "remote",
+  "empty",
+  "danger",
+  "closed",
+  "locked",
+  "blocked",
+  "stable",
+  "no relay",
+])("checks accessible stores before waiting at immature wheat (%s)", (mode) => {
+  const { store, world, blocks, agent, state } = setup();
+  const s = state();
+  const crop = { ...origin, z: 2 };
+  const anchor = { ...crop, y: crop.y - 1 };
+  const box = { ...origin, x: mode === "remote" ? 30 : 10 };
+  const work = { ...origin, y: 34 };
+  const chest = { ...work, z: -1 };
+  s.landmarks = { home: { ...origin, y: 96 } };
+  if (mode !== "no relay")
+    s.relay = {
+      dimension: "overworld",
+      work,
+      entry: { ...work, x: -1 },
+      chest,
+      crafting_table: { ...work, z: 1 },
+      placed: ["chest", "crafting_table"],
+      visits: 1,
+    };
+  s.garden = {
+    dimension: "overworld",
+    anchor,
+    plots: [0, 1, 2, 3].map((z) => ({ ...anchor, z })),
+  };
+  s.storageMemory = [
+    {
+      position: box,
+      dimension: "overworld",
+      stock:
+        mode === "empty"
+          ? {}
+          : { rotten_flesh: 6, ...(mode === "ordinary" ? { bread: 1 } : {}) },
+      space: {},
+      at: Date.now() - 7200000,
+    },
+  ];
+  if (mode === "locked") s.locks = ["use"];
+  if (mode === "closed") s.locks = ["open_window"];
+  store.writeRoom(s);
+  for (const p of [chest, box]) blocks.set(key(p), "chest");
+  blocks.set(key(target), "crafting_table");
+  blocks.set(key(anchor), "farmland");
+  blocks.set(key(crop), "wheat");
+  const survey = new Survey(
+    () => ({ registry: minecraftData("1.21.11") }) as unknown as Bot,
+    "test",
+  );
+  const room = new ControlRoom(
+    store,
+    {
+      ...world,
+      baseChests: () => [box],
+      safeApproach: () => mode !== "blocked",
+      foodCrops: () => [crop],
+      cropAge: () => 3,
+      context: () => ({
+        ...world.context(),
+        position: origin,
+        health: mode === "stable" ? 18 : 3,
+        food: 0,
+        stock: { wheat: mode === "bake" ? 3 : 2, wheat_seeds: 6 },
+      }),
+      recipe: survey.recipe.bind(survey),
+    },
+    agent,
+  );
+  const action = room.provision(
+    {
+      ...view,
+      perception: {
+        ...view.perception,
+        blocks: [],
+        entities: [],
+        ...(mode === "danger"
+          ? {
+              nearbyHostiles: {
+                entities: [
+                  {
+                    name: "zombie",
+                    distance: 4,
+                    health: 20,
+                    position: { ...origin, z: 4, dimension: "overworld" },
+                  },
+                ],
+              },
+            }
+          : {}),
+      },
+    } as unknown as PlayerBodyObservation,
+    () => false,
+    "selection",
+  );
+  if (mode === "near" || mode === "no relay")
+    expect(action).toMatchObject({
+      op: { kind: "move_to" },
+      storage: { position: box },
+      take: { item: "rotten_flesh", count: 1 },
+    });
+  else if (mode === "ordinary") expect(action?.take?.item).toBe("bread");
+  else if (mode === "bake")
+    expect(action?.op).toMatchObject({ kind: "craft", item: "bread" });
+  else expect(action?.take?.item).not.toBe("rotten_flesh");
+});
+
 it("prefers recovery to more starter tools after a severe hit", () => {
   const { store, world, agent, blocks } = setup();
   const reg = minecraftData("1.21.11");

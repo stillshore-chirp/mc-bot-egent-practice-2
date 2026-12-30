@@ -126,6 +126,7 @@ import {
   mealReturnTrial,
   gardenRecoveryTrial,
   fieldMealTrial,
+  fieldReserveTrial,
   fieldDropTrial,
   fieldBlastTrial,
   fieldClimbTrial,
@@ -736,6 +737,14 @@ export async function verifyOrdeal(
       "field-margin": () =>
         withFixedGround(r, () =>
           fieldClimbTrial(client, body, r, bot, owner, create, "margin"),
+        ),
+      "field-unripe-reserve": () =>
+        withFixedGround(r, () =>
+          fieldReserveTrial(client, body, r, bot, owner, create, false),
+        ),
+      "field-empty-reserve": () =>
+        withFixedGround(r, () =>
+          fieldReserveTrial(client, body, r, bot, owner, create, true),
         ),
       "field-unripe": () =>
         withFixedGround(r, () =>

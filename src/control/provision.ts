@@ -12,6 +12,7 @@ import {
   wheatSearch,
   berrySearch,
   storedMeal,
+  fieldReserve,
   nearbyFood,
   recoveryCrops,
   firstFieldSearch,
@@ -4143,17 +4144,10 @@ export class Provisioner {
       }
       if (
         !c.stock.rotten_flesh &&
-        (lostField || (recoveryField && c.food === 0)) &&
-        canReceive(v.self.inventory, "rotten_flesh")
+        (lostField || (recoveryField && c.food === 0))
       ) {
-        const meal = stores.fetch(c, ["rotten_flesh"], 1);
-        if (
-          eligible(meal) &&
-          ((blockedField && lostField) ||
-            range(c.position, meal.storage.position) <= 24) &&
-          !risk(meal.storage.position) &&
-          w.safeApproach?.(meal.storage.position, "supply") === true
-        )
+        const meal = fieldReserve(context, !!(blockedField && lostField));
+        if (meal)
           return choose(
             meal,
             "食料の補充",
@@ -4239,27 +4233,41 @@ export class Provisioner {
       !food.some((item) => c.stock[item]) &&
       !s.replant &&
       !s.smelting;
-    if (
+    const returnToRelay =
       (checkedField || retryField) &&
       ((needMeal && forage) || awaitingHarvest) &&
       front &&
       c.position.y > front.work.y + 5 &&
       !breakingOff &&
-      !threatened
-    ) {
-      const returnMeal =
-        storedMeal(context, "ordinary", "return") ??
-        (canTakeReserve ? storedMeal(context, "reserve", "return") : undefined);
-      if (returnMeal)
+      !threatened;
+    const waitAtField = awaitingHarvest && tendForMeal && !v.self.inWater;
+    const ordinary = returnToRelay && storedMeal(context, "ordinary", "return");
+    if (ordinary)
+      return choose(
+        ordinary,
+        "食料の補充",
+        "収穫できなかったため前線の食料を使う",
+      );
+    if (waitAtField && (returnToRelay || (canTakeReserve && forage))) {
+      const nearby = drop(food, true);
+      if (workEligible(nearby))
+        return choose(nearby, "食料の補充", "畑の近くの食料を回収");
+      if (canTakeReserve && !s.locks.includes("open_window")) {
+        const meal = fieldReserve(context, false);
+        if (meal)
+          return choose(meal, "食料の補充", "収穫を待つ前に近くの非常食を確保");
+      }
+    }
+    if (returnToRelay) {
+      const reserve =
+        canTakeReserve && storedMeal(context, "reserve", "return");
+      if (reserve)
         return choose(
-          returnMeal,
+          reserve,
           "食料の補充",
           "収穫できなかったため前線の食料を使う",
         );
-      if (awaitingHarvest && tendForMeal && !v.self.inWater) {
-        const nearby = drop(food, true);
-        if (workEligible(nearby))
-          return choose(nearby, "食料の補充", "畑の近くの食料を回収");
+      if (waitAtField) {
         const plot =
           (!weakened && !stranded ? grow(true) : undefined) ??
           (upkeep && !growing.length
