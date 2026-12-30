@@ -67,7 +67,8 @@ function workshopGate(
   const allowed = (p: Point) =>
     !offLimits(p, zones) && !offLimits(offset(p), zones);
   const here = cell(c.position);
-  const equipment = /^(?:chest|barrel|furnace|blast_furnace|crafting_table)$/u;
+  const equipment =
+    /^(?:chest|barrel|furnace|blast_furnace|crafting_table|[a-z_]+_bed)$/u;
   // A return can start well beyond the workshop. Require loaded equipment
   // and a complete walkable entry, irrespective of the trip distance.
   const inward =

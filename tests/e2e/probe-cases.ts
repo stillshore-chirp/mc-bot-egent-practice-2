@@ -97,6 +97,7 @@ export const cases = [
   "interrupted-exit",
   "reserve-exit",
   "fuel-exit",
+  "night-timber",
   "timber-exit",
   "relay-departure",
   "survey-door",

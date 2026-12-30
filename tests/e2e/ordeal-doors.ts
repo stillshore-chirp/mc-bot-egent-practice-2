@@ -328,12 +328,14 @@ export async function resumeOutsideTrial(
     | "interrupted"
     | "relay"
     | "reserve"
+    | "night-timber"
     | "timber"
     | "fuel" = "pause",
 ) {
   const mine = mode !== "pause";
   const fuel = mode === "fuel";
-  const timber = mode === "timber" || fuel;
+  const night = mode === "night-timber";
+  const timber = mode === "timber" || night || fuel;
   const reserve = mode === "reserve";
   const relay = mode === "relay" || timber || reserve;
   const interrupted = mode === "interrupted";
@@ -397,7 +399,8 @@ export async function resumeOutsideTrial(
       prospect: mine
         ? Array.from({ length: 12 }, (_, i) => ({ x: 21 + i, y: 208, z: -8 }))
         : [],
-      landmarks: reserve ? { home, bed: { x: -2, y: 208, z: 5 } } : { home },
+      landmarks:
+        reserve || night ? { home, bed: { x: -2, y: 208, z: 5 } } : { home },
       storageMemory: relay ? [memory(home), memory(chest)] : [memory(home)],
       ...(relay
         ? {
@@ -444,7 +447,7 @@ export async function resumeOutsideTrial(
       "tp " + bot + (reserve ? " 0.5 208 1.5 180 0" : " 0.5 208 -6.5 0 0"),
       "clear " + bot,
       ...[
-        ...(mode === "timber" ? [] : ["iron_pickaxe"]),
+        ...(mode === "timber" || night ? [] : ["iron_pickaxe"]),
         "iron_sword",
         "iron_shovel",
         "iron_axe",
@@ -498,6 +501,16 @@ export async function resumeOutsideTrial(
         ])
           await r.command(cmd);
       }
+      if (night) {
+        await r.command(
+          "setblock -2 208 6 red_bed[facing=north,part=foot] strict",
+        );
+        await r.command(
+          "setblock -2 208 5 red_bed[facing=north,part=head] strict",
+        );
+        await r.command("gamerule minecraft:advance_time true");
+        await r.command("time set 14000");
+      }
       if (timber) {
         // The tree is reachable from the west side of the landing. Keep
         // the lit descent open so that it remains an alternative route.
@@ -537,7 +550,9 @@ export async function resumeOutsideTrial(
           await r.command(cmd);
       }
       if (!reserve)
-        await r.command(`tp ${bot} 0.5 208 ${relay ? 1.5 : 3.5} 180 0`);
+        await r.command(
+          `tp ${bot} 0.5 208 ${night ? -0.5 : relay ? 1.5 : 3.5} 180 0`,
+        );
       if (!timber)
         await r.command(
           "item replace entity " + bot + " weapon.mainhand with iron_pickaxe",
@@ -687,7 +702,8 @@ export async function resumeOutsideTrial(
         );
         if (
           (await readScore(r, "#relay", "fixture")) !== 1 ||
-          key(cell(await readServerPosition(r, bot))) !== "0,208,1" ||
+          key(cell(await readServerPosition(r, bot))) !==
+            (night ? "0,208,-1" : "0,208,1") ||
           c.health !== 20 ||
           c.food !== 20 ||
           (timber
@@ -745,8 +761,80 @@ export async function resumeOutsideTrial(
         } else if (fuel) checkpoint("fuel-exit-ready");
         else checkpoint(timber ? "timber-exit-ready" : "relay-departure-ready");
       }
+      if (night) {
+        const start = client.survey.context();
+        if (
+          start.tick < 12541 ||
+          !client.survey
+            .beds()
+            .some((b) => key(b.head) === "-2,208,5" && !b.occupied)
+        )
+          throw new SmokeError("WORLD_FIXTURE_FAILED");
+        const enter = await next();
+        checkpoint(
+          `night-timber-start-${start.tick}-${enter?.workshopDoor?.cross ? "enter" : (enter?.op?.kind ?? "idle")}`,
+        );
+        if (!enter?.workshopDoor?.cross) return false;
+        await walk(enter);
+        await delay(500);
+        if (key(cell(await readServerPosition(r, bot))) !== "0,208,1")
+          return false;
+        const approach = await next();
+        if (
+          approach?.op?.kind !== "move_to" ||
+          !("bed" in approach) ||
+          key(approach.bed) !== "-2,208,5"
+        )
+          return false;
+        await walk(approach);
+        await delay(500);
+        const rest = await next();
+        if (rest?.op?.kind !== "sleep" || key(rest.op.position) !== "-2,208,5")
+          return false;
+        await room.supply(
+          rest,
+          async (op) => {
+            if (op.kind !== "sleep") return null;
+            const p = op.position;
+            await body.execute({
+              kind: "look",
+              target: { x: p.x + 0.5, y: p.y + 0.5, z: p.z + 0.5 },
+            });
+            return (await body.execute(op)).status === "successful"
+              ? body.observe()
+              : null;
+          },
+          () => true,
+        );
+        await r.command(
+          "execute store success score #rest fixture run execute if block -2 208 5 red_bed[occupied=true]",
+        );
+        if (
+          (await readScore(r, "#rest", "fixture")) !== 1 ||
+          !(await body.observe()).self.sleeping ||
+          roomSchema.parse(store.readRoom()).rested !== start.day
+        )
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
+        checkpoint("night-timber-asleep");
+        for (
+          let i = 0;
+          i < 16 &&
+          (client.survey.context().tick >= 12541 ||
+            (await body.observe()).self.sleeping);
+          i++
+        )
+          await delay(500);
+        const morning = client.survey.context();
+        checkpoint("night-timber-morning-" + String(morning.tick));
+        if (
+          morning.day <= start.day ||
+          morning.tick >= 12541 ||
+          (await body.observe()).self.sleeping
+        )
+          return false;
+      }
       const before = visits().length;
-      for (const cross of relay ? [true] : [false, true]) {
+      for (const cross of relay && !night ? [true] : [false, true]) {
         const step = await next();
         checkpoint(
           "mine-exit-" +
@@ -1130,6 +1218,10 @@ export async function resumeOutsideTrial(
     store.close();
     await r.command("clear " + bot);
     await r.command("tp " + bot + " 0.5 70 0.5");
+    if (night) {
+      await r.command("gamerule minecraft:advance_time false");
+      await r.command("time set 3000");
+    }
     if (reserve) await r.command("fill 5 151 -21 49 191 -17 air");
     if (timber)
       await r.command("kill @e[type=item,x=-12,y=207,z=-12,dx=10,dy=5,dz=10]");
