@@ -203,12 +203,14 @@ export async function fieldClimbTrial(
     | "replacement"
     | "washout"
     | "deficit"
+    | "supplied"
     | "lost"
     | "trampled" = "ripe",
 ) {
   const margin = stage === "margin",
     starving = stage === "starving",
-    lost = stage === "lost",
+    supplied = stage === "supplied",
+    lost = stage === "lost" || supplied,
     trampled = stage === "trampled" || lost,
     replacement = stage === "replacement",
     deficit = replacement || stage === "deficit" || trampled,
@@ -224,6 +226,8 @@ export async function fieldClimbTrial(
     work = { x: 6, y: 176, z: -16 };
   // The first turn crosses the 56-block surface retreat boundary.
   const home = { x: 34, y: 230, z: -13 };
+  const chest = { ...work, z: -15 },
+    upper = { ...chest, y: 177 };
   store.writeRoom(
     roomSchema.parse({
       landmarks: { home },
@@ -231,11 +235,25 @@ export async function fieldClimbTrial(
         dimension,
         work,
         entry: { ...work, x: 5 },
-        chest: { ...work, z: -15 },
+        chest,
         crafting_table: { ...work, z: -17 },
         placed: ["chest", "crafting_table"],
         visits: 1,
       },
+      ...(supplied
+        ? {
+            extraChests: [{ dimension, anchor: chest, position: upper }],
+            storageMemory: [
+              {
+                dimension,
+                position: upper,
+                stock: { wheat_seeds: 10 },
+                space: {},
+                at: Date.now(),
+              },
+            ],
+          }
+        : {}),
       ...(replacement
         ? {
             expedition: {
@@ -288,6 +306,12 @@ export async function fieldClimbTrial(
       "fill -12 174 -18 20 212 -9 air",
       "fill 6 175 -17 7 175 -15 granite",
       "setblock 6 176 -15 chest",
+      ...(supplied
+        ? [
+            "setblock 6 177 -15 chest",
+            "item replace block 6 177 -15 container.0 with wheat_seeds 10",
+          ]
+        : []),
       "setblock 6 176 -17 crafting_table",
       ...Array.from(
         { length: 16 },
@@ -350,7 +374,7 @@ export async function fieldClimbTrial(
       "clear " + bot,
       "tp " +
         bot +
-        (deficit
+        (deficit && !supplied
           ? " 16.5 208 -13.5 -90 0"
           : screened
             ? " 18.31 208 -10.5 180 0"
@@ -363,7 +387,7 @@ export async function fieldClimbTrial(
           : stage === "unripe"
             ? "rotten_flesh 4"
             : "wheat 2",
-        "wheat_seeds 4",
+        ...(supplied ? [] : ["wheat_seeds 4"]),
         "torch 8",
         "stone_pickaxe",
       ].map((i) => "give " + bot + " " + i),
@@ -378,7 +402,9 @@ export async function fieldClimbTrial(
       await r.command(cmd);
     await delay(starving ? 5250 : 2250);
     if (!margin && !replacement)
-      await r.command("damage " + bot + " 7 minecraft:generic");
+      await r.command(
+        "damage " + bot + (supplied ? " 10" : " 7") + " minecraft:generic",
+      );
     await delay(600);
     const start = w.context();
     const sight = await body.observe();
@@ -394,7 +420,10 @@ export async function fieldClimbTrial(
     if (
       ((stage === "flooded" || replacement || lost) &&
         w.block({ ...anchor, z: -14 }) !== "water") ||
-      start.health !== (margin || replacement ? 20 : 13) ||
+      (supplied &&
+        ((start.stock.wheat_seeds ?? 0) !== 0 ||
+          start.position.y !== work.y)) ||
+      start.health !== (supplied ? 10 : margin || replacement ? 20 : 13) ||
       start.food !== (starving ? 0 : margin || replacement ? 14 : 16) ||
       (margin && sight.self.foodSaturation !== 0) ||
       (start.stock.wheat ?? 0) !== (deficit || stage === "unripe" ? 0 : 2) ||
@@ -437,7 +466,11 @@ export async function fieldClimbTrial(
         key(first.op.position) !== key(crop))
     )
       return false;
-    if (deficit && first?.op?.kind !== "equip" && first?.op?.kind !== "use")
+    if (
+      supplied
+        ? first?.op?.kind !== "open_window"
+        : deficit && first?.op?.kind !== "equip" && first?.op?.kind !== "use"
+    )
       return false;
     const from = new Date().toISOString();
     await runtime.start();
@@ -445,10 +478,11 @@ export async function fieldClimbTrial(
     let last = 0,
       reached = 0,
       ripened = false,
-      high = deficit || margin || washout ? 208 : work.y,
+      loaded = false,
+      high = (deficit && !supplied) || margin || washout ? 208 : work.y,
       harvested = false,
       crafted = false;
-    for (let i = 0; i < 160; i++) {
+    for (let i = 0; i < (supplied ? 240 : 160); i++) {
       await delay(250);
       if (
         delayed &&
@@ -500,7 +534,37 @@ export async function fieldClimbTrial(
         )
           return false;
         if (a.status !== "successful") continue;
+        if (
+          supplied &&
+          op.kind === "window_transfer" &&
+          op.item === "wheat_seeds"
+        ) {
+          if (
+            loaded ||
+            op.direction !== "window_to_inventory" ||
+            op.count !== 4 ||
+            y !== work.y
+          )
+            return false;
+          await r.command(
+            'execute store result score #left fixture run data get block 6 177 -15 Items[{id:"minecraft:wheat_seeds"}].count',
+          );
+          if (
+            (await readScore(r, "#left", "fixture")) !== 6 ||
+            (await readInventoryCount(
+              r,
+              bot,
+              "wheat_seeds",
+              "#seeds",
+              "fixture",
+            )) !== 4
+          )
+            return false;
+          checkpoint("field-supplied-four");
+          loaded = true;
+        }
         if (op.kind === "move_to") {
+          if (supplied && !loaded) return false;
           if (y < high - 2) return false;
           high = Math.max(high, y);
         }
@@ -525,6 +589,24 @@ export async function fieldClimbTrial(
                 (replacement ? " if block 16 208 -14 wheat[age=0]" : ""),
             );
             if ((await readScore(r, "#sown", "fixture")) !== 1) return false;
+            // Leave the new crop unripe across an idle decision. Immediate
+            // growth masks an unrelated exploration trip when injured.
+            if (supplied) {
+              const sown = new Date().toISOString();
+              let waited = false;
+              for (let tick = 0; tick < 22; tick++) {
+                await delay(250);
+                if (room.awaitingHarvest) waited = true;
+              }
+              const during = store.readOutcomeHistory({
+                from: sown,
+                to: new Date().toISOString(),
+                limit: 80,
+              }).records;
+              if (!waited || during.some((e) => e.operation.kind === "move_to"))
+                return false;
+              checkpoint("field-waited");
+            }
             await r.command("fill 15 208 -13 17 208 -13 wheat[age=7]");
             checkpoint("field-three-crops");
             ripened = true;

@@ -3970,6 +3970,9 @@ export class Provisioner {
     // A freshly eaten meal can cover that cost through saturation.
     const longReturn = front && range(c.position, front.work) > 24;
     const travelReserve = c.food + (v.self.foodSaturation ?? 0);
+    // With no way to regenerate, allow a first meal at the field.
+    // Waiting for visible crops must also suppress idle exploration.
+    const tendForMeal = (!weakened && !stranded) || (needMeal && forage);
     const awaitingHarvest =
       fieldRouteAction === "immature" &&
       field &&
@@ -3994,12 +3997,12 @@ export class Provisioner {
           "食料の補充",
           "収穫できなかったため前線の食料を使う",
         );
-      if (awaitingHarvest && !weakened && !stranded && !v.self.inWater) {
+      if (awaitingHarvest && tendForMeal && !v.self.inWater) {
         const nearby = drop(food, true);
         if (workEligible(nearby))
           return choose(nearby, "食料の補充", "畑の近くの食料を回収");
         const plot =
-          grow(true) ??
+          (!weakened && !stranded ? grow(true) : undefined) ??
           (upkeep && !growing.length
             ? this.garden.recover(s, w, c, v, free, restricted, eligible)
             : undefined);
@@ -4019,8 +4022,7 @@ export class Provisioner {
       !s.smelting &&
       !breakingOff &&
       !threatened &&
-      !weakened &&
-      !stranded &&
+      tendForMeal &&
       !food.some((item) => c.stock[item]) &&
       (free.wheat ?? 0) < 3
     ) {

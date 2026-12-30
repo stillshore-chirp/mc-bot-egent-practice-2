@@ -2,7 +2,7 @@ import { recoveryHealth } from "../minecraft/food.js";
 import { canReceive } from "../minecraft/pickup-space.js";
 import type { BodyItemStack } from "../minecraft/player-body-observation.js";
 import { key, type Point } from "../minecraft/survey.js";
-import { sowFromBank, type Garden } from "./garden.js";
+import { hoes, sowFromBank, type Garden } from "./garden.js";
 import { offset, reservedSite } from "./homestead.js";
 import { type RoomState } from "./model.js";
 import {
@@ -207,21 +207,51 @@ export function nearbyFood(
   }
 }
 
-export function recoveryCrops(
+// Pack for the first loaf (three plants and one spare) only when a
+// food trip is already due. A stale memory never justifies a seed trip.
+function departureSeeds(
   {
+    s,
+    w,
+    c,
+    v,
+    stores,
     front,
     threatened,
-    s,
-    c,
-    w,
-    choose,
-    eligible,
-    zones,
     restricted,
-    risk,
-    now,
-    stores,
+    eligible,
   }: SupplyContext,
+  bag: Context["stock"],
+) {
+  const held = bag.wheat_seeds ?? 0;
+  const count = 4 - (bag.wheat ?? 0) - held;
+  const item = "wheat_seeds";
+  if (
+    !front ||
+    threatened ||
+    count <= 0 ||
+    s.replant ||
+    s.locks.includes("open_window") ||
+    s.locks.includes("use") ||
+    !hoes.some((h) => bag[h]) ||
+    !canReceive(v.self.inventory, item, count)
+  )
+    return;
+  const local = stores.fetch(c, [item], count);
+  const camp =
+    !restricted(front.chest) && w.block(front.chest) === "chest"
+      ? stores.takeAtCamp(s, w, c, front.chest, item, count)
+      : undefined;
+  for (const trip of [local, camp]) {
+    if (trip?.op?.kind !== "open_window" || !eligible(trip)) continue;
+    const stock =
+      stores.cacheAt(trip.storage.position, c.dimension)?.[item] ?? 0;
+    if (stock + held >= 2) return trip;
+  }
+}
+
+export function recoveryCrops(
+  context: SupplyContext,
   {
     recoveryField,
     mealInReach,
@@ -252,6 +282,20 @@ export function recoveryCrops(
     fieldCheck: number;
   },
 ): Action | undefined {
+  const {
+    front,
+    threatened,
+    s,
+    c,
+    w,
+    choose,
+    eligible,
+    zones,
+    restricted,
+    risk,
+    now,
+    stores,
+  } = context;
   if (
     (recoveryField || (needMeal && !front && !threatened)) &&
     !breakingOff &&
@@ -334,8 +378,11 @@ export function recoveryCrops(
           ...move(plant, "地下から食料のある畑へ戻る", 2),
           visitField: true,
         };
-        if (!restricted(plant) && eligible(visit))
+        if (!restricted(plant) && eligible(visit)) {
+          const seed = departureSeeds(context, bag);
+          if (seed) return choose(seed, "食料の補充", "出発前に畑の種を補充");
           return choose(visit, "食料の補充", "畑へ復帰");
+        }
       }
     }
   }
@@ -604,20 +651,7 @@ function fieldClimb(
 }
 
 export function fieldRoute(
-  {
-    v,
-    threatened,
-    s,
-    eligible,
-    choose,
-    w,
-    restricted,
-    zones,
-    checks,
-    now,
-    front,
-    c,
-  }: SupplyContext,
+  context: SupplyContext,
   {
     packedForFood,
     seedDemand,
@@ -656,6 +690,20 @@ export function fieldRoute(
     fieldCheck: number;
   },
 ): Action | "immature" | undefined {
+  const {
+    v,
+    threatened,
+    s,
+    eligible,
+    choose,
+    w,
+    restricted,
+    zones,
+    checks,
+    now,
+    front,
+    c,
+  } = context;
   if (
     (!packedForFood || seedDemand || recoverSeed) &&
     (hungry || provisionMeals || seedDemand || recoverSeed) &&
@@ -829,12 +877,11 @@ export function fieldRoute(
           ...move(dest, "栽培した畑へ戻って生育を確認", 2),
           visitField: !leg,
         };
-        if (eligible(visit))
-          return choose(
-            { ...visit, visitField: !leg },
-            "食料の補充",
-            "畑の確認",
-          );
+        if (eligible(visit)) {
+          const seed = forage && departureSeeds(context, free);
+          if (seed) return choose(seed, "食料の補充", "出発前に畑の種を補充");
+          return choose(visit, "食料の補充", "畑の確認");
+        }
       }
     }
   }
