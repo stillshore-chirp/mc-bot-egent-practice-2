@@ -170,6 +170,7 @@ import {
   recentlyContestedWork,
   nearLoss,
   failedRecoveryPickup,
+  noteWetMiss,
   recoveryView,
 } from "./recovery.js";
 import { key, type Point } from "../minecraft/survey.js";
@@ -5544,8 +5545,24 @@ export class Provisioner {
       delete s.seedPlot;
     }
     if ("loss" in a && !ok) {
-      if (op.kind === "collect_item" && a.pickupAt)
-        failedRecoveryPickup(a.loss, w.context(), a.pickupAt, op.entityId);
+      if (op.kind === "collect_item" && a.pickupAt) {
+        const end = w.context();
+        failedRecoveryPickup(a.loss, end, a.pickupAt, op.entityId);
+        if (
+          end.dimension === before.dimension &&
+          end.health > 0 &&
+          a.pickupName &&
+          (end.stock[a.pickupName] ?? 0) <= (before.stock[a.pickupName] ?? 0)
+        )
+          noteWetMiss(
+            s,
+            w,
+            end.dimension,
+            before.position,
+            end.position,
+            a.pickupAt,
+          );
+      }
       const closer =
         op.kind === "move_to" &&
         range(w.context().position, a.loss.site) + 2 <

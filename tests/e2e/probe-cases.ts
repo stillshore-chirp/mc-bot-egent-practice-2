@@ -169,6 +169,7 @@ export const cases = [
   "recover-bone-meal",
   "recover-work",
   "recover-pickup",
+  "wet-loss",
   "recover-timber",
   "recover-second",
   "packed",

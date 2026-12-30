@@ -5199,6 +5199,30 @@ export class CompanionRuntime {
       try {
         updated = this.#store.recordOutcome(outcome, result);
         this.#notePickupRisk(outcome);
+        if (
+          operation.kind === "collect_item" &&
+          this.#room &&
+          result.sameLife &&
+          !result.recoveryRequired &&
+          (result.status === "failed" || result.status === "unverified") &&
+          result.before &&
+          result.after &&
+          result.itemCollectionOutcome !== "collected"
+        ) {
+          const target = visibleDroppedItems(result.before).find(
+            (d) => d.id === operation.entityId,
+          );
+          if (
+            target?.droppedItem &&
+            inventoryCount(result.after, target.droppedItem.name) <=
+              inventoryCount(result.before, target.droppedItem.name)
+          )
+            this.#room.noteStalledPickup(
+              result.before,
+              result.after,
+              target.position,
+            );
+        }
         trace = this.#recorder?.result(
           operation.kind,
           outcome.status,
