@@ -1917,6 +1917,34 @@ export async function kilnTrial(
       )
         throw new SmokeError("WORLD_FIXTURE_FAILED");
 
+      // Distinguish leaving a log behind from an inventory update that
+      // arrived during the walk. Diagnostics cannot satisfy the five-log gate.
+      if (
+        cuts.size === 5 &&
+        verifiedLogs < 5 &&
+        (step.op.kind === "move_to" ||
+          step.op.kind === "craft" ||
+          step.op.kind === "collect_item")
+      ) {
+        const held = await readInventoryCount(
+          r,
+          bot,
+          "birch_log",
+          "#logs",
+          "fixture",
+        );
+        await r.command(
+          'execute store result score #drops fixture if entity @e[type=item,x=-110,y=69,z=-21,dx=6,dy=7,dz=6,nbt={Item:{id:"minecraft:birch_log"}}]',
+        );
+        checkpoint(
+          "kiln-last-" +
+            step.op.kind +
+            "-held-" +
+            String(held) +
+            "-drops-" +
+            String(await readScore(r, "#drops", "fixture")),
+        );
+      }
       await room.supply(
         step,
         async (op, _phase, expected, confirmDig) => {

@@ -5709,17 +5709,26 @@ export class Provisioner {
           this.failures.delete(JSON.stringify({ kind: "dig", position }));
       if (op.kind === "dig" && w.block(op.position) === "air") {
         this.memory.trunk = stem;
-        this.memory.lastLog =
-          !stem.logs.length &&
+        if (
           a.expectedBlock === stem.log &&
           op.position.x === stem.root.x &&
           op.position.z === stem.root.z
-            ? {
-                tree: stem,
-                held: before.stock[stem.log] ?? 0,
-                until: Date.now() + 2500,
-              }
-            : undefined;
+        ) {
+          // The previous log may be picked up during the final cut. Track
+          // the same column's confirmed cuts, not just the last stock delta.
+          // Only an observed drop above the cleared stump can trigger pickup.
+          const previous = this.memory.lastLog;
+          const held = before.stock[stem.log] ?? 0;
+          this.memory.lastLog = {
+            tree: stem,
+            expected:
+              Math.max(
+                held,
+                previous?.tree === stem ? previous.expected : held,
+              ) + 1,
+            until: Date.now() + 2500,
+          };
+        } else this.memory.lastLog = undefined;
       }
     }
     if (ok && w.context().dimension === before.dimension) {
