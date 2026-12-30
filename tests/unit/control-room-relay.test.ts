@@ -2129,6 +2129,47 @@ it("sources handles instead of pursuing excess stone when the last pick breaks",
   ).toMatchObject({ timber: root });
 });
 
+it("keeps the first timber detour on its own timer when another pair repeats", () => {
+  const { store, state, agent, stock, w, blocks } = relayWorkshop();
+  const now = Date.now();
+  const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+  onTestFinished(() => clock.mockRestore());
+  if (!state.experience) throw Error();
+  delete stock.stone_pickaxe;
+  delete stock.raw_iron;
+  delete stock.coal;
+  const root = { x: 14, y: 78, z: 0 };
+  const via = { x: 7, y: 60, z: 0 };
+  blocks.set(key(root), "birch_log");
+  blocks.set(key({ ...root, y: 77 }), "grass_block");
+  blocks.set(key({ ...root, y: 79 }), "birch_leaves");
+  const direct = move(origin, "", 0.45).op;
+  if (!direct) throw Error();
+  for (const t of [now - 3000, now - 2000])
+    recordWork(state, w, w.context(), direct, false, t);
+  state.experience.supply = {
+    moves: [],
+    last: now,
+    hold: "timber/11/60/0",
+    until: now + 100000,
+    previous: [{ key: address("timber", via), until: now + 10000 }],
+  };
+  store.writeRoom(state);
+  const world = {
+    ...w,
+    baseChests: () => [],
+    context: () => ({ ...w.context(), position: { x: 0.5, y: 60, z: 0.5 } }),
+    trees: () => [root],
+    safeApproach: () => true,
+    timberRoute: () => ({ target: root, via }),
+  };
+  const plan = () =>
+    new ControlRoom(store, world, agent).provision(view, () => false);
+  expect(plan()?.timber).toBeUndefined();
+  clock.mockReturnValue(now + 10000);
+  expect(plan()?.timber).toEqual(root);
+});
+
 it.each([
   "failed",
   "interrupted",

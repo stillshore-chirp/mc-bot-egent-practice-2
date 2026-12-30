@@ -71,6 +71,10 @@ export const experience = z.object({
       moves: z.array(z.string().max(160)).max(4),
       last: z.number(),
       hold: z.string().max(160),
+      previous: z
+        .array(z.object({ key: z.string().max(160), until: z.number() }))
+        .max(8)
+        .optional(),
       until: z.number(),
     })
     .optional(),
@@ -170,6 +174,10 @@ export function observe(
   v?: PlayerBodyObservation,
 ) {
   const entries = Object.entries(c.stock);
+  const logs = entries.reduce(
+    (n, [item, count]) => (item.endsWith("_log") ? n + count : n),
+    0,
+  );
   const worn = v
     ? Object.entries(v.self.equipment).filter(
         ([slot, item]) =>
@@ -191,6 +199,7 @@ export function observe(
       0,
     ),
     worn,
+    ...(logs ? { logs } : {}),
     torches: c.stock.torch ?? 0,
     bread: c.stock.bread ?? 0,
     tool: v?.self.equipment.hand?.durability ?? null,
@@ -420,7 +429,10 @@ export function record(
   // without counting it as an arrival or suppressing the return itself.
   const missedClimb =
     !ok && result === "未到達" && /^(gallery|timber-relay)\//u.test(k);
-  if (
+  if (a && a.health > 0 && (a.logs ?? 0) > (b.logs ?? 0)) {
+    // Pickup, including incidental pickup on the way, ends this search.
+    delete e.supply;
+  } else if (
     op === "move_to" &&
     (missedClimb ||
       (ok && a && a.health > 0 && /^(storage|timber|kiln)\//u.test(k)))
@@ -440,6 +452,17 @@ export function record(
     if (one && two && one === three && two === four && one !== two) {
       const outbound = state.moves.find((t) => t.startsWith("timber/"));
       if (outbound) {
+        // Two interleaved shuttles must not reactivate one another.
+        // Preserve the original expiry rather than extending every hold.
+        if (state.hold && state.hold !== outbound && state.until > now) {
+          state.previous = [
+            { key: state.hold, until: state.until },
+            ...(state.previous ?? []).filter(
+              (h) =>
+                h.until > now && h.key !== outbound && h.key !== state.hold,
+            ),
+          ].slice(0, 8);
+        }
         state.hold = outbound;
         state.until = now + 120000;
         state.moves = [];

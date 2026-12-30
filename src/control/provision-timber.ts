@@ -370,16 +370,20 @@ export function treeSearch(
       },
       // Check the actual waypoint before committing to a tree. This
       // lets timberStep try another tree if only the detour is too far.
-      (p) =>
-        !reversesWork(offset(p, 0.5, 0, 0.5)) &&
-        (!repeated ||
-          repeated.until <= now ||
-          repeated.hold !== address("timber", p) ||
-          checks.reject(
-            "原木",
-            "資材を得ずに往復した中継点を見送り",
-            repeated.until,
-          )),
+      (p) => {
+        if (reversesWork(offset(p, 0.5, 0, 0.5))) return false;
+        if (!repeated) return true;
+        const goal = address("timber", p);
+        const until =
+          repeated.hold === goal
+            ? repeated.until
+            : repeated.previous?.find((h) => h.key === goal)?.until;
+        return (
+          !until ||
+          until <= now ||
+          checks.reject("原木", "資材を得ずに往復した中継点を見送り", until)
+        );
+      },
       departure,
       (a) =>
         !!a.harvest &&
