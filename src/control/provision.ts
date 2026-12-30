@@ -3932,7 +3932,9 @@ export class Provisioner {
           return choose(nearby, "食料の補充", "畑の近くの食料を回収");
         const plot =
           grow(true) ??
-          this.garden.recover(s, w, c, v, free, restricted, eligible);
+          (upkeep && !growing.length
+            ? this.garden.recover(s, w, c, v, free, restricted, eligible)
+            : undefined);
         if (plot) return choose(plot, "食料の補充", "生育中に手元の種をまく");
         this.awaitingHarvest = true;
         return pause("前線で補給できず ・ 畑で小麦の生育を再確認");

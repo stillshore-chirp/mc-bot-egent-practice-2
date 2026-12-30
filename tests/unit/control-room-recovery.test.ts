@@ -520,6 +520,112 @@ it("prefers recovery to more starter tools after a severe hit", () => {
 });
 
 it.each([
+  "short",
+  "trampled",
+  "dirt",
+  "tools",
+  "stored",
+  "growing",
+  "protected",
+  "locked",
+  "dry",
+  "no hoe",
+  "no seeds",
+  "paved",
+  "repair",
+  "blocked",
+  "distant",
+] as const)("only tills local soil to make up a first loaf (%s)", (mode) => {
+  const { store, world, agent, blocks, state } = setup();
+  const s = state(),
+    dimension = "overworld";
+  const anchor = { x: 0, y: 69, z: 2 },
+    crop = { ...anchor, y: 70 },
+    soil = { ...anchor, x: -1 },
+    work = { x: 0, y: 34, z: 0 };
+  s.landmarks = { home: { ...origin, y: 94 } };
+  s.garden = {
+    anchor,
+    dimension,
+    plots: [3, 4, 5, 6].map((z) => ({ ...anchor, z })),
+  };
+  s.relay = {
+    dimension,
+    work,
+    entry: { ...work, x: -1 },
+    chest: { ...work, z: -1 },
+    crafting_table: { ...work, z: 1 },
+    placed: ["chest", "crafting_table"],
+    visits: 1,
+  };
+  if (mode === "protected")
+    s.zones = [{ dimension, id: 1, kind: "protect", a: soil, b: soil }];
+  if (mode === "locked") s.locks = ["use"];
+  if (mode === "repair")
+    s.repairs = [
+      {
+        dimension,
+        position: { ...soil, x: -2 },
+        item: "cobblestone",
+        evidence: "blast",
+        at: Date.now(),
+      },
+    ];
+  store.writeRoom(s);
+  blocks.set(key(anchor), mode === "trampled" ? "dirt" : "farmland");
+  if (mode !== "trampled") blocks.set(key(crop), "wheat");
+  if (mode !== "dry") blocks.set(key({ ...anchor, x: 1 }), "water");
+  blocks.set(
+    key(soil),
+    mode === "dirt" ? "dirt" : mode === "paved" ? "dirt_path" : "grass_block",
+  );
+  if (mode === "blocked") blocks.set(key({ ...soil, y: 70 }), "crafting_table");
+  const crops = mode === "trampled" ? [] : [crop];
+  if (mode === "growing")
+    for (const z of [1, 3]) {
+      blocks.set(key({ ...anchor, z }), "farmland");
+      blocks.set(key({ ...crop, z }), "wheat");
+      crops.push({ ...crop, z });
+    }
+  const w = {
+    ...world,
+    foodCrops: () => crops,
+    cropAge: () => 2,
+    context: () => ({
+      ...world.context(),
+      position: mode === "distant" ? work : { ...origin, x: -0.5, z: 1.5 },
+      health: 13,
+      food: 14,
+      stock: {
+        wheat: mode === "stored" ? 2 : 0,
+        wheat_seeds: mode === "no seeds" ? 1 : 10,
+        stone_hoe: mode === "no hoe" ? 0 : 1,
+        stone_pickaxe: 1,
+        torch: 8,
+      },
+    }),
+  };
+  const room = new ControlRoom(store, w, agent);
+  const action = room.provision(
+    mode === "tools"
+      ? view
+      : ({
+          ...view,
+          self: { ...view.self, equipment: { hand: { name: "stone_hoe" } } },
+        } as unknown as PlayerBodyObservation),
+    () => false,
+  );
+  if (mode === "tools")
+    expect(action?.op).toMatchObject({ kind: "equip", item: "stone_hoe" });
+  else if (mode === "short" || mode === "trampled" || mode === "dirt")
+    expect(action?.op).toMatchObject({
+      kind: "use",
+      target: { kind: "block", position: soil },
+    });
+  else expect(action ?? {}).not.toHaveProperty("garden");
+});
+
+it.each([
   "lost",
   "partial",
   "protected",
