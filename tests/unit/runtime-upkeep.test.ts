@@ -883,8 +883,8 @@ describe("CompanionRuntime", () => {
     expect(agent.inputs).toHaveLength(2);
   });
 
-  it.each(["open", "periodic", "dead end", "starving"])(
-    "rechecks a close zombie before an armored miner starts a meal (%s)",
+  it.each(["open", "periodic", "periodic reserve", "dead end", "starving"])(
+    "rechecks a visible zombie before an armored miner starts a meal (%s)",
     async (route) => {
       vi.useFakeTimers();
       const { store } = freshStore();
@@ -903,13 +903,17 @@ describe("CompanionRuntime", () => {
             ) ?? false,
         worksite: () => ({ cell, targets: () => [] }),
       });
-      body.foodNames.add("bread");
-      const zombie = hostileEntity(4, 4.73);
-      const food = route === "starving" ? 6 : 19;
+      const reserve = route === "periodic reserve";
+      const periodic = route === "periodic" || reserve;
+      const item = reserve ? "rotten_flesh" : "bread";
+      const nutrition = reserve ? 4 : 5;
+      body.foodNames.add(item);
+      const zombie = hostileEntity(4, reserve ? 10 : 4.73);
+      const food = route === "starving" ? 6 : reserve ? 15 : 19;
       const hungry = makeObservation({
-        health: 19,
+        health: reserve ? 6 : 19,
         food,
-        inventory: [foodItem("bread", 9, 2)],
+        inventory: [foodItem(item, 9, 2)],
         equipment: {
           head: gearItem("iron_helmet", 5),
           torso: gearItem("iron_chestplate", 6),
@@ -918,14 +922,13 @@ describe("CompanionRuntime", () => {
         },
         nearbyHostiles: makeNearbyHostiles([zombie]),
       });
-      body.observation =
-        route === "periodic"
-          ? makeObservation({
-              ...hungry.self,
-              food: 20,
-              nearbyHostiles: makeNearbyHostiles([]),
-            })
-          : hungry;
+      body.observation = periodic
+        ? makeObservation({
+            ...hungry.self,
+            food: 20,
+            nearbyHostiles: makeNearbyHostiles([]),
+          })
+        : hungry;
       const room = new ControlRoom(
         store,
         {
@@ -934,11 +937,11 @@ describe("CompanionRuntime", () => {
           context: () => ({
             dimension: "overworld",
             position: body.observation.self.position,
-            stock: { bread: body.observation.self.inventory[0]?.count ?? 0 },
+            stock: { [item]: body.observation.self.inventory[0]?.count ?? 0 },
             day: 1,
             tick: 6000,
             away: true,
-            health: 19,
+            health: body.observation.self.health ?? 0,
             food: body.observation.self.food ?? 0,
             rain: false,
           }),
@@ -956,8 +959,8 @@ describe("CompanionRuntime", () => {
         if (op.kind === "move_to")
           self.position = { ...self.position, ...op.position };
         if (op.kind === "consume") {
-          self.food = Math.min(20, food + 5);
-          self.inventory = [foodItem("bread", 9)];
+          self.food = Math.min(20, food + nutrition);
+          self.inventory = [foodItem(item, 9)];
         }
         const distance = Math.hypot(
           zombie.position.x - self.position.x,
@@ -990,7 +993,7 @@ describe("CompanionRuntime", () => {
       });
       runtimes.push(runtime);
       await runtime.start();
-      if (route === "periodic") {
+      if (periodic) {
         await eventuallyWithFakeTimers(
           () =>
             agent.inputs.length === 1 &&
@@ -1015,11 +1018,11 @@ describe("CompanionRuntime", () => {
       await vi.advanceTimersByTimeAsync(6000);
       const meal = body.results.find((r) => r.operation.kind === "consume");
       expect(meal?.status).toBe("successful");
-      if (route === "open" || route === "periodic")
+      if (route === "open" || periodic)
         expect(
           meal?.before?.perception.nearbyHostiles?.entities[0]?.distance,
-        ).toBeGreaterThan(5);
-      expect(meal?.after?.self.food).toBe(Math.min(20, food + 5));
+        ).toBeGreaterThan(reserve ? 10 : 5);
+      expect(meal?.after?.self.food).toBe(Math.min(20, food + nutrition));
       expect(meal?.after?.self.inventory[0]?.count).toBe(1);
     },
   );

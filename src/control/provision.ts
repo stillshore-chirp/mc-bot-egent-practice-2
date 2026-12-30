@@ -1742,7 +1742,9 @@ export class Provisioner {
     if (recoveryCropsAction) return recoveryCropsAction;
     // Ordinary food, including the remembered pantry and visible crops,
     // wins. Let upkeep check the remaining sources before a new work trip.
-    if (checkEmergencyMeal && needMeal && !breakingOff && !threatened) {
+    // The runtime has already checked exposure and permits for this view.
+    // A distant sighting alone must not start a return trip before eating.
+    if (checkEmergencyMeal && needMeal && !breakingOff) {
       checks.add("食料", "重傷のため移動前に手持ちの非常食を再評価");
       return;
     }
