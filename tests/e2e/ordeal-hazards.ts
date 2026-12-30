@@ -1384,3 +1384,139 @@ export async function stairContactTrial(
     await r.command("kill @e[tag=stair_contact]");
   }
 }
+
+// The far end of an approach and the last tread are on different sides
+// of a bend. Walk the approach, then let the policy choose the unseen turn.
+export async function blastStepTrial(
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+  owner: string,
+) {
+  const policy = new EscapePolicy();
+  const enemy = "@e[tag=step_pursuit,limit=1]";
+  for (const cmd of [
+    "clear " + bot,
+    "give " + bot + " stone_pickaxe",
+    "fill -12 207 -1 1 212 3 stone",
+    "fill -11 209 0 0 211 0 air",
+    "fill 0 208 1 0 211 1 air",
+    "fill -3 208 2 0 210 2 air",
+    "setblock -4 209 2 iron_ore",
+    "tp " + bot + " -9.5 209 0.5 -90 0",
+  ])
+    await r.command(cmd);
+  await delay(650);
+  const step = async (x: number, z: number, y: number) => {
+    const before = await body.observe(),
+      now = Date.now();
+    policy.begin(now, false);
+    const result = await body.execute(
+      { kind: "move_to", position: { x, y, z }, range: 0.35 },
+      undefined,
+      true,
+      { escapeSprint: true },
+    );
+    if (result.status !== "successful")
+      throw new SmokeError("MOVE_NOT_CONFIRMED");
+    policy.recordStep(before, now);
+  };
+  await step(-4.5, 0.5, 209);
+  await step(0.5, 0.5, 209);
+  await r.command(
+    'summon creeper -6.5 209 0.5 {NoAI:1b,PersistenceRequired:1b,Tags:["step_pursuit"]}',
+  );
+  await delay(350);
+  const top = await body.observe(),
+    mob = visibleThreats(top, owner).find((m) => m.name === "creeper");
+  if (!mob) throw new SmokeError("WORLD_FIXTURE_FAILED");
+  const track = body.trackContact?.(mob.id, 16);
+  const at = Date.now();
+  policy.begin(at, false);
+  await body.execute({
+    kind: "equip",
+    item: "stone_pickaxe",
+    destination: "hand",
+  });
+  const down = await body.execute(
+    { kind: "move_to", position: { x: 0.5, y: 208, z: 1.5 }, range: 0.4 },
+    undefined,
+    true,
+    { escapeSprint: true },
+  );
+  if (down.status !== "successful") throw new SmokeError("MOVE_NOT_CONFIRMED");
+  policy.blastTurn(top, at, track);
+  policy.recordStep(top, at);
+  await delay(350);
+  const v = await body.observe(),
+    map = body.worksite?.(),
+    mobs = visibleThreats(v, owner);
+  checkpoint(
+    "step-below-" +
+      [
+        mobs.length,
+        Math.round(v.self.position.z * 10),
+        Math.floor(v.self.position.y),
+        Number(track?.()),
+      ].join("-"),
+  );
+  if (
+    !map ||
+    mobs.length ||
+    !track?.() ||
+    Math.floor(v.self.position.y) !== 208
+  )
+    throw new SmokeError("WORLD_FIXTURE_FAILED");
+  const context = {
+    v,
+    map,
+    mobs,
+    room: undefined,
+    now: Date.now(),
+    hurt: false,
+    freshLife: false,
+    chase: false,
+    lava: undefined,
+    travelThreat: undefined,
+    permitted: () => true,
+  };
+  const danger = policy.assess(
+    context,
+    { knownFoodInventory: () => [], isRoutineFood: () => false },
+    false,
+    () => undefined,
+  );
+  const exit = danger && policy.route(context, danger).exit();
+  const op = exit?.op;
+  checkpoint(
+    "step-exit-" +
+      (op?.kind === "move_to"
+        ? [Math.floor(op.position.x), Math.floor(op.position.z)].join("x")
+        : "none"),
+  );
+  if (op?.kind !== "move_to" || op.position.z < 2 || op.position.x > -1)
+    return false;
+  if (
+    (
+      await body.execute(op, undefined, true, {
+        escapeSprint: exit?.sprint === true,
+      })
+    ).status !== "successful"
+  )
+    return false;
+  const p = await readServerPosition(r, bot);
+  if (p.x > -1 || p.z < 2) return false;
+  const position = { x: -4, y: 209, z: 2 };
+  await body.execute({ kind: "look", target: { x: -3.5, y: 209.5, z: 2.5 } });
+  const dig = await body.execute({ kind: "dig", position });
+  await r.command(
+    "execute store success score #seam fixture if block -4 209 2 air if entity " +
+      enemy,
+  );
+  checkpoint("step-cut-" + dig.status);
+  return (
+    dig.status === "successful" &&
+    (await readScore(r, "#seam", "fixture")) === 1 &&
+    (await body.observe()).self.health === top.self.health
+  );
+}

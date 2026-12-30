@@ -238,16 +238,30 @@ export class EscapePolicy {
         : undefined;
     // Outside the home arc, extend a confirmed escape by just one leg.
     // A lost or distant contact cannot keep renewing this turn.
-    const blindTurn =
-      !arc &&
+    const last = this.#retreatTrail.at(-1);
+    const step =
+      last?.dimension === v.dimension &&
+      now - last.at < escapeDuration &&
+      Math.floor(last.y) === Math.floor(s.position.y) + 1 &&
+      Math.abs(Math.floor(last.x) - Math.floor(s.position.x)) +
+        Math.abs(Math.floor(last.z) - Math.floor(s.position.z)) ===
+        1
+        ? last
+        : undefined;
+    const tracked =
       clearing &&
       !s.inLava &&
       !s.onFire &&
       !s.suffocating &&
       !missiles.length &&
       (s.food ?? 0) > 6 &&
-      Math.hypot(origin.x - s.position.x, origin.z - s.position.z) >= 1 &&
-      recentBlast?.()
+      (!arc || step) &&
+      recentBlast?.();
+    const blindTurn =
+      !arc &&
+      tracked &&
+      (step ||
+        Math.hypot(origin.x - s.position.x, origin.z - s.position.z) >= 1)
         ? origin
         : undefined;
     if (!arc) this.#blastOrigin = undefined;
@@ -357,6 +371,7 @@ export class EscapePolicy {
       intercepted,
       arc,
       blindTurn,
+      lastTread: tracked ? step : undefined,
       bend,
       missiles,
       rangedDanger,
@@ -499,7 +514,7 @@ export class EscapePolicy {
     // Search only if the immediate counterattack was declined or failed.
     const exit = () => {
       let clearance: number | undefined;
-      const op: PlayerOperation | undefined = v.window
+      let op: PlayerOperation | undefined = v.window
         ? { kind: "window_close" }
         : lava
           ? lava.op
@@ -535,6 +550,31 @@ export class EscapePolicy {
                         )
                     : [],
               );
+      // A switchback can run parallel to the upper approach. Distances
+      // from the older origin then shrink on every useful lower step.
+      // Only after that search fails, clear the lip we just descended.
+      const tread = danger.lastTread;
+      if (!op && tread) {
+        const side = escapeRoute(
+          v,
+          map,
+          [tread],
+          (p) =>
+            (p.x !== Math.floor(tread.x) || p.z !== Math.floor(tread.z)) &&
+            permitted(p),
+          this.#failedExits,
+        );
+        if (
+          side?.kind === "move_to" &&
+          Math.hypot(
+            side.position.x - s.position.x,
+            side.position.z - s.position.z,
+          ) >= 1.5
+        ) {
+          op = side;
+          this.#blastOrigin = undefined;
+        }
+      }
       const blast = blastThreat(mobs);
       const creeper =
         blast ??
