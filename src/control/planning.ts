@@ -1131,7 +1131,7 @@ export function sleepPlan(
   world: World,
   c: Context,
   job?: Job,
-  accept?: (head: Point, indoor: boolean) => boolean,
+  accept?: (head: Point, indoor: boolean, unsafe: boolean) => boolean,
 ): Step {
   const zones = state.zones.filter((z) => z.dimension === c.dimension);
   const phase = "ベッドを確認";
@@ -1155,7 +1155,9 @@ export function sleepPlan(
   if (!usable.length)
     return { phase, ask: "確認したベッドはすべて保護・使用禁止区域です" };
   const free = usable.filter((b) => !b.occupied);
-  const candidates = free.filter((b) => !accept || accept(b.head, b.indoor));
+  const candidates = free.filter(
+    (b) => !accept || accept(b.head, b.indoor, b.unsafe),
+  );
   if (!candidates.length) {
     const why = free.length
       ? "今回は到達できる寝床がありません"

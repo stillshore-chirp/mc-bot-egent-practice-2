@@ -1,3 +1,4 @@
+import { nightReturnTrial } from "./ordeal-night-return.js";
 import { runProbe } from "./probe-cases.js";
 import { withFixedGround } from "./fixture-ground.js";
 import { timberTrial, edgeTrial, treePostsTrial } from "./timber-trial.js";
@@ -529,6 +530,8 @@ export async function verifyOrdeal(
         resumeOutsideTrial(client, body, r, bot, "interrupted"),
       "reserve-exit": () => resumeOutsideTrial(client, body, r, bot, "reserve"),
       "fuel-exit": () => resumeOutsideTrial(client, body, r, bot, "fuel"),
+      "night-return": () =>
+        nightReturnTrial(client, body, r, bot, owner, create),
       "night-timber": () =>
         resumeOutsideTrial(client, body, r, bot, "night-timber"),
       "timber-exit": () => resumeOutsideTrial(client, body, r, bot, "timber"),
