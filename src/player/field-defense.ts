@@ -188,7 +188,7 @@ export function visibleThreats(v: View, owner: string) {
     .sort((a, b) => a.distance - b.distance);
 }
 
-function canShoot(mob: Mob) {
+export function canShoot(mob: Mob) {
   const held = mob.equipment?.mainHand;
   return (
     ranged.has(mob.name) &&
@@ -470,6 +470,7 @@ export function escapeRoute(
   let turnScore = -Infinity;
   let shelter: PlayerOperation | undefined;
   let shelterScore = -Infinity;
+  let shelterReverses = false;
   const seen = new Map<string, number>();
   const air = (name: string | null) =>
     clear(name) ||
@@ -681,11 +682,14 @@ export function escapeRoute(
           gap >= start - 0.25 &&
           risk <= 0.6 &&
           Math.hypot(ux, uz) >= 1.5 &&
-          score > shelterScore &&
+          (rangedOnly && !!reversal !== shelterReverses && shelter
+            ? shelterReverses
+            : score > shelterScore) &&
           shooters.every((m) => behindCover(map, m, x + 0.5, y, z + 0.5))
         ) {
           shelter = exit(x, y, z);
           shelterScore = score;
+          shelterReverses = !!reversal;
         }
         if (gap > start + 0.4) {
           if (score > best) {
@@ -769,7 +773,12 @@ export function escapeRoute(
   }
   // The body replans with its own movement costs, including diagonal
   // moves. Carry the same constraint to every replan of the chosen exit.
-  if (seekMealCover && shelter) {
+  // A shorter side passage can break the shot and avoid the last
+  // melee approach. Leave the original route available if it cannot.
+  if (
+    shelter &&
+    (seekMealCover || (rangedOnly && previous && !shelterReverses))
+  ) {
     preserveClearance?.(minimumGap);
     return shelter;
   }

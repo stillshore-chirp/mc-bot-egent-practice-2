@@ -208,6 +208,7 @@ export const cases = [
   "timber-return",
   "wounded-return",
   "distant-return",
+  "crossfire",
   "shooter-return",
   "stair-contact",
   "blast-alley",

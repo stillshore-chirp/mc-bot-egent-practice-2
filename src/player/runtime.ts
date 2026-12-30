@@ -2397,7 +2397,7 @@ export class CompanionRuntime {
           this.#escape.recordStep(v, now);
         }
         if (pursuer && op.kind === "move_to" && result.confirmed) {
-          this.#escape.recordContact(v, stillClose);
+          this.#escape.recordContact(v, stillClose, now);
           recordRetreat?.();
         }
         if (op.kind === "move_to" && !result.confirmed)

@@ -716,6 +716,7 @@ export async function verifyOrdeal(
       "blast-crossing": () =>
         blastAlleyTrial(client, body, r, bot, owner, true),
       "stair-contact": () => stairContactTrial(client, body, r, bot, owner),
+      crossfire: () => shooterReturnTrial(client, body, r, bot, owner, true),
       "shooter-return": () => shooterReturnTrial(client, body, r, bot, owner),
       "blast-alley": () => blastAlleyTrial(client, body, r, bot, owner),
       "blast-far": () =>

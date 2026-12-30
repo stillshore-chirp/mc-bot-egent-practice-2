@@ -11,6 +11,7 @@ import type {
 import type { Worksite } from "../minecraft/worksite.js";
 import { type MealUpkeep, canUseRottenFleshLastResort } from "./meal-upkeep.js";
 import {
+  canShoot,
   clearForTravel,
   continuingBlastPursuit,
   finishBlastTurn,
@@ -84,7 +85,8 @@ export class EscapePolicy {
   #blastOrigin: PlayerBodyObservation["self"]["position"] | undefined;
   #recentBlast: (() => boolean) | undefined;
   #recentMelee: (() => boolean) | undefined;
-  #lastRetreat: PlayerBodyObservation["self"]["position"] | undefined;
+  #lastRetreat:
+    (PlayerBodyObservation["self"]["position"] & { at: number }) | undefined;
   #retreatTrail: {
     x: number;
     y: number;
@@ -485,6 +487,14 @@ export class EscapePolicy {
         ? mobs.find((m) => meleeInReach(v, [m]))
         : undefined;
     const melee = !!pursuer && !freshLife;
+    // A shooter can become the only visible threat one turn after
+    // melee contact. Keep our own departure point, not a hidden target.
+    const last = this.#lastRetreat;
+    const previous =
+      last?.dimension === v.dimension &&
+      (melee || (now - last.at < escapeDuration && mobs.some(canShoot)))
+        ? last
+        : undefined;
 
     // Search only if the immediate counterattack was declined or failed.
     const exit = () => {
@@ -510,9 +520,7 @@ export class EscapePolicy {
                 },
                 this.#spawnPursuit,
                 hurt,
-                melee && this.#lastRetreat?.dimension === v.dimension
-                  ? this.#lastRetreat
-                  : undefined,
+                previous,
                 now - this.#lastWound < 10000
                   ? this.#retreatTrail.filter(
                       (t) => t.dimension === v.dimension && now - t.at < 30000,
@@ -598,9 +606,10 @@ export class EscapePolicy {
   recordContact(
     v: PlayerBodyObservation,
     stillClose: (() => boolean) | undefined,
+    now: number,
   ) {
     const s = v.self;
-    this.#lastRetreat = { ...s.position };
+    this.#lastRetreat = { ...s.position, at: now };
     this.#recentMelee = stillClose;
   }
 }
