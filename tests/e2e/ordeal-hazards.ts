@@ -664,7 +664,7 @@ export async function blastPocketTrial(
     await r.command(cmd);
   await delay(600);
   const from = await readServerPosition(r, bot);
-  const before = await body.observe();
+  const before = afterMelee ? await body.observe() : undefined;
   if (
     (
       await body.execute({
@@ -704,6 +704,7 @@ export async function blastPocketTrial(
   // The preceding melee encounter is simulated. Use the real departure
   // observation, a three-block step up and the newly visible blast threat.
   const firstBlast = () => {
+    if (!before) throw new SmokeError("WORLD_FIXTURE_FAILED");
     const policy = new EscapePolicy();
     const now = Date.now();
     policy.begin(now - 1000, false);
@@ -746,10 +747,18 @@ export async function blastPocketTrial(
     step.position.x < 3
   )
     throw new SmokeError("MOVE_NOT_CONFIRMED");
-  await expectRconSuccess(
-    r,
-    "data merge entity @e[tag=pocket_pursuit,limit=1] {NoAI:0b}",
-  );
+  const pursuer = "@e[tag=pocket_pursuit,limit=1]";
+  await expectRconSuccess(r, "data merge entity " + pursuer + " {NoAI:0b}");
+  // The corner blocks sight. Confirm approach while the player is still
+  // visible so an idle creeper cannot be mistaken for a successful escape.
+  let approach = 0;
+  for (let i = 0; i < 50; i++) {
+    await delay(100);
+    approach = 6.5 - (await readServerPosition(r, pursuer)).z;
+    if (approach >= 0.25) break;
+  }
+  checkpoint("pocket-approach-" + approach.toFixed(2));
+  if (approach < 0.25) throw new SmokeError("WORLD_FIXTURE_FAILED");
   const sprint = { escapeSprint: true };
   if (
     (await body.execute(step, undefined, true, sprint)).status !==
@@ -771,7 +780,7 @@ export async function blastPocketTrial(
     throw new SmokeError("MOVE_NOT_CONFIRMED");
   await delay(600);
   const p = await readServerPosition(r, bot);
-  const enemy = await readServerPosition(r, "@e[tag=pocket_pursuit,limit=1]");
+  const enemy = await readServerPosition(r, pursuer);
   const gap = Math.hypot(p.x - enemy.x, p.z - enemy.z);
   checkpoint(
     [
