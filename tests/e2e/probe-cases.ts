@@ -205,6 +205,7 @@ export const cases = [
   "field-unripe",
   "field-view",
   "field-contact",
+  "field-reserve",
   "field-hurt",
   "field-meal",
   "recover-bone-meal",

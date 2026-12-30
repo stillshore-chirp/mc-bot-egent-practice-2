@@ -1,3 +1,4 @@
+import { initial } from "../../src/control/outcomes.js";
 import type { Bot } from "mineflayer";
 import minecraftData from "minecraft-data";
 import { Survey } from "../../src/minecraft/survey.js";
@@ -1250,6 +1251,202 @@ it.each([
       kind: "place",
       item: "wheat_seeds",
     });
+});
+
+it.each([
+  "soon",
+  "early",
+  "threat",
+  "bread",
+  "water",
+  "hunger",
+  "alternative",
+  "reserve",
+  "reserve unsafe",
+  "reserve too far",
+  "early detour",
+  "reserve expired",
+  "reserve in water",
+  "reserve ordinary",
+  "no route",
+  "protected soil",
+])("replans the last field approach after contact (%s)", async (mode) => {
+  const { store, world, agent, state, blocks } = setup();
+  const start = Date.now(),
+    clock = vi.spyOn(Date, "now").mockReturnValue(start);
+  onTestFinished(() => clock.mockRestore());
+  const s = state(),
+    dimension = "overworld";
+  const work = { x: 0, y: 26, z: 0 },
+    chest = { ...work, z: 1 },
+    table = { ...work, z: -1 };
+  const anchor = { x: 22, y: 62, z: 12 };
+  s.landmarks = { home: { x: -29, y: 86, z: 0 } };
+  s.experience = initial("overworld", 1);
+  s.experience.depart = 1;
+  s.experience.descended = true;
+  s.relay = {
+    dimension,
+    work,
+    entry: { ...work, x: -1 },
+    chest,
+    crafting_table: table,
+    placed: ["chest", "crafting_table"],
+    visits: 1,
+  };
+  s.garden = {
+    dimension,
+    anchor,
+    plots: [0, 1, 2, 3].map((n) => ({ ...anchor, z: 12 + n })),
+  };
+  if (mode === "bread")
+    s.storageMemory = [
+      { position: chest, dimension, stock: { bread: 2 }, space: {}, at: start },
+    ];
+  const supplies = mode.startsWith("reserve");
+  const pantry = { x: mode === "reserve too far" ? 45 : 26, y: 68, z: -5 };
+  if (supplies) {
+    s.storageMemory = [
+      {
+        position: pantry,
+        dimension,
+        stock: {
+          rotten_flesh: 27,
+          ...(mode === "reserve ordinary" ? { bread: 2 } : {}),
+        },
+        space: {},
+        at: start,
+      },
+    ];
+    blocks.set(key(pantry), "chest");
+  }
+  if (mode === "protected soil") {
+    const p = { ...anchor, z: 15 };
+    s.zones = [{ id: 1, kind: "protect", dimension, a: p, b: p }];
+  }
+  store.writeRoom(s);
+  blocks.set(key(chest), "chest");
+  blocks.set(key(table), "crafting_table");
+  const starving =
+    supplies ||
+    ["hunger", "alternative", "no route", "protected soil"].includes(mode);
+  const other = { ...anchor, z: 15 };
+  if ((starving && mode !== "no route") || mode === "early detour")
+    blocks.set(key(other), "farmland");
+  let position = mode === "bread" ? { ...work, x: 7 } : work;
+  let visible = false;
+  const room = new ControlRoom(
+    store,
+    {
+      ...world,
+      context: () => ({
+        ...world.context(),
+        position,
+        health: 11,
+        food: starving ? 0 : 8,
+        stock: {
+          iron_pickaxe: 1,
+          stone_hoe: 1,
+          wheat_seeds: 4,
+          raw_iron: 33,
+          torch: 5,
+        },
+      }),
+      baseChests: () => (visible && supplies ? [pantry] : []),
+      foodCrops: () => [],
+      safeApproach: (p: Point) =>
+        mode !== "reserve unsafe" || key(p) !== key(pantry),
+    },
+    agent,
+  );
+  const next = () =>
+    room.provision(
+      {
+        ...view,
+        self: {
+          ...view.self,
+          inWater: visible && (mode === "water" || mode === "reserve in water"),
+        },
+        perception: {
+          ...view.perception,
+          ...(visible && mode === "threat"
+            ? {
+                nearbyHostiles: {
+                  entities: [
+                    {
+                      name: "zombie",
+                      distance: 4,
+                      health: 20,
+                      position: { ...position, z: 4, dimension },
+                    },
+                  ],
+                },
+              }
+            : {}),
+        },
+      } as unknown as PlayerBodyObservation,
+      () => false,
+    );
+  const first = next();
+  if (!first?.visitField) throw Error("expected direct field visit");
+  let current = true;
+  await room.supply(
+    first,
+    async () => {
+      current = false;
+      return null;
+    },
+    () => current,
+    () => mode !== "hunger",
+  );
+  visible = true;
+  position = { x: 13, y: 68, z: 0 };
+  clock.mockReturnValue(
+    start +
+      (mode.startsWith("early")
+        ? 3000
+        : mode === "reserve expired"
+          ? 61000
+          : 55600),
+  );
+  if (mode !== "soon") {
+    const action = next();
+    expect(room.awaitingHarvest).toBe(false);
+    if (mode === "bread")
+      expect(action).toMatchObject({
+        take: { item: "bread" },
+        op: { kind: "move_to", position: { y: 26 } },
+      });
+    if (mode === "early") expect(action?.visitField).not.toBe(true);
+    if (mode === "hunger" || mode === "no route" || mode === "protected soil")
+      expect(action?.op).toEqual(first.op);
+    if (mode === "reserve")
+      expect(action).toMatchObject({
+        take: { item: "rotten_flesh", count: 1 },
+        op: { kind: "move_to", position: { y: 68 } },
+      });
+    if (mode === "reserve expired") expect(action?.op).toEqual(first.op);
+    if (mode === "reserve ordinary") expect(action?.take?.item).toBe("bread");
+    if (mode === "reserve in water")
+      expect(action?.take?.item).not.toBe("rotten_flesh");
+    if (
+      mode === "alternative" ||
+      mode === "early detour" ||
+      mode === "reserve unsafe" ||
+      mode === "reserve too far"
+    ) {
+      expect(action?.op).toMatchObject({ position: { z: 15.5, y: 63 } });
+      expect(action?.op?.kind).toBe("move_to");
+      expect(action?.visitField).toBe(true);
+    }
+    return;
+  }
+  expect(next()).toBeUndefined();
+  expect(room.awaitingHarvest).toBe(true);
+  clock.mockReturnValue(start + 59999);
+  expect(room.provisionDue).toBe(false);
+  clock.mockReturnValue(start + 60000);
+  expect(next()?.visitField).toBe(true);
 });
 
 const fieldRoutes = [
