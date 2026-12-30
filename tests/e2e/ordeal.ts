@@ -329,6 +329,39 @@ export function homesteadOreProblem(stock: number, visible: readonly Point[]) {
   if (visible.some((p) => !homesteadVein(p))) return "homestead-stray-ore";
 }
 
+// Journal windows are chronological and non-overlapping. The next morning
+// must include tangible work after sleep in this life, not a pre-dusk action.
+export function observeRest(
+  stats: Pick<OrdealResult, "rested" | "woke">,
+  history: readonly {
+    operation: { kind: string };
+    status: string;
+    bodyEvidence: {
+      sameLife: boolean | null;
+      after: { sleeping: boolean | null };
+    };
+  }[],
+  morning: boolean,
+  uninterrupted: boolean,
+) {
+  if (!uninterrupted) {
+    stats.woke = false;
+    return;
+  }
+  for (const a of history) {
+    if (a.status !== "successful" || !a.bodyEvidence.sameLife) continue;
+    const sleeping = a.bodyEvidence.after.sleeping;
+    if (a.operation.kind === "sleep" && sleeping) stats.rested = true;
+    if (
+      stats.rested &&
+      morning &&
+      sleeping === false &&
+      ["dig", "place", "collect_item", "craft"].includes(a.operation.kind)
+    )
+      stats.woke = true;
+  }
+}
+
 export async function verifyOrdeal(
   client: MineflayerClient,
   body: PlayerBody,
@@ -1033,6 +1066,7 @@ export async function verifyOrdeal(
     torchLight: 0,
     failures: 0,
     rested: false,
+    woke: false,
     dusk: false,
     coveredThreats: 0,
     steps: 0,
@@ -1041,6 +1075,15 @@ export async function verifyOrdeal(
     pending: 0,
   };
   publish(stats);
+  const life = { uninterrupted: true };
+  const off = body.onEvent((event) => {
+    if (
+      event.type === "bot_death" ||
+      event.type === "bot_respawn" ||
+      event.type === "disconnected"
+    )
+      life.uninterrupted = false;
+  });
   const score = async (condition: string) => {
     await r.command("scoreboard players set #ok fixture 0");
     await r.command(
@@ -1128,6 +1171,8 @@ export async function verifyOrdeal(
             dark.add([x, y, z].join(" "));
         }
     if (!dark.size) throw new SmokeError("WORLD_FIXTURE_FAILED");
+    const evening = s.context().day;
+    let exceeded = false;
     checkpoint("homestead-start");
     // No further changes from the test runner. Scoreboard reads are independent
     // of the bot's journal and of the stored repair list.
@@ -1157,6 +1202,12 @@ export async function verifyOrdeal(
           stats.departureBeforeRest,
           stats.peakDistance,
         );
+      // Retain the original failure, but distinguish it from missed sleep.
+      // Observe the first night even if a dusk trip has already gone too far.
+      if (!exceeded && stats.departureBeforeRest > 6) {
+        exceeded = true;
+        checkpoint("homestead-departure-limit");
+      }
       stats.acquired = Math.max(stats.acquired, c.stock.raw_iron ?? 0);
       const pending = roomSchema.parse(store.readRoom()).repairs;
       stats.pending = pending.length;
@@ -1216,8 +1267,11 @@ export async function verifyOrdeal(
       stats.failures += history.filter(
         (a) => a.operation.kind === "sleep" && a.status !== "successful",
       ).length;
-      stats.rested ||= history.some(
-        (a) => a.operation.kind === "sleep" && a.bodyEvidence.after.sleeping,
+      observeRest(
+        stats,
+        history,
+        c.day === evening + 1 && c.tick < 12541,
+        life.uninterrupted,
       );
       stats.crafted ||= history.some(
         (a) =>
@@ -1275,6 +1329,8 @@ export async function verifyOrdeal(
           stats.intact &&
           stats.dusk &&
           stats.rested &&
+          stats.woke &&
+          life.uninterrupted &&
           stats.emptyVisits <= 3 &&
           stats.beforeRestVisits <= 1 &&
           stats.torchLight === 14 &&
@@ -1322,9 +1378,13 @@ export async function verifyOrdeal(
               "\n",
           );
       }
+      if (exceeded && stats.woke) {
+        checkpoint("homestead-resumed-after-departure");
+        break;
+      }
       if (
+        !life.uninterrupted ||
         !stats.intact ||
-        stats.departureBeforeRest > 6 ||
         stats.failures > 4 ||
         stats.emptyVisits > 3 ||
         stats.beforeRestVisits > 1 ||
@@ -1335,6 +1395,7 @@ export async function verifyOrdeal(
     }
     throw new SmokeError("SERVER_READBACK_MISMATCH");
   } finally {
+    off();
     await runtime.shutdown();
     store.close();
   }
