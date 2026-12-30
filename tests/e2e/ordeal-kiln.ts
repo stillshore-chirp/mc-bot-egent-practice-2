@@ -1917,15 +1917,9 @@ export async function kilnTrial(
       )
         throw new SmokeError("WORLD_FIXTURE_FAILED");
 
-      // Distinguish leaving a log behind from an inventory update that
-      // arrived during the walk. Diagnostics cannot satisfy the five-log gate.
-      if (
-        cuts.size === 5 &&
-        verifiedLogs < 5 &&
-        (step.op.kind === "move_to" ||
-          step.op.kind === "craft" ||
-          step.op.kind === "collect_item")
-      ) {
+      // A later inventory change or an item merge can obscure why a
+      // pickup failed. Do not use diagnostics to satisfy the five-log gate.
+      const logSnapshot = async (phase: string) => {
         const held = await readInventoryCount(
           r,
           bot,
@@ -1937,14 +1931,22 @@ export async function kilnTrial(
           'execute store result score #drops fixture if entity @e[type=item,x=-110,y=69,z=-21,dx=6,dy=7,dz=6,nbt={Item:{id:"minecraft:birch_log"}}]',
         );
         checkpoint(
-          "kiln-last-" +
-            step.op.kind +
+          "kiln-" +
+            phase +
             "-held-" +
             String(held) +
             "-drops-" +
             String(await readScore(r, "#drops", "fixture")),
         );
-      }
+      };
+      if (
+        cuts.size === 5 &&
+        verifiedLogs < 5 &&
+        (step.op.kind === "move_to" ||
+          step.op.kind === "craft" ||
+          step.op.kind === "collect_item")
+      )
+        await logSnapshot("last-" + step.op.kind);
       await room.supply(
         step,
         async (op, _phase, expected, confirmDig) => {
@@ -1982,6 +1984,23 @@ export async function kilnTrial(
             false,
             confirmDig ? { confirmDig } : undefined,
           );
+          if (op.kind === "collect_item" && cuts.size) {
+            const target =
+              result.before?.perception.nearbyDroppedItems?.entities.find(
+                (e) => e.id === op.entityId,
+              );
+            checkpoint(
+              [
+                "kiln-pickup",
+                result.itemCollectionOutcome ?? "unknown",
+                result.itemCollectionPathFailureReason ?? "none",
+                target ? Math.round(target.distance * 100) : "missing",
+                target?.droppedItem?.count ?? 0,
+              ].join("-"),
+            );
+            if (result.status !== "successful")
+              await logSnapshot("failed-pickup");
+          }
           if (result.status !== "successful") {
             // Fixed labels and fixture-relative numbers only. Keep the
             // exact failed action even when it was a compound supply step.
