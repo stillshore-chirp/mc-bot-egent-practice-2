@@ -303,12 +303,37 @@ export class Garden {
     )
       return;
     const plots = [...plan.plots];
+    const bank: Point[] = [];
     for (let x = -2; x <= 2; x++)
       for (let z = -2; z <= 2; z++) {
         const p = offset(plan.anchor, x, 0, z);
-        if (w.block(p) === "farmland" && !plots.some((q) => key(q) === key(p)))
-          plots.push(p);
+        if (plots.some((q) => key(q) === key(p))) continue;
+        const soil = w.block(p);
+        if (soil === "farmland") plots.push(p);
+        else if (
+          (soil === "grass_block" || soil === "dirt") &&
+          !s.repairs.some(
+            (r) => r.dimension === c.dimension && distance(r.position, p) < 4,
+          )
+        )
+          bank.push(p);
       }
+    // Only break new ground for a shortfall in the first loaf. Include
+    // surviving crops outside the old plan and check again after each seed.
+    const growing = plots.filter(
+      (p) =>
+        w.block(offset(p)) === "wheat" &&
+        !unsafe(p) &&
+        !unsafe(offset(p)) &&
+        !reservedSite(s, c.dimension, p) &&
+        !reservedSite(s, c.dimension, offset(p)),
+    ).length;
+    if (growing + (free.wheat ?? 0) < 3)
+      plots.push(
+        ...bank.sort(
+          (a, b) => distance(a, c.position) - distance(b, c.position),
+        ),
+      );
     return this.next(s, w, c, v, free, unsafe, eligible, true, {
       ...plan,
       plots,
