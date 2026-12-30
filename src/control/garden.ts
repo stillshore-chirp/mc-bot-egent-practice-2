@@ -211,38 +211,55 @@ function firstField(
   c: Context,
   home: Point,
   suitable: (p: Point) => boolean,
+  rebuild: boolean,
 ): Bed | undefined {
-  const checked = new Set<string>();
-  for (const water of w.fieldWater?.() ?? []) {
-    if (w.block(water) !== "water" || distance(water, home) > 44) continue;
-    for (let x = -4; x <= 3; x++)
-      for (let z = -4; z <= 3; z++) {
-        const p = offset(water, x, 0, z);
-        if (checked.has(key(p))) continue;
-        checked.add(key(p));
-        const plots = [
-          p,
-          offset(p, 1, 0, 0),
-          offset(p, 0, 0, 1),
-          offset(p, 1, 0, 1),
-        ];
-        if (
-          !plots.every(
-            (q) =>
-              distance(home, q) > 4 &&
-              ["grass_block", "dirt"].includes(w.block(q) ?? "") &&
-              suitable(q),
-          )
-        )
-          continue;
-        plots.sort((a, b) => distance(a, c.position) - distance(b, c.position));
-        return {
-          dimension: c.dimension,
-          anchor: plots[0] ?? p,
-          plots,
-          starting: true,
-        };
-      }
+  const water = (w.fieldWater?.() ?? []).filter(
+    (p) => w.block(p) === "water" && distance(p, home) <= 44,
+  );
+  // Prefer the original compact patch. A narrow riverbank can also
+  // support a full starting row when the old field has washed away.
+  const shapes = rebuild
+    ? ([
+        [2, 2],
+        [4, 1],
+        [1, 4],
+      ] as const)
+    : ([[2, 2]] as const);
+  const ground = new Map<string, boolean>();
+  const usableSoil = (p: Point) => {
+    const id = key(p);
+    if (!ground.has(id))
+      ground.set(
+        id,
+        distance(home, p) > 4 &&
+          ["grass_block", "dirt"].includes(w.block(p) ?? "") &&
+          suitable(p),
+      );
+    return ground.get(id);
+  };
+  for (const [width, depth] of shapes) {
+    const checked = new Set<string>();
+    for (const source of water)
+      for (let x = -4; x <= 5 - width; x++)
+        for (let z = -4; z <= 5 - depth; z++) {
+          const p = offset(source, x, 0, z);
+          if (checked.has(key(p))) continue;
+          checked.add(key(p));
+          if (!usableSoil(p)) continue;
+          const plots = Array.from({ length: 4 }, (_, i) =>
+            offset(p, i % width, 0, Math.floor(i / width)),
+          );
+          if (!plots.every(usableSoil)) continue;
+          plots.sort(
+            (a, b) => distance(a, c.position) - distance(b, c.position),
+          );
+          return {
+            dimension: c.dimension,
+            anchor: plots[0] ?? p,
+            plots,
+            starting: true,
+          };
+        }
   }
 }
 
@@ -262,7 +279,7 @@ export class Garden {
     unsafe: (p: Point) => boolean,
     eligible: (a: Step) => boolean,
     fallen: Step | undefined,
-    rebuild?: { prepareHoe: () => Step | undefined },
+    rebuild?: { prepareHoe: (bank: Point) => Step | undefined },
   ): Step | GardenWork | undefined {
     const existing =
       rebuild && s.garden && gardenLost(w, s.garden) ? undefined : s.garden;
@@ -301,7 +318,7 @@ export class Garden {
         this.initial?.dimension !== c.dimension ||
         !this.initial.plots.every((p) => distance(home, p) <= 48 && suitable(p))
       ) {
-        this.initial = firstField(w, c, home, suitable);
+        this.initial = firstField(w, c, home, suitable, !!rebuild);
       }
       if (!this.initial) {
         this.retry = Date.now() + 30000;
@@ -319,7 +336,8 @@ export class Garden {
     ).length;
     if (plants >= 3) return;
     if (!plan.plots.some(suitable)) return;
-    if (rebuild && !hoes.some((h) => free[h])) return rebuild.prepareHoe();
+    if (rebuild && !hoes.some((h) => free[h]))
+      return rebuild.prepareHoe(plan.anchor);
     if (!free.wheat_seeds) {
       if (fallen && eligible(fallen)) return fallen;
       if (s.locks.includes("dig") || s.locks.includes("move_to")) return;

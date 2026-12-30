@@ -139,6 +139,7 @@ interface Resources {
   visitField?: boolean;
   fieldDestination?: Point;
   timber?: Point;
+  fieldTimber?: true;
   timberRelay?: true;
   timberReturn?: Point;
   harvest?: Harvest;

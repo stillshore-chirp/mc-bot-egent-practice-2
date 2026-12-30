@@ -307,6 +307,7 @@ export function treeSearch(
   }: SupplyContext,
   {
     underground,
+    bank,
     needWood,
     surfaceFuel,
     departure,
@@ -321,6 +322,7 @@ export function treeSearch(
     prospecting,
   }: {
     underground: boolean;
+    bank: Point | undefined;
     needWood: boolean;
     surfaceFuel: boolean;
     departure: () => Action | undefined;
@@ -354,7 +356,7 @@ export function treeSearch(
         !prospecting.undergroundWork &&
         !prospecting.returningToBase);
     if (
-      (underground && !needWood && !surfaceTrip) ||
+      (underground && !needWood && !surfaceTrip && !bank) ||
       memory.timberTrip?.returning
     )
       return;
@@ -366,12 +368,20 @@ export function treeSearch(
     let skipped = 0;
     const repeated = exp?.supply;
     const purpose = (step: Action | undefined): Action | undefined =>
-      surfaceFuel && step?.timber ? { ...step, surfaceFuel: true } : step;
+      bank && step?.timber
+        ? { ...step, fieldTimber: true }
+        : surfaceFuel && step?.timber
+          ? { ...step, surfaceFuel: true }
+          : step;
     const step = timberStep(
       w,
       c,
       phase,
       (p, name) => {
+        // A surveyed bank can be lower than the home on a hill.
+        // Keep the tool trip near the row, within the replanting survey.
+        if (bank && (range(p, bank) > 24 || range(p, c.position) > 24))
+          return false;
         if (log && log !== name) return false;
         if (
           exp &&

@@ -447,7 +447,9 @@ export function firstFieldSearch(
     garden: Garden;
   },
 ) {
-  return (prepareHoe?: () => Step | undefined): Action | undefined => {
+  return (
+    prepareHoe?: (bank: Point) => Step | undefined,
+  ): Action | undefined => {
     if (prepareHoe) {
       // Only a confirmed washout can replace a remembered field.
       // Leave established crops and larger seed stocks to local recovery.

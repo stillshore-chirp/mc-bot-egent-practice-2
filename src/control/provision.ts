@@ -1138,7 +1138,7 @@ export class Provisioner {
       // Two points on the same bank can straddle the home radius.
       // Keep local planting available without authorizing a return from the mine.
       if (
-        planting &&
+        (planting || a.fieldTimber) &&
         c.position.y > front.work.y + 5 &&
         range(p, c.position) <= 32
       )
@@ -3726,7 +3726,6 @@ export class Provisioner {
     const wood = Object.keys(choices).filter(
       (k) => k.endsWith("_log") && total(k) > 0,
     );
-    const timberSearches = new Map<string, Action | undefined>();
     const missingHandle =
       front &&
       !pickCount &&
@@ -3778,26 +3777,29 @@ export class Provisioner {
     // cutting, collecting and reorienting. Only screen new optional trips.
     const fitsBreak = (p: Point, home: Point) =>
       35000 + 1000 * (range(p, c.position) + range(p, home)) <= breakLeft;
-    const tree = treeSearch(context, {
-      underground,
-      needWood,
-      surfaceFuel,
-      departure: () =>
-        (missingHandle || surfaceFuel) &&
-        !this.memory.timberTrip &&
-        !s.locks.includes("craft")
-          ? supplyExit(context, fedForWork, restricted, workEligible)?.step
-          : undefined,
-      timberSearches,
-      exp,
-      reversesWork,
-      workshopBreak,
-      fitsBreak,
-      dig,
-      workEligible,
-      memory: this.memory,
-      prospecting: this.prospect,
-    });
+    const treesFor = (bank?: Point) =>
+      treeSearch(context, {
+        bank,
+        underground,
+        needWood,
+        surfaceFuel,
+        departure: () =>
+          (missingHandle || surfaceFuel) &&
+          !this.memory.timberTrip &&
+          !s.locks.includes("craft")
+            ? supplyExit(context, fedForWork, restricted, workEligible)?.step
+            : undefined,
+        timberSearches: new Map<string, Action | undefined>(),
+        exp,
+        reversesWork,
+        workshopBreak,
+        fitsBreak,
+        dig,
+        workEligible,
+        memory: this.memory,
+        prospecting: this.prospect,
+      });
+    const tree = treesFor();
     if (
       missingHandle &&
       !s.smelting &&
@@ -3865,24 +3867,26 @@ export class Provisioner {
         (p) =>
           !restricted(p) && eligible(dig(p, "stone", "露出した自然石を採取")),
       );
-    const materials = recipeSearch(context, {
-      take,
-      drop,
-      free,
-      gatherSand,
-      choices,
-      total,
-      capacity,
-      sources,
-      naturalStone,
-      dig,
-      tree,
-      wood,
-      fallenLogs,
-      needMeal,
-      outsideRecovery,
-      memory: this.memory,
-    });
+    const recipesFor = (tree: ReturnType<typeof treeSearch>) =>
+      recipeSearch(context, {
+        take,
+        drop,
+        free,
+        gatherSand,
+        choices,
+        total,
+        capacity,
+        sources,
+        naturalStone,
+        dig,
+        tree,
+        wood,
+        fallenLogs,
+        needMeal,
+        outsideRecovery,
+        memory: this.memory,
+      });
+    const materials = recipesFor(tree);
     // The workshop and furnace share the same long approach. When it
     // stalled, use available field supplies before targeting the next cell.
     const stall = this.stalledDelivery;
@@ -4094,11 +4098,14 @@ export class Provisioner {
     }
     // A distant furnace can wait. Prepare a hoe only after locating
     // a usable replacement site, before travelling to a vanished crop.
-    const restart = firstField(() => {
+    const restart = firstField((bank) => {
       const task =
         take(hoes, 1) ??
         drop(hoes) ??
-        materials((free.cobblestone ?? 0) >= 2 ? "stone_hoe" : "wooden_hoe", 1);
+        recipesFor(treesFor(bank))(
+          (free.cobblestone ?? 0) >= 2 ? "stone_hoe" : "wooden_hoe",
+          1,
+        );
       if (eligible(task)) return task;
     });
     if (restart) return choose(restart, "食料の補充", "水辺で作付けを再開");
@@ -6010,6 +6017,7 @@ export class Provisioner {
       noteCut(s, before.dimension, stem.root, Date.now());
     if (
       a.timber &&
+      !a.fieldTimber &&
       base &&
       ["overworld", "minecraft:overworld"].includes(before.dimension)
     ) {

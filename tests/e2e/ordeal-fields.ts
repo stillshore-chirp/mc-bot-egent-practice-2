@@ -493,8 +493,10 @@ export async function firstFieldTrial(
   r: LocalRcon,
   bot: string,
   injured = false,
-  lost = false,
+  rebuild: boolean | "bank" = false,
 ) {
+  const bank = rebuild === "bank";
+  const lost = !!rebuild;
   const store = CompanionStore.open(":memory:");
   const w = client.survey;
   try {
@@ -514,7 +516,16 @@ export async function firstFieldTrial(
             "setblock 0 156 -1 crafting_table",
             "setblock 0 156 1 chest",
             "setblock 1 156 0 furnace",
-            "give " + bot + " stick 3",
+            ...(bank
+              ? [
+                  "fill 3 207 -5 12 207 6 stone",
+                  "fill 4 207 0 7 207 0 dirt",
+                  "setblock 7 207 1 water",
+                  "setblock 2 208 0 birch_log",
+                  "setblock 2 209 0 birch_leaves[persistent=true]",
+                  "give " + bot + " stone_pickaxe",
+                ]
+              : ["give " + bot + " stick 3"]),
             "give " + bot + " cobblestone 4",
             "fill 9 207 1 10 207 2 water",
           ]
@@ -525,7 +536,7 @@ export async function firstFieldTrial(
     // Check the survey from the high ground before starting the farming trial.
     if (
       w.context().position.y !== 226 ||
-      !w.fieldWater().some((p) => key(p) === "7,207,0")
+      !w.fieldWater().some((p) => key(p) === (bank ? "7,207,1" : "7,207,0"))
     )
       return false;
     checkpoint("sow-bank-below");
@@ -534,9 +545,18 @@ export async function firstFieldTrial(
     store.writeRoom(
       roomSchema.parse({
         // The chosen bank is inside the home radius. The player is just outside.
-        landmarks: { home: { x: lost ? 26 : -4, y: 208, z: 0 } },
+        landmarks: { home: { x: lost ? 26 : -4, y: bank ? 226 : 208, z: 0 } },
         ...(lost
           ? {
+              ...(bank
+                ? {
+                    experience: {
+                      ...initial(w.context().dimension, Date.now()),
+                      depart: 1,
+                      descended: true,
+                    },
+                  }
+                : {}),
               relay: {
                 dimension: w.context().dimension,
                 work: { x: 0, y: 156, z: 0 },
@@ -664,10 +684,23 @@ export async function firstFieldTrial(
         checkpoint("sow-returned-to-lost-plot");
         return false;
       }
-      if (step.op.kind === "dig" && step.expectedBlock !== "short_grass")
+      if (
+        step.op.kind === "dig" &&
+        step.expectedBlock !== "short_grass" &&
+        !(
+          bank &&
+          step.expectedBlock === "birch_log" &&
+          key(step.op.position) === "2,208,0"
+        )
+      )
         return false;
       await room.supply(step, dispatch, () => true);
-      if (step.op.kind === "dig" && w.block(step.op.position) === "air") cuts++;
+      if (
+        step.op.kind === "dig" &&
+        step.expectedBlock === "short_grass" &&
+        w.block(step.op.position) === "air"
+      )
+        cuts++;
       if (w.context().stock.wheat_seeds) seen = true;
       if (step.op.kind === "place" && w.block(step.op.position) === "wheat")
         walks = 0;
@@ -722,6 +755,9 @@ export async function firstFieldTrial(
       }
       if (lost)
         return (
+          (!bank ||
+            (w.block({ x: 2, y: 208, z: 0 }) === "air" &&
+              planted.every((p) => p.z === 0 && p.x >= 4 && p.x <= 7))) &&
           !!w.context().stock.stone_hoe &&
           !!roomSchema.parse(store.readRoom()).smelting
         );
