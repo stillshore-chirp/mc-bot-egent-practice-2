@@ -414,6 +414,72 @@ it("prefers recovery to more starter tools after a severe hit", () => {
   expect(next()?.op).toMatchObject({ kind: "craft" });
 });
 
+it.each(["climb", "turn", "protected", "locked", "gap", "recovering"] as const)(
+  "follows a connected switchback to a known field (%s)",
+  (mode) => {
+    const { store, world, agent, state, blocks } = setup();
+    const s = state(),
+      dimension = "overworld";
+    const work = { x: 0, y: 26, z: 0 },
+      chest = { ...work, z: 1 },
+      table = { ...work, z: -1 };
+    const anchor = { x: 12, y: 57, z: 3 };
+    s.landmarks = { home: { x: 28, y: 80, z: 3 } };
+    s.relay = {
+      dimension,
+      work,
+      entry: { ...work, x: -1 },
+      chest,
+      crafting_table: table,
+      placed: ["chest", "crafting_table"],
+      visits: 1,
+    };
+    s.garden = {
+      dimension,
+      anchor,
+      plots: [0, 1, 2, 3].map((n) => ({ ...anchor, z: 3 + n })),
+    };
+    const turn = { x: -16, y: 42, z: 1 };
+    if (mode === "protected")
+      s.zones = [{ dimension, kind: "protect", id: 1, a: turn, b: turn }];
+    if (mode === "locked") s.locks = ["move_to"];
+    store.writeRoom(s);
+    blocks.set(key(chest), "chest");
+    blocks.set(key(table), "crafting_table");
+    const floor = (x: number, y: number, z: number) =>
+      blocks.set(key({ x, y: y - 1, z }), "stone");
+    for (let i = 0; i <= 16; i++) {
+      floor(-i, 26 + i, 0);
+      floor(i - 16, 42 + i, 3);
+    }
+    if (mode !== "gap") floor(-16, 42, 1);
+    floor(-16, 42, 2);
+    for (let x = 1; x < 12; x++) floor(x, 58, 3);
+    blocks.set(key(anchor), "farmland");
+    const w = {
+      ...world,
+      context: () => ({
+        ...world.context(),
+        health: mode === "recovering" ? 8 : 13,
+        food: mode === "recovering" ? 19 : 16,
+        position:
+          mode === "turn"
+            ? { x: -15.5, y: 42, z: 0.5 }
+            : { ...work, x: 0.5, z: 0.5 },
+        stock: { stone_pickaxe: 1, torch: 8, wheat: 2 },
+      }),
+    };
+    const step = new ControlRoom(store, w, agent).provision(view, () => false);
+    if (mode === "climb" || mode === "turn") {
+      expect(step?.visitField).toBe(false);
+      expect(step?.op?.kind).toBe("move_to");
+      if (step?.op?.kind !== "move_to") throw Error();
+      if (mode === "climb") expect(step.op.position.x).toBeLessThan(0);
+      expect(step.op.position.y).toBeGreaterThan(mode === "turn" ? 42 : 26);
+    } else expect(step?.visitField).toBeUndefined();
+  },
+);
+
 it("uses short safe legs to return to known crops when rest cannot restore health", () => {
   const { store, world, agent, state } = setup();
   const anchor = { x: 44, y: 69, z: 0 };

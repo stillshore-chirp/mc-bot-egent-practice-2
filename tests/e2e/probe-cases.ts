@@ -181,6 +181,7 @@ export const cases = [
   "recover-crop",
   "garden-sparse",
   "garden-recovery",
+  "field-climb",
   "field-meal",
   "recover-bone-meal",
   "recover-work",

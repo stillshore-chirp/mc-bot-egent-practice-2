@@ -1756,7 +1756,20 @@ export class Provisioner {
       const start = firstField();
       if (start) return choose(start, "食料の補充", "最初の小麦畑を作る");
     }
-    if (!forage || (stranded && !recoveryField) || breakingOff) {
+    // The first bend of an ascent may still be far from the surface
+    // home. Give a due food trip the same chance on every leg. If it
+    // yields no work, the ordinary retreat below remains available.
+    const fieldAboveRelay =
+      front &&
+      !threatened &&
+      now >= fieldCheck &&
+      s.garden?.dimension === c.dimension &&
+      s.garden.anchor.y + 1 >= front.work.y + 8;
+    if (
+      !forage ||
+      (stranded && !recoveryField && !fieldAboveRelay) ||
+      breakingOff
+    ) {
       const back = chooseRetreat();
       if (back) return back;
     }
