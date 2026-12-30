@@ -1617,11 +1617,26 @@ export class Provisioner {
       if (eligible(step))
         return choose({ ...step, restoreButton: true }, "作業場の出入口を復旧");
     }
+    // A move can finish a tick before landing. A failed reach into the
+    // lower chest would put the meal on the storage retry timer.
+    const landingAtPantry = (a: Action) =>
+      front &&
+      a.op?.kind === "open_window" &&
+      a.op.target.kind === "block" &&
+      key(a.op.target.position) === key(front.chest) &&
+      key(feet) === key(front.work) &&
+      c.position.y > feet.y &&
+      !v.self.inWater &&
+      !threatened &&
+      w.onGround?.() === false;
     if (needMeal && !breakingOff && !s.locks.includes("open_window")) {
       stores.refresh(s, w, c, restricted);
       const meal = storedMeal(context, "ordinary") ?? stores.fetch(c, food, 4);
-      if (eligible(meal))
+      if (eligible(meal)) {
+        if (landingAtPantry(meal))
+          return pause("前線の作業床への着地を確認", 200);
         return choose(meal, "食料の補充", "回復用の食事を確保");
+      }
     }
     const gatherBerries = berrySearch(context, {
       needMeal,
@@ -1712,8 +1727,11 @@ export class Provisioner {
       checks.add("食料", "重傷のため移動前に手持ちの非常食を再評価");
       return;
     }
-    if (reserveMeal)
+    if (reserveMeal) {
+      if (landingAtPantry(reserveMeal))
+        return pause("前線の作業床への着地を確認", 200);
       return choose(reserveMeal, "食料の補充", "非常食を1個確保");
+    }
     const firstField = firstFieldSearch(context, {
       growing,
       miningJob,

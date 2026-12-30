@@ -543,6 +543,7 @@ export async function mealReturnTrial(
     | "bread"
     | "berries"
     | "pantry"
+    | "furnace"
     | "reserve"
     | "recovering"
     | "choice"
@@ -552,7 +553,8 @@ export async function mealReturnTrial(
   const wild = source !== "bread",
     work = source === "work",
     recovering = source === "recovering",
-    pantry = source === "pantry",
+    onFurnace = source === "furnace",
+    pantry = source === "pantry" || onFurnace,
     reserve = source === "reserve" || recovering || pantry,
     second = source === "second",
     emergency = reserve || source === "choice" || second;
@@ -645,6 +647,12 @@ export async function mealReturnTrial(
         ? [
             "setblock 10 208 -15 chest",
             "setblock 11 208 -15 furnace",
+            ...(onFurnace
+              ? [
+                  "setblock 10 209 -15 chest",
+                  "tp " + bot + " 11.5 209 -14.5 90 20",
+                ]
+              : []),
             "item replace block 10 208 -15 container.0 with rotten_flesh 23",
             "give " + bot + " spruce_planks 6",
             "give " + bot + " stick 5",
@@ -716,10 +724,18 @@ export async function mealReturnTrial(
       checkpoint("recover-home-wounded");
     }
     if (pantry) {
+      if (
+        onFurnace &&
+        (Math.floor(start.self.position.x) !== 11 ||
+          start.self.position.y !== 209 ||
+          Math.floor(start.self.position.z) !== -15)
+      )
+        throw new SmokeError("WORLD_FIXTURE_FAILED");
       const first = room.provision(start, () => false, "preview");
       checkpoint("recover-pantry-" + (first?.op?.kind ?? "none"));
       if (
-        first?.op?.kind !== "open_window" ||
+        (!onFurnace && first?.op?.kind !== "open_window") ||
+        !first ||
         !("take" in first) ||
         first.take.item !== "rotten_flesh" ||
         first.take.count !== 1
@@ -759,6 +775,20 @@ export async function mealReturnTrial(
         to: new Date().toISOString(),
         limit: 60,
       }).records;
+      if (onFurnace) {
+        const open = ops.find((o) => o.operation.kind === "open_window");
+        if (open) {
+          const feet = open.bodyEvidence.before.position;
+          if (
+            open.status !== "successful" ||
+            !feet ||
+            Math.floor(feet.y) !== home.y
+          ) {
+            checkpoint("pantry-open-" + open.status + "-y" + String(feet?.y));
+            return false;
+          }
+        }
+      }
       if (pantry && i % 32 === 0)
         checkpoint(
           "pantry-" +
