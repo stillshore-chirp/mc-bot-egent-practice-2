@@ -351,13 +351,21 @@ export class Garden {
     const anchor = w.block(plan.anchor);
     // A washout can take the marker as well as the planned row. In
     // that case look for surviving farmland in the original patch.
-    // A stale marker alone cannot justify tilling a new bank.
+    // A marker alone is insufficient. Confirm the entire planned row
+    // has disappeared before considering a fresh bank.
     const washedOut = anchor === "water" || anchor === "air";
     if (!washedOut && !isSoil(anchor)) return;
+    const erased =
+      plan.plots.length > 0 &&
+      plan.plots.every((p) => {
+        const block = w.block(p);
+        return block === "water" || block === "air";
+      });
+    const radius = washedOut && erased ? 4 : 2;
     const plots: Point[] = washedOut ? [] : [...plan.plots];
     const bank: Point[] = [];
-    for (let x = -2; x <= 2; x++)
-      for (let z = -2; z <= 2; z++) {
+    for (let x = -radius; x <= radius; x++)
+      for (let z = -radius; z <= radius; z++) {
         const p = offset(plan.anchor, x, 0, z);
         if (plots.some((q) => key(q) === key(p))) continue;
         const soil = w.block(p);
@@ -388,17 +396,46 @@ export class Garden {
       s.expedition?.frequent &&
       growing.length >= 3 &&
       supply < plan.plots.length &&
-      plan.plots.every((p) => {
-        const block = w.block(p);
-        return block === "water" || block === "air";
-      });
+      erased;
+    // Restart only a viable row for the first loaf. A three-cell row
+    // has a centre with two neighbours; do not till scattered dirt.
+    // Recompute after each action, keeping the original anchor fixed.
+    const rebuild = washedOut && erased && supply < 3;
+    if (rebuild) {
+      const soil = bank.filter(
+        (p) =>
+          !unsafe(p) &&
+          !unsafe(offset(p)) &&
+          canCultivate(s, w, c, p) &&
+          w.safeApproach?.(offset(p), "supply") !== false,
+      );
+      const row = [
+        ...soil,
+        ...growing,
+        ...plots.filter(
+          (p) => !unsafe(p) && !unsafe(offset(p)) && canCultivate(s, w, c, p),
+        ),
+      ];
+      const viable = new Set<string>();
+      for (const centre of row) {
+        const adjacent = row.filter((p) => distance(centre, p) === 1);
+        if (adjacent.length < 2) continue;
+        viable.add(key(centre));
+        for (const p of adjacent) viable.add(key(p));
+      }
+      plots.push(
+        ...soil
+          .filter((p) => viable.has(key(p)))
+          .sort((a, b) => distance(c.position, a) - distance(c.position, b)),
+      );
+    }
     if (replace || (!washedOut && supply < 3))
       plots.push(
         ...bank
           .filter((p) => !replace || growing.some((q) => distance(p, q) === 1))
           .sort((a, b) => distance(a, c.position) - distance(b, c.position)),
       );
-    return this.next(s, w, c, v, free, unsafe, eligible, true, {
+    return this.next(s, w, c, v, free, unsafe, eligible, !rebuild, {
       ...plan,
       plots,
     });

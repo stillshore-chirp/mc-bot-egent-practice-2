@@ -765,6 +765,96 @@ it.each([
 );
 
 it.each([
+  "lost",
+  "water",
+  "two plants",
+  "partial",
+  "dry",
+  "one cell",
+  "disjoint",
+  "protected",
+  "no seeds",
+  "unknown",
+  "locked",
+  "blocked",
+  "full",
+] as const)(
+  "restarts a destroyed wheat patch only on a verified bank (%s)",
+  (mode) => {
+    const { store, world, agent, blocks, state } = setup();
+    const s = state(),
+      dimension = "overworld";
+    const anchor = { x: 0, y: 69, z: 2 },
+      plots = [0, 1, 2, 3].map((z) => ({ ...anchor, x: 2, z }));
+    s.landmarks = { home: { ...origin, y: 94 } };
+    s.garden = { anchor, dimension, plots };
+    const first = { ...anchor, x: 2, z: 0 };
+    const soil = { ...anchor, x: mode === "water" ? -4 : -2 };
+    if (mode === "protected")
+      s.zones = [{ dimension, id: 1, kind: "protect", a: soil, b: soil }];
+    if (mode === "locked") s.locks = ["use"];
+    store.writeRoom(s);
+    if (mode !== "dry") blocks.set(key(anchor), "water");
+    if (mode === "partial") blocks.set(key(first), "stone");
+    if (mode === "blocked") blocks.set(key({ ...soil, y: 70 }), "stone");
+    const crops: Point[] = [];
+    for (const z of mode === "one cell"
+      ? [2]
+      : mode === "disjoint"
+        ? [2, 0, 4]
+        : [2, 1, 3]) {
+      const p = { ...soil, z };
+      if (mode === "full" || (mode === "two plants" && z !== 2)) {
+        blocks.set(key(p), "farmland");
+        const plant = { ...p, y: 70 };
+        blocks.set(key(plant), "wheat");
+        crops.push(plant);
+      } else blocks.set(key(p), "dirt");
+    }
+    const room = new ControlRoom(
+      store,
+      {
+        ...world,
+        block: (p) =>
+          mode === "unknown" && key(p) === key(first) ? null : world.block(p),
+        foodCrops: () => crops,
+        cropAge: () => 3,
+        context: () => ({
+          ...world.context(),
+          position:
+            mode === "water"
+              ? { x: 0.5, y: 68, z: 2.5 }
+              : { ...origin, x: -1.5, z: 2.5 },
+          health: 19,
+          food: 14,
+          stock: { stone_hoe: 1, wheat_seeds: mode === "no seeds" ? 1 : 4 },
+        }),
+      },
+      agent,
+    );
+    const step = room.provision(
+      {
+        ...view,
+        self: {
+          ...view.self,
+          inWater: mode === "water",
+          equipment: { hand: { name: "stone_hoe" } },
+        },
+      } as unknown as PlayerBodyObservation,
+      () => false,
+    );
+    if (mode === "lost" || mode === "two plants")
+      expect(step?.op).toMatchObject({
+        kind: "use",
+        target: { position: soil },
+      });
+    else if (mode === "water")
+      expect(step).toMatchObject({ garden: soil, op: { kind: "move_to" } });
+    else expect(step ?? {}).not.toHaveProperty("garden");
+  },
+);
+
+it.each([
   "short",
   "trampled",
   "dirt",
