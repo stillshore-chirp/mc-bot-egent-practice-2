@@ -1464,6 +1464,54 @@ describe("player body", () => {
     expect(result.itemCollectionOutcome).toBe("collected");
   });
 
+  it("interrupts a pickup approaching an unscreened creeper but permits a clear path", async () => {
+    vi.useFakeTimers();
+    try {
+      const fake = makeFakeBot(),
+        bot = fake.bot;
+      const item = addItemEntity(bot, 2, new Vec3(0.25, 65.5, -5.5));
+      registerFakeZombie(fake);
+      Object.assign(bot.registry.entitiesByName, {
+        creeper: { name: "creeper", type: "hostile", category: "Hostile mobs" },
+      });
+      const mob = addFakeZombieEntity(fake, 3);
+      Object.assign(mob, { name: "creeper" });
+      mob.position.set(0, 64, 7);
+      const body = new MineflayerPlayerBody(() => bot);
+      const controller = new AbortController();
+      const interrupt = vi.fn(() => controller.abort());
+      let finish!: () => void;
+      vi.spyOn(bot.pathfinder, "goto").mockImplementationOnce(
+        () =>
+          new Promise<void>((done) => {
+            finish = done;
+          }),
+      );
+      const run = body.execute(
+        { kind: "collect_item", entityId: item.id },
+        controller.signal,
+        true,
+        {
+          travelContact: (_, name) => name === "creeper",
+          onTravelThreat: interrupt,
+        },
+      );
+      await vi.advanceTimersByTimeAsync(300);
+      expect(interrupt).not.toHaveBeenCalled();
+      mob.position.set(0, 64, -7);
+      await vi.advanceTimersByTimeAsync(300);
+      const seen = interrupt.mock.calls.length;
+      controller.abort();
+      finish();
+      await vi.advanceTimersByTimeAsync(300);
+      await run;
+      expect(seen).toBe(1);
+      expect(interrupt).toHaveBeenCalledWith(mob.id);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("follows a currently visible item entity and confirms pickup by entity ID", async () => {
     const fake = makeFakeBot();
     const item = addItemEntity(fake.bot, 2, new Vec3(0.25, 65.5, -5.5));

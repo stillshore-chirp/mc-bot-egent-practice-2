@@ -1542,3 +1542,125 @@ export async function blastStepTrial(
     (await body.observe()).self.health === top.self.health
   );
 }
+
+// The item is visible first. Introduce the threat only after walking
+// has begun, then remove it once the companion has backed away.
+export async function blastPickupTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+  owner: string,
+  create: Create,
+) {
+  const store = CompanionStore.open(":memory:", { ownerUsername: owner });
+  const runtime = create(body, owner, store, makeRoom(client, store));
+  const enemy = "@e[tag=pickup_pursuit,limit=1]";
+  try {
+    for (const cmd of [
+      "time set 3000",
+      "clear " + bot,
+      "give " + bot + " stone_pickaxe",
+      "give " + bot + " bread 8",
+      "give " + bot + " torch 24",
+      "fill -14 207 -2 14 211 2 stone",
+      "fill -13 208 0 13 210 0 air",
+      "tp " + bot + " 0.5 208 0.5 -90 0",
+      'summon item 8.5 208 0.5 {Item:{id:"minecraft:raw_iron",count:1},Motion:[0.0d,0.0d,0.0d]}',
+    ])
+      await r.command(cmd);
+    await delay(600);
+    const start = await body.observe();
+    if (
+      !start.perception.nearbyDroppedItems?.entities.some(
+        (e) => e.droppedItem?.name === "raw_iron",
+      ) ||
+      visibleThreats(start, owner).length
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    const from = new Date().toISOString();
+    await runtime.start();
+    let appeared = false,
+      cleared = false,
+      peak = 0;
+    for (let i = 0; i < 160; i++) {
+      await delay(80);
+      const v = await body.observe();
+      const x = v.self.position.x;
+      if (v.self.health !== start.self.health)
+        throw new SmokeError("SERVER_READBACK_MISMATCH");
+      if (
+        !appeared &&
+        x > 1 &&
+        store.snapshot().activeOperation?.operation.kind === "collect_item"
+      ) {
+        await expectRconSuccess(
+          r,
+          'summon creeper 9.5 208 0.5 {NoAI:1b,PersistenceRequired:1b,Tags:["pickup_pursuit"]}',
+        );
+        checkpoint("pickup-approach-" + x.toFixed(1));
+        appeared = true;
+      }
+      if (!cleared) {
+        peak = Math.max(peak, x);
+        if (x >= 6) throw new SmokeError("MOVE_NOT_CONFIRMED");
+        if (appeared && x < -2) {
+          const p = await readServerPosition(r, bot);
+          const m = await readServerPosition(r, enemy);
+          if (
+            m.x - p.x < 11 ||
+            (await readInventoryCount(
+              r,
+              bot,
+              "raw_iron",
+              "#before",
+              "fixture",
+            )) !== 0
+          )
+            throw new SmokeError("SERVER_READBACK_MISMATCH");
+          checkpoint(
+            "pickup-peak-" + peak.toFixed(1) + "-gap-" + (m.x - p.x).toFixed(1),
+          );
+          // Keep the threat present across the next decision.
+          for (let t = 0; t < 36; t++) {
+            await delay(100);
+            if ((await body.observe()).self.position.x > 0.5) {
+              checkpoint("pickup-reversed");
+              throw new SmokeError("MOVE_NOT_CONFIRMED");
+            }
+          }
+          await r.command("kill " + enemy);
+          cleared = true;
+        }
+      } else if (client.survey.context().stock.raw_iron === 1) {
+        const ops = store.readOutcomeHistory({
+          from,
+          to: new Date().toISOString(),
+          limit: 30,
+        }).records;
+        if (
+          !ops.some(
+            (a) =>
+              a.operation.kind === "collect_item" && a.status === "interrupted",
+          ) ||
+          !ops.every((a) => a.bodyEvidence.sameLife) ||
+          (await readInventoryCount(
+            r,
+            bot,
+            "raw_iron",
+            "#after",
+            "fixture",
+          )) !== 1
+        )
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
+        checkpoint("pickup-resumed");
+        return true;
+      }
+    }
+    throw new SmokeError("JOURNEY_INCOMPLETE");
+  } finally {
+    await runtime.shutdown();
+    store.close();
+    await r.command("kill " + enemy);
+  }
+}

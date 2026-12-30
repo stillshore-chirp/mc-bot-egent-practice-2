@@ -1242,12 +1242,15 @@ export class CompanionRuntime {
       (ownerWake || wake.mode === "damage_reflex") &&
       (activeBody?.operation.kind === "look_sweep" ||
         activeBody?.operation.kind === "collect_item");
+    const pickupThreat =
+      wake.travelThreat !== undefined &&
+      activeBody?.operation.kind === "collect_item";
     let maintenanceInterruptGeneration: number | undefined;
     if (
       activeBody !== undefined &&
       maintenanceAction !== undefined &&
       this.#maintenanceActionInFlight &&
-      (ownerMaintenanceInterrupt || collectionDamageInterrupt)
+      (ownerMaintenanceInterrupt || collectionDamageInterrupt || pickupThreat)
     ) {
       // These operations have no open window to clean up; let the newer wake
       // stop them before maintenance can continue to another candidate.
@@ -1256,11 +1259,13 @@ export class CompanionRuntime {
       this.#pendingWake = wake;
       activeBody.controller.abort(
         new Error(
-          collectionDamageInterrupt
-            ? "Damage response interrupted automatic item collection"
-            : activeBody.operation.kind === "collect_item"
-              ? "Owner action superseded automatic item collection"
-              : "Owner action superseded the automatic equipment sweep",
+          pickupThreat
+            ? "Threat interrupted automatic item collection"
+            : collectionDamageInterrupt
+              ? "Damage response interrupted automatic item collection"
+              : activeBody.operation.kind === "collect_item"
+                ? "Owner action superseded automatic item collection"
+                : "Owner action superseded the automatic equipment sweep",
         ),
       );
     }
@@ -5113,6 +5118,26 @@ export class CompanionRuntime {
           operation.kind === "collect_item")
           ? {
               ...checks,
+              ...(operation.kind === "collect_item" &&
+                !damageReflex &&
+                this.#body.worksite && {
+                  travelContact: (_id: number, name: string) =>
+                    name === "creeper",
+                  onTravelThreat: (entityId: number) => {
+                    if (
+                      this.#activeBody?.operationId === operationId &&
+                      this.#isBodyDispatchAllowed(generation) &&
+                      room.mode === "auto" &&
+                      !this.#pendingWake &&
+                      !this.#damageReflexPending
+                    ) {
+                      this.#fireWake({
+                        reason: "Reassess creeper on pickup route",
+                        travelThreat: entityId,
+                      });
+                    }
+                  },
+                }),
               ...(!checks?.walkOnly && {
                 terrain: () =>
                   this.#isBodyDispatchAllowed(generation) &&

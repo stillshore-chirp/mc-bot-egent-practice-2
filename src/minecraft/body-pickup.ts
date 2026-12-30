@@ -1,3 +1,4 @@
+import { travelThreat } from "./player-body-observation.js";
 import { walkingHeight } from "./footing.js";
 import { navigate } from "./terrain-route.js";
 import type { Bot } from "mineflayer";
@@ -138,6 +139,7 @@ async function collectItem(
   signal: AbortSignal,
   active: ActiveOperation,
 ): Promise<void> {
+  let interrupt = active.checks?.onTravelThreat;
   let pathPromise: Promise<void> | undefined;
   let pathTargetKey: string | undefined;
   let settledTargetKey: string | undefined;
@@ -339,6 +341,24 @@ async function collectItem(
       ).distanceTo(
         new Vec3(targetPosition.x, targetPosition.y, targetPosition.z),
       );
+      // Recheck on the same poll that tracks the moving drop, before
+      // starting or continuing a walk. Passive pickups need no detour.
+      if (
+        interrupt &&
+        distance > itemCollectionPickupDistance &&
+        hooks.isCurrentAction(bot, signal, active)
+      ) {
+        const threat = travelThreat(
+          bot,
+          targetPosition,
+          active.checks?.travelContact,
+        );
+        if (threat !== undefined) {
+          interrupt(threat);
+          interrupt = undefined;
+          throwIfAborted(signal);
+        }
+      }
       const goal = pickupCell(bot, targetPosition);
       const targetKey = blockKey(goal);
       // Euclidean proximity does not guarantee that the pickup boxes overlap.
