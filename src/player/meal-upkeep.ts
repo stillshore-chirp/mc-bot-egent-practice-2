@@ -34,6 +34,7 @@ export type MealPriority = "eat" | "check-reserve" | "provision";
 
 // One instance per runtime. No timers, operation dispatch or wake ownership.
 export class MealUpkeep {
+  #healing?: { health: number; until: number; dimension: string } | undefined;
   #foodPickupSuppressed = new Set<string>();
   #foodPickupSuppressedAtFood: number | undefined;
   #foodChestSuppressed = new Set<string>();
@@ -430,6 +431,44 @@ export class MealUpkeep {
     }
     this.#failedFoodAttemptFingerprint = undefined;
     this.#foodUseSuppressedFingerprint = undefined;
+    const { health } = after.self;
+    this.#healing =
+      health !== null &&
+      health > 0 &&
+      health < recoveryHealth &&
+      after.self.food >= 18
+        ? { health, until: Date.now() + 6000, dimension: after.dimension }
+        : undefined;
+    return true;
+  }
+
+  // Only defer a new idle excursion. A meal buys one regeneration
+  // interval plus observation time. Renew it only on actual healing.
+  recovering(v: PlayerBodyObservation, now: number) {
+    const prior = this.#healing;
+    if (!prior) return false;
+    const s = v.self;
+    if (
+      now >= prior.until ||
+      v.dimension !== prior.dimension ||
+      s.health === null ||
+      s.health < prior.health ||
+      s.health >= recoveryHealth ||
+      (s.food ?? 0) < 18 ||
+      s.inWater ||
+      s.inLava ||
+      s.onFire ||
+      s.suffocating ||
+      s.sleeping ||
+      visibleThreats(v, this.#ownerUsername).length
+    ) {
+      this.#healing = undefined;
+      return false;
+    }
+    if (s.health > prior.health) {
+      prior.health = s.health;
+      prior.until = now + 6000;
+    }
     return true;
   }
 }

@@ -3154,11 +3154,12 @@ export class CompanionRuntime {
         !snapshot.activeOperation &&
         !observation.window &&
         this.#room?.mode === "auto" &&
-        this.#indoorSupplies(observation)
+        (this.#indoorSupplies(observation) ||
+          this.#meals.recovering(observation, Date.now()))
       ) {
         this.#setWakeTimer(
           2500,
-          { reason: "reassess local tasks after retreat" },
+          { reason: "reassess local tasks after retreat or a meal" },
           true,
         );
         return;
