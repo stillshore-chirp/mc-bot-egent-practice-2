@@ -993,6 +993,22 @@ export async function verifyOrdeal(
         blindMealTrial(client, body, r, bot, owner, create, true),
       "blind-meal": () => blindMealTrial(client, body, r, bot, owner, create),
       wounded: () => woundedTrial(client, body, r, bot, owner, create),
+      "blast-resume": async () => {
+        // Reproduce a prior harvest in the shared yard before setup.
+        for (const [at, item] of [
+          ["-1.5 70 7.5", "wheat_seeds"],
+          ["-2.5 70 10.5", "wheat"],
+        ] as const)
+          await expectRconSuccess(
+            r,
+            "summon item " +
+              at +
+              ' {Item:{id:"minecraft:' +
+              item +
+              '",count:1},Motion:[0.0d,0.0d,0.0d]}',
+          );
+        return chaseTrial(client, body, r, bot, owner, create, true, "creeper");
+      },
       chase: () => chaseTrial(client, body, r, bot, owner, create),
       creeper: () => digContactTrial("creeper", client, body, r, bot, owner),
       "armored-ore": () => armoredOreTrial(client, body, r, bot, owner),
