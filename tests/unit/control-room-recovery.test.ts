@@ -151,6 +151,9 @@ it.each([
   "fed",
   "return",
   "roof",
+  "furnace",
+  "landing",
+  "grounded",
   "irrigation",
   "wet at camp",
   "empty at surface",
@@ -231,11 +234,19 @@ it.each([
         ...world,
         baseChests: () => [chest],
         safeApproach: () => true,
+        onGround: () => mode !== "landing",
         foodCrops: () => (below ? [] : [crop]),
         cropAge: () => (mode === "ripe" ? 7 : 3),
         context: () => ({
           ...world.context(),
-          position: mode === "roof" ? { ...origin, y: 72 } : origin,
+          position:
+            mode === "roof"
+              ? { ...origin, y: 72 }
+              : mode === "furnace"
+                ? { x: 1.5, y: 71, z: -0.5 }
+                : mode === "landing" || mode === "grounded"
+                  ? { ...origin, y: 70.23 }
+                  : origin,
           health: mode === "healthy" ? 20 : 4,
           food: mode === "fed" ? 19 : 15,
           stock,
@@ -258,7 +269,7 @@ it.each([
       undefined,
       mode === "unchanged",
     );
-    if (mode === "roof")
+    if (mode === "roof" || mode === "furnace")
       expect(action).toMatchObject({
         op: {
           kind: "move_to",
@@ -276,6 +287,7 @@ it.each([
         },
         take: { item: "rotten_flesh", count: 1 },
       });
+    else if (mode === "landing") expect(action).toBeUndefined();
     else if (mode === "fed") expect(action?.op?.kind).toBe("craft");
     else if (mode === "bread")
       expect(action).toMatchObject({ take: { item: "bread" } });
@@ -283,6 +295,7 @@ it.each([
       expect(action?.op).toMatchObject({ kind: "dig", position: crop });
     else if (
       mode === "reserve" ||
+      mode === "grounded" ||
       mode === "ordinary" ||
       mode === "underground"
     )

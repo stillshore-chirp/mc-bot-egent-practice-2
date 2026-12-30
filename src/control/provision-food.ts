@@ -171,13 +171,15 @@ export function storedMeal(
       if (!stock?.[item] || !canReceive(v.self.inventory, item)) continue;
       const take = stores.takeAtCamp(s, w, c, site.chest, item, count);
       if (!take) continue;
-      // A radius around the box can finish on the roof above a stack.
+      // A short approach can end on a furnace beside a stack. The
+      // upper chest then hides the lower one even one block up.
       // Approach the landing we used to access this relay instead.
       if (
         site === front &&
         (returning ||
           (take.op?.kind === "open_window" &&
-            Math.abs(Math.floor(c.position.y) - front.work.y) > 1))
+            (Math.floor(c.position.y) > front.work.y ||
+              Math.floor(c.position.y) < front.work.y - 1)))
       ) {
         const { op, phase } = move(
           front.work,

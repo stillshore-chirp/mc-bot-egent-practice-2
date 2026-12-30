@@ -655,6 +655,8 @@ export async function verifyOrdeal(
         mealReturnTrial(client, body, r, bot, owner, create, "choice"),
       "recover-between": () =>
         mealReturnTrial(client, body, r, bot, owner, create, "recovering"),
+      "recover-furnace": () =>
+        mealReturnTrial(client, body, r, bot, owner, create, "furnace"),
       "recover-pantry": () =>
         mealReturnTrial(client, body, r, bot, owner, create, "pantry"),
       "recover-reserve": () =>
