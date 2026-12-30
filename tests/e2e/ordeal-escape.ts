@@ -1087,6 +1087,22 @@ export async function chaseTrial(
   try {
     await r.command(single ? "time set 4000" : "time set 12700");
     await r.command("tp " + bot + " 15.5 70 -15.5");
+    if (blastExit) {
+      // This control starts without cargo or a pickup target. Drops left
+      // around the shared chest and field can win the return trip before
+      // the ore is reached. Never clear drops once the trial has begun.
+      const oldDrops = "@e[type=item,x=-8,y=68,z=-5,dx=14,dy=5,dz=17]";
+      await r.command("kill " + oldDrops);
+      await r.command("scoreboard players set #debris fixture 0");
+      await r.command(
+        "execute if entity " +
+          oldDrops +
+          " run scoreboard players set #debris fixture 1",
+      );
+      if ((await readScore(r, "#debris", "fixture")) !== 0)
+        throw new SmokeError("WORLD_FIXTURE_FAILED");
+      checkpoint("blast-yard-clear");
+    }
     if (single) {
       // Isolate the ore choice from the separate yard repair fixtures.
       await r.command("fill 4 69 1 6 69 3 grass_block");
@@ -1609,15 +1625,27 @@ export async function chaseTrial(
                 c.food,
                 c.stock.stone_pickaxe ?? 0,
                 client.survey.ironSites().some((p) => key(p) === key(ore)),
-                records.map(({ operation: op, status }) => [
+                records.map(({ operation: op, status, bodyEvidence }) => [
                   op.kind,
                   status,
                   op.kind === "move_to" || op.kind === "dig"
                     ? [op.position.x, op.position.y, op.position.z].map(
                         Math.round,
                       )
-                    : [],
+                    : op.kind === "collect_item"
+                      ? [
+                          exposed.perception.nearbyDroppedItems?.entities.find(
+                            (e) => e.id === op.entityId,
+                          )?.droppedItem?.name ?? null,
+                          bodyEvidence.reasonCode,
+                          bodyEvidence.after.position?.x,
+                          bodyEvidence.after.position?.z,
+                        ]
+                      : [],
                 ]),
+                Object.entries(c.stock)
+                  .filter(([, count]) => count > 0)
+                  .slice(0, 12),
               ]),
             );
           }

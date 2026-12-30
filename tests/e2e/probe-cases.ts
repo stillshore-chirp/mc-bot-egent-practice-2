@@ -255,6 +255,7 @@ export const cases = [
   "blast-step",
   "blast-bend",
   "blast-pickup",
+  "blast-resume",
   "armored-fixed",
   "armored-return",
   "repair-order",
