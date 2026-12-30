@@ -1935,3 +1935,55 @@ it("steps out of irrigation only for a partial view of the tended field", async 
   ripe = true;
   expect(next()?.op).toMatchObject({ kind: "dig", position: first });
 });
+
+it.each([
+  ["iron_sword", 2.67, 7, 0, true],
+  ["iron_sword", 4, 3, 0, false],
+  ["iron_sword", 6, 17, 0, false],
+  ["iron_chestplate", 4, 5, 3, true],
+  ["stone_pickaxe", 4, 14, 0, true],
+  ["shield", 4, 8, 0, true],
+  ["bread", 4, 12, 0, false],
+] as const)(
+  "checks the trip to %s even outside the recovery area at health %s, distance %s, rise %s",
+  (name, health, x, rise, defer) => {
+    const { world, store, agent } = setup();
+    const point = { ...origin, x, y: origin.y + rise, dimension: "overworld" };
+    const observed = {
+      ...view,
+      self: { ...view.self, position: origin, health, food: 15 },
+      perception: {
+        ...view.perception,
+        nearbyDroppedItems: {
+          entities: [
+            {
+              id: 5,
+              distance: Math.hypot(x, rise),
+              position: point,
+              droppedItem: { name, count: 1 },
+            },
+          ],
+        },
+      },
+    } as unknown as PlayerBodyObservation;
+    const room = new ControlRoom(
+      store,
+      {
+        ...world,
+        context: () => ({
+          ...world.context(),
+          health,
+          food: 15,
+          stock: { stone_sword: 1 },
+        }),
+      },
+      agent,
+    );
+    expect(room.atLoss(point, "overworld")).toBe(false);
+    const op = room.provision(observed, () => false)?.op;
+    if (defer) expect(op?.kind).not.toBe("collect_item");
+    else if (name === "iron_sword")
+      expect(op).toMatchObject({ kind: "collect_item", entityId: 5 });
+    expect(room.contestedPickup(observed, point, name)).toBe(defer);
+  },
+);
