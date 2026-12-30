@@ -150,6 +150,7 @@ it.each([
   "underground",
   "fed",
   "return",
+  "roof",
   "irrigation",
   "wet at camp",
   "empty at surface",
@@ -234,6 +235,7 @@ it.each([
         cropAge: () => (mode === "ripe" ? 7 : 3),
         context: () => ({
           ...world.context(),
+          position: mode === "roof" ? { ...origin, y: 72 } : origin,
           health: mode === "healthy" ? 20 : 4,
           food: mode === "fed" ? 19 : 15,
           stock,
@@ -256,9 +258,22 @@ it.each([
       undefined,
       mode === "unchanged",
     );
-    if (mode === "return" || mode === "irrigation")
+    if (mode === "roof")
       expect(action).toMatchObject({
-        op: { kind: "move_to", position: { y: 34 } },
+        op: {
+          kind: "move_to",
+          position: { x: 0.5, y: 70, z: 0.5 },
+          range: 0.45,
+        },
+        take: { item: "rotten_flesh", count: 1 },
+      });
+    else if (mode === "return" || mode === "irrigation")
+      expect(action).toMatchObject({
+        op: {
+          kind: "move_to",
+          position: { x: 0.5, y: 34, z: 0.5 },
+          range: 0.45,
+        },
         take: { item: "rotten_flesh", count: 1 },
       });
     else if (mode === "fed") expect(action?.op?.kind).toBe("craft");

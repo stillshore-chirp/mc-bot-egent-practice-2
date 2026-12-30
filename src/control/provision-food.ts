@@ -170,8 +170,26 @@ export function storedMeal(
     for (const item of items) {
       if (!stock?.[item] || !canReceive(v.self.inventory, item)) continue;
       const take = stores.takeAtCamp(s, w, c, site.chest, item, count);
+      if (!take) continue;
+      // A radius around the box can finish on the roof above a stack.
+      // Approach the landing we used to access this relay instead.
       if (
-        take?.op?.kind === (returning ? "move_to" : "open_window") &&
+        site === front &&
+        (returning ||
+          (take.op?.kind === "open_window" &&
+            Math.abs(Math.floor(c.position.y) - front.work.y) > 1))
+      ) {
+        const { op, phase } = move(
+          front.work,
+          "前線の食料を受け取れる作業位置に戻る",
+          0.45,
+        );
+        if (op?.kind !== "move_to") continue;
+        const approach = { ...take, op, phase };
+        if (eligible(approach)) return approach;
+      } else if (
+        !returning &&
+        take.op?.kind === "open_window" &&
         eligible(take)
       )
         return take;
