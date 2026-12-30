@@ -185,6 +185,7 @@ export const cases = [
   "field-trampled",
   "field-deficit",
   "field-washout",
+  "field-flooded",
   "field-drop",
   "field-edge",
   "field-climb",

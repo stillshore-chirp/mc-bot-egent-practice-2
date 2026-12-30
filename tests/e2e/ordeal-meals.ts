@@ -194,6 +194,7 @@ export async function fieldClimbTrial(
     | "unripe"
     | "margin"
     | "edge"
+    | "flooded"
     | "washout"
     | "deficit"
     | "trampled" = "ripe",
@@ -201,7 +202,7 @@ export async function fieldClimbTrial(
   const margin = stage === "margin",
     trampled = stage === "trampled",
     deficit = stage === "deficit" || trampled,
-    washout = stage === "washout",
+    washout = stage === "washout" || stage === "flooded",
     edge = stage === "edge",
     delayed = stage === "margin" || stage === "unripe";
   const store = CompanionStore.open(":memory:", { ownerUsername: owner });
@@ -226,7 +227,7 @@ export async function fieldClimbTrial(
       },
       garden: {
         dimension,
-        anchor,
+        anchor: stage === "flooded" ? { ...anchor, z: -14 } : anchor,
         plots: [0, 1, 2, 3].map((n) => ({
           ...anchor,
           x: washout || deficit ? 19 : anchor.x,
@@ -331,6 +332,7 @@ export async function fieldClimbTrial(
         ].join("-"),
     );
     if (
+      (stage === "flooded" && w.block({ ...anchor, z: -14 }) !== "water") ||
       start.health !== (margin ? 20 : 13) ||
       start.food !== (margin ? 14 : 16) ||
       (margin && sight.self.foodSaturation !== 0) ||

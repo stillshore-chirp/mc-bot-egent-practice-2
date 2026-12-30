@@ -748,6 +748,10 @@ it.each([
 
 it.each([
   "lost",
+  "flooded",
+  "crater",
+  "erased",
+  "submerged",
   "partial",
   "protected",
   "reserved",
@@ -792,7 +796,17 @@ it.each([
       },
     ];
   store.writeRoom(s);
-  blocks.set(key(anchor), "farmland");
+  const damaged = ["flooded", "crater", "erased", "submerged"].includes(mode);
+  blocks.set(
+    key(anchor),
+    damaged ? (mode === "crater" ? "air" : "water") : "farmland",
+  );
+  if (damaged)
+    blocks.set(
+      key({ ...anchor, x: -1 }),
+      mode === "erased" ? "dirt" : "farmland",
+    );
+  if (mode === "submerged") blocks.set(key({ ...plant, x: -1 }), "water");
   if (mode !== "dry") blocks.set(key({ ...anchor, x: 1 }), "water");
   if (mode === "occupied") blocks.set(key(plant), "wheat");
   if (mode === "valid" || mode === "partial") {
@@ -810,6 +824,7 @@ it.each([
         health: 13,
         food: 16,
         stock: {
+          stone_hoe: damaged ? 1 : 0,
           stone_pickaxe: 1,
           torch: 8,
           wheat_seeds: mode === "no seed" ? 0 : 11,
@@ -838,13 +853,24 @@ it.each([
         } as unknown as PlayerBodyObservation)
       : view;
   const action = room.provision(observation, () => false);
-  if (mode === "lost" || mode === "partial" || mode === "valid") {
+  if (
+    mode === "flooded" ||
+    mode === "crater" ||
+    mode === "lost" ||
+    mode === "partial" ||
+    mode === "valid"
+  ) {
     expect(action?.op).toMatchObject({
       kind: "place",
       item: "wheat_seeds",
-      position: mode === "valid" ? { ...plant, x: 2 } : plant,
+      position: damaged
+        ? { ...plant, x: -1 }
+        : mode === "valid"
+          ? { ...plant, x: 2 }
+          : plant,
     });
-  } else
+  } else if (damaged) expect(action ?? {}).not.toHaveProperty("garden");
+  else
     expect(action?.op).not.toMatchObject({
       kind: "place",
       item: "wheat_seeds",

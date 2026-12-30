@@ -298,13 +298,16 @@ export class Garden {
     if (
       plan?.dimension !== c.dimension ||
       (free.wheat_seeds ?? 0) < 2 ||
-      distance(plan.anchor, c.position) > 6 ||
-      // A trampled anchor can still identify the same field. Each cell
-      // must separately pass the soil, water and protection checks below.
-      !isSoil(w.block(plan.anchor))
+      distance(plan.anchor, c.position) > 6
     )
       return;
-    const plots = [...plan.plots];
+    const anchor = w.block(plan.anchor);
+    // A washout can take the marker as well as the planned row. In
+    // that case only reuse surviving farmland in the original patch.
+    // A stale marker alone cannot justify tilling a new bank.
+    const washedOut = anchor === "water" || anchor === "air";
+    if (!washedOut && !isSoil(anchor)) return;
+    const plots: Point[] = washedOut ? [] : [...plan.plots];
     const bank: Point[] = [];
     for (let x = -2; x <= 2; x++)
       for (let z = -2; z <= 2; z++) {
@@ -313,6 +316,7 @@ export class Garden {
         const soil = w.block(p);
         if (soil === "farmland") plots.push(p);
         else if (
+          !washedOut &&
           (soil === "grass_block" || soil === "dirt") &&
           !s.repairs.some(
             (r) => r.dimension === c.dimension && distance(r.position, p) < 4,
