@@ -462,6 +462,7 @@ export async function localTimberTrial(
   r: LocalRcon,
   bot: string,
   mode:
+    | "contact"
     | "pending"
     | "early"
     | "miss"
@@ -472,7 +473,8 @@ export async function localTimberTrial(
     | "ring"
     | "yard",
 ) {
-  const pending = mode === "pending",
+  const contact = mode === "contact",
+    pending = mode === "pending",
     early = mode === "early",
     miss = mode === "miss",
     ring = mode === "ring",
@@ -523,7 +525,7 @@ export async function localTimberTrial(
             "setblock -21 208 -19 spruce_fence_gate[facing=east,open=false]",
           ]
         : []),
-      ...(early || relay
+      ...(early || relay || contact
         ? [-26, -18, -10, -3].map((x) => `setblock ${x} 207 -18 sea_lantern`)
         : []),
       ...(pending
@@ -639,7 +641,7 @@ export async function localTimberTrial(
       roomSchema.parse({
         // Keep the broken floor and the route comparison free of optional
         // pillars and lighting work. Movement and tree selection stay live.
-        ...(splitFloor || relay ? { locks: ["place"] } : {}),
+        ...(splitFloor || relay || contact ? { locks: ["place"] } : {}),
         landmarks: { home },
         ...(pending
           ? {
@@ -677,7 +679,7 @@ export async function localTimberTrial(
     let crossed = false;
     let checkedRoute = false;
     const fault = { injected: false };
-    for (let i = 0; i < (miss ? 12 : 6); i++) {
+    for (let i = 0; i < (miss || contact ? 12 : 6); i++) {
       const a = room.provision(await body.observe(), () => false);
       const op = a?.op;
       checkpoint(
@@ -688,6 +690,30 @@ export async function localTimberTrial(
           "-" +
           String(Math.floor(client.survey.context().position.x - home.x)),
       );
+      if (contact && a?.timberReturn && op?.kind === "move_to") {
+        if (fault.injected || client.survey.context().stock.birch_log)
+          throw new SmokeError("JOURNEY_INCOMPLETE");
+        let active = true;
+        const current = () => active;
+        // Inject only dispatch cancellation by defense. The interrupted
+        // return and the next choice both come from the live planner.
+        await room.supply(
+          a,
+          async () => {
+            active = false;
+            fault.injected = true;
+            return null;
+          },
+          current,
+          () => true,
+        );
+        if (current()) throw new SmokeError("WORLD_FIXTURE_FAILED");
+        await r.command("setblock -5 208 -17 birch_log");
+        await r.command("setblock -5 209 -17 birch_leaves[persistent=true]");
+        checkpoint("empty-return-contact");
+        await delay(500);
+        continue;
+      }
       if (relay && !checkedRoute && op?.kind !== "equip") {
         checkedRoute = true;
         const switched =
@@ -766,6 +792,17 @@ export async function localTimberTrial(
         () => true,
       );
       await delay(fault.injected ? 750 : 450);
+      if (
+        contact &&
+        !fault.injected &&
+        op.kind === "move_to" &&
+        a.timber &&
+        client.survey.context().position.x - home.x > 16
+      ) {
+        await r.command("setblock -6 208 -20 air");
+        await delay(450);
+        checkpoint("timber-target-lost");
+      }
       crossed ||= client.survey.context().position.x - home.x > 16;
       if (client.survey.context().stock.birch_log) break;
     }
@@ -795,9 +832,11 @@ export async function localTimberTrial(
     }
     await r.command("scoreboard players set #localTree fixture 0");
     await r.command(
-      miss
-        ? "execute if block -6 208 -20 birch_log if block -5 208 -17 air run scoreboard players set #localTree fixture 1"
-        : "execute if block -6 208 -20 air run scoreboard players set #localTree fixture 1",
+      contact
+        ? "execute if block -6 208 -20 air if block -5 208 -17 air run scoreboard players set #localTree fixture 1"
+        : miss
+          ? "execute if block -6 208 -20 birch_log if block -5 208 -17 air run scoreboard players set #localTree fixture 1"
+          : "execute if block -6 208 -20 air run scoreboard players set #localTree fixture 1",
     );
     if (
       (pending &&
@@ -808,7 +847,7 @@ export async function localTimberTrial(
         (client.survey.context().position.y !== 208 ||
           client.survey.context().health !== c.health ||
           client.survey.block({ x: -26, y: 209, z: -20 }) !== "oak_planks")) ||
-      (miss && !fault.injected) ||
+      ((miss || contact) && !fault.injected) ||
       !crossed ||
       (await readScore(r, "#localTree", "fixture")) !== 1 ||
       (await readInventoryCount(r, bot, "birch_log", "#logs", "fixture")) !==
@@ -818,6 +857,7 @@ export async function localTimberTrial(
         : (await readInventoryCount(r, bot, "torch", "#lit", "fixture")) !== 59)
     )
       throw new SmokeError("SERVER_READBACK_MISMATCH");
+    if (contact) checkpoint("empty-return-recovered");
     if (yard) checkpoint("timber-yard-log-and-closed-gate");
   } finally {
     store.close();

@@ -251,6 +251,7 @@ export const cases = [
   "repair-order",
   "repair-retreat",
   "split-floor",
+  "timber-contact",
   "timber-reselect",
   "timber-yard",
   "timber-circuit",

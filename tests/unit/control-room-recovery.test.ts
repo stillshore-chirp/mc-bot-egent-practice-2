@@ -1451,6 +1451,7 @@ it.each([
 
 const fieldRoutes = [
   "climb",
+  "returned",
   "contact",
   "hurt",
   "cancel",
@@ -1520,15 +1521,16 @@ it.each(fieldRoutes)(
     for (let x = 1; x <= end; x++)
       floor(x, mode === "bank" ? 58 + Math.min(2, x) : 58, 3);
     blocks.set(key(anchor), "farmland");
-    let hurt = false;
+    let hurt = false,
+      left = false;
     const w = {
       ...world,
       context: () => ({
         ...world.context(),
-        health: mode === "recovering" || hurt ? 8 : 13,
+        health: mode === "recovering" || mode === "returned" || hurt ? 8 : 13,
         food: mode === "recovering" ? 19 : 16,
         position:
-          mode === "turn"
+          mode === "turn" || left
             ? { x: -15.5, y: 42, z: 0.5 }
             : { ...work, x: 0.5, z: 0.5 },
         stock: {
@@ -1541,7 +1543,44 @@ it.each(fieldRoutes)(
     };
     const room = new ControlRoom(store, w, agent);
     const next = () => room.provision(view, () => false);
+    if (mode === "returned") {
+      // A missed outward move leaves an empty return to the relay.
+      const tree = { ...anchor, x: 35 };
+      await room.supply(
+        {
+          phase: "採木",
+          timber: tree,
+          op: { kind: "move_to", position: tree, range: 1 },
+        },
+        async () => null,
+        () => true,
+      );
+      const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 1000);
+      onTestFinished(() => {
+        clock.mockRestore();
+      });
+    }
     const step = next();
+    if (mode === "returned") {
+      if (!step?.visitField) throw new Error("missing direct field trip");
+      let active = true;
+      await room.supply(
+        step,
+        async () => {
+          left = true;
+          active = false;
+          return null;
+        },
+        () => active,
+        () => true,
+      );
+      blocks.delete(key({ x: -16, y: 41, z: 2 }));
+      blocks.delete(key({ x: -16, y: 41, z: 3 }));
+      const retry = next();
+      expect(retry?.timberReturn).toBeUndefined();
+      expect(retry?.phase ?? "").not.toMatch(/原木の調達|伐採後/u);
+      return;
+    }
     if (mode === "contact" || mode === "hurt" || mode === "cancel") {
       if (step?.visitField !== false || step.op?.kind !== "move_to")
         throw Error("missing field waypoint");

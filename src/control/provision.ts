@@ -525,6 +525,18 @@ export class Provisioner {
     const front = residence(s, w, c);
     const anchor = front ?? mineAnchor(s, c);
     const home = surfaceBase(s);
+    // A higher-priority field trip can leave again before timberRoute
+    // runs. Settle arrival at the actual destination on first observation.
+    const journey = this.memory.timberTrip;
+    if (
+      journey &&
+      stage === "selection" &&
+      (journey.dimension !== c.dimension ||
+        (journey.returning &&
+          !journey.surfaceFuel &&
+          range(c.position, front?.work ?? journey.home) <= 12))
+    )
+      this.memory.timberTrip = undefined;
     let remainingIron = 0;
     if (
       anchor &&
@@ -5317,6 +5329,45 @@ export class Provisioner {
               a.timberWater,
             ).then((v) => !!v && (op.kind !== "sleep" || v.self.sleeping)));
     if (!current()) {
+      const journey = this.memory.timberTrip;
+      if (
+        !ok &&
+        op.kind === "move_to" &&
+        journey?.returning &&
+        a.timberReturn &&
+        key(a.timberReturn) === key(journey.target) &&
+        interruptedByThreat()
+      ) {
+        // An interrupted empty return has no cargo to deliver. Release the
+        // stale destination, retaining the missed tree's cooldown.
+        let live: Context;
+        try {
+          live = w.context();
+        } catch {
+          return;
+        }
+        if (
+          live.dimension === journey.dimension &&
+          live.health > 0 &&
+          !Object.keys(live.stock).some(
+            (k) => k.endsWith("_log") && live.stock[k],
+          )
+        ) {
+          const now = Date.now();
+          this.memory.deferTree(journey.dimension, journey.target, now);
+          if (
+            live.health >= recoveryHealth &&
+            now < journey.until &&
+            journey.legs < 14 &&
+            !journey.spareUntil &&
+            !journey.fuel
+          ) {
+            journey.returning = false;
+            journey.interruptedReturn = true;
+          } else this.memory.timberTrip = undefined;
+        }
+        return;
+      }
       // Contact or damage can replace dispatch before normal move failure
       // handling. Remember only this unconfirmed approach, never a field
       // visit. Death discards this planner. Hunger damage at zero food
@@ -5858,8 +5909,10 @@ export class Provisioner {
         a.kilnFuel ||
         a.spareUntil
       ) {
+        const surface = surfaceBase(s);
         this.memory.timberTrip ??= {
           home: base,
+          surfaceDeparture: !!surface && surface.y - before.position.y < 8,
           ...(a.surfaceFuel ? { surfaceFuel: true as const } : {}),
           ...(a.relayFuel ? { relayFuel: true as const } : {}),
           dimension: before.dimension,
@@ -5869,6 +5922,7 @@ export class Provisioner {
           legs: 0,
           returning: false,
         };
+        delete this.memory.timberTrip.interruptedReturn;
         this.memory.timberTrip.legs++;
         this.memory.timberTrip.target = a.timber;
         if (a.spareUntil) this.memory.timberTrip.spareUntil ??= a.spareUntil;
