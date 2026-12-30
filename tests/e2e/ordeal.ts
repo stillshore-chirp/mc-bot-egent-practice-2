@@ -665,6 +665,8 @@ export async function verifyOrdeal(
       "distant-return": () =>
         pursuitReturnTrial(client, body, r, bot, owner, create, "distant"),
       "golem-sweep": () => golemSweepTrial(body, r, bot, owner),
+      "blast-elbow": () =>
+        blastAlleyTrial(client, body, r, bot, owner, "elbow"),
       "blast-crossing": () =>
         blastAlleyTrial(client, body, r, bot, owner, true),
       "blast-alley": () => blastAlleyTrial(client, body, r, bot, owner),

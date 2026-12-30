@@ -642,12 +642,18 @@ describe("escape direction under sustained pursuit", () => {
         position: { x: 0.5, y: 70, z: 0.5 - side * 7, dimension: "overworld" },
       });
       const mobs = [zombie, creeper];
-      const run = (limit: number, base?: { x: number; z: number }) => {
+      const run = (
+        limit: number,
+        base?: { x: number; z: number },
+        elbow = false,
+      ) => {
         const op = escapeRoute(
           view(mobs, 7),
           floor,
           mobs.map((m) => m.position),
-          (p) => p.x === 0 && p.z * side <= limit,
+          (p) =>
+            (p.x === 0 && p.z * side <= limit) ||
+            (elbow && p.x >= 1 && p.z * side === -1),
           [],
           base,
         );
@@ -656,9 +662,14 @@ describe("escape direction under sustained pursuit", () => {
       };
       expect(run(2)).toBe(2);
       expect(run(2, { x: -30, z: 30 })).toBe(2);
+      // Turning after one step toward the creeper gives a distant
+      // endpoint, but the approach narrows the gap from seven to six.
+      expect(run(2, undefined, true)).toBe(2);
+      expect(run(2, { x: 30, z: 0 }, true)).toBe(2);
       // With the side branch prohibited the only way out still increases
       // separation from the closest contact.
       expect(run(0)).toBeLessThan(0);
+      expect(run(0, undefined, true)).toBe(-1);
     },
   );
   it("does not trade a short retreat from a zombie for a step into blast range", () => {
