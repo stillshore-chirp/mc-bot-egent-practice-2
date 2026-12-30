@@ -506,49 +506,75 @@ export async function firstBedTrial(
   body: PlayerBody,
   r: LocalRcon,
   bot: string,
-  near: boolean | "no-table" | "yard" | "wood" = false,
+  near: boolean | "no-table" | "yard" | "wood" | "work-bed" = false,
 ) {
+  const camp = near === "work-bed";
   const wood = near === "wood";
   const yard = near === "yard" || wood;
   const noTable = near === "no-table";
   const store = CompanionStore.open(":memory:");
   const home = yard ? { x: 2, y: 208, z: 5 } : { x: -2, y: 208, z: 1 };
-  store.writeRoom(roomSchema.parse({ landmarks: { home } }));
+  const base = { x: -32, y: 208, z: 0 };
+  const forest = {
+    dimension: "overworld",
+    work: { x: 0, y: 208, z: 0 },
+    chest: { x: -1, y: 208, z: 1 },
+    furnace: { x: -1, y: 208, z: 0 },
+    crafting_table: { x: -1, y: 208, z: -1 },
+  };
+  store.writeRoom(
+    roomSchema.parse(
+      camp
+        ? { landmarks: { home: base, bed: { ...base, z: 2 } }, forest }
+        : { landmarks: { home } },
+    ),
+  );
   try {
     for (const cmd of [
       "difficulty peaceful",
       "time set 14000",
       "fill -8 207 -8 10 207 8 " + (noTable ? "iron_block" : "oak_planks"),
-      ...(yard
+      ...(camp
         ? [
-            "fill -3 207 0 3 211 6 oak_planks hollow",
-            "setblock 0 208 0 iron_door[half=lower,facing=south,hinge=left]",
-            "setblock 0 209 0 iron_door[half=upper,facing=south,hinge=left]",
-            "setblock -1 209 -1 stone_button[face=wall,facing=north]",
-            "setblock 1 209 1 stone_button[face=wall,facing=south]",
-            "setblock 2 208 5 chest",
-            ...(wood
-              ? [
-                  "setblock -2 208 5 crafting_table",
-                  "fill -6 207 -16 6 207 -2 grass_block",
-                  "fill 0 208 -12 0 210 -12 oak_log",
-                  "setblock 0 211 -12 oak_leaves[persistent=true]",
-                ]
-              : ["setblock -2 208 -7 crafting_table"]),
+            "gamerule minecraft:advance_time true",
+            "fill -34 207 -2 -30 207 4 oak_planks",
+            "setblock -32 208 0 chest",
+            "setblock -32 208 3 red_bed[facing=north,part=foot] strict",
+            "setblock -32 208 2 red_bed[facing=north,part=head] strict",
+            "setblock -1 208 1 chest",
+            "setblock -1 208 0 furnace",
+            "setblock -1 208 -1 crafting_table",
           ]
-        : noTable
+        : yard
           ? [
-              "setblock -3 208 1 chest[facing=north,type=left]",
-              "setblock -2 208 1 chest[facing=north,type=right]",
-              "setblock -3 208 1 chest[facing=north,type=left]",
-              "setblock -3 208 0 furnace",
+              "fill -3 207 0 3 211 6 oak_planks hollow",
+              "setblock 0 208 0 iron_door[half=lower,facing=south,hinge=left]",
+              "setblock 0 209 0 iron_door[half=upper,facing=south,hinge=left]",
+              "setblock -1 209 -1 stone_button[face=wall,facing=north]",
+              "setblock 1 209 1 stone_button[face=wall,facing=south]",
+              "setblock 2 208 5 chest",
+              ...(wood
+                ? [
+                    "setblock -2 208 5 crafting_table",
+                    "fill -6 207 -16 6 207 -2 grass_block",
+                    "fill 0 208 -12 0 210 -12 oak_log",
+                    "setblock 0 211 -12 oak_leaves[persistent=true]",
+                  ]
+                : ["setblock -2 208 -7 crafting_table"]),
             ]
-          : [
-              "setblock -2 208 1 chest",
-              near
-                ? "setblock -1 208 0 crafting_table"
-                : "setblock -3 208 0 crafting_table",
-            ]),
+          : noTable
+            ? [
+                "setblock -3 208 1 chest[facing=north,type=left]",
+                "setblock -2 208 1 chest[facing=north,type=right]",
+                "setblock -3 208 1 chest[facing=north,type=left]",
+                "setblock -3 208 0 furnace",
+              ]
+            : [
+                "setblock -2 208 1 chest",
+                near
+                  ? "setblock -1 208 0 crafting_table"
+                  : "setblock -3 208 0 crafting_table",
+              ]),
       "tp " +
         bot +
         (wood
@@ -557,13 +583,23 @@ export async function firstBedTrial(
             ? " 0.5 208 -0.5 180 0"
             : " 0.5 208 0.5 -90 0"),
       "clear " + bot,
-      ...(wood
-        ? ["white_wool 4", "netherite_axe", "birch_planks 1"]
-        : yard
-          ? ["white_wool 4", "oak_planks 4"]
-          : noTable
-            ? ["white_wool 3", "oak_log 2"]
-            : ["iron_ingot 2", "white_wool 2", "oak_planks 3"]
+      ...(camp
+        ? [
+            "iron_ingot 2",
+            "white_wool 2",
+            "oak_planks 3",
+            "oak_log",
+            "iron_axe",
+            "bread 12",
+            "torch 32",
+          ]
+        : wood
+          ? ["white_wool 4", "netherite_axe", "birch_planks 1"]
+          : yard
+            ? ["white_wool 4", "oak_planks 4"]
+            : noTable
+              ? ["white_wool 3", "oak_log 2"]
+              : ["iron_ingot 2", "white_wool 2", "oak_planks 3"]
       ).map((i) => "give " + bot + " " + i),
       ...(noTable || yard
         ? []
@@ -576,7 +612,7 @@ export async function firstBedTrial(
     const room = makeRoom(client, store),
       w = client.survey;
     if (
-      w.beds().length ||
+      w.beds().length !== (camp ? 1 : 0) ||
       (wood
         ? w.context().stock.white_wool !== 4 ||
           w.context().stock.oak_log ||
@@ -682,7 +718,7 @@ export async function firstBedTrial(
         () => true,
       );
       if (op.kind === "sleep") {
-        const bed = w.beds()[0];
+        const bed = w.beds().find((b) => b.head.x !== base.x);
         checkpoint(
           [
             "bedding-check",
@@ -702,6 +738,9 @@ export async function firstBedTrial(
           return false;
         const { head: h, foot: f } = bed;
         let check = " if entity @e[type=sheep,tag=wool_target]";
+        if (camp)
+          check =
+            " if block -32 208 0 chest if block -32 208 2 red_bed if block -1 208 1 chest if block -1 208 0 furnace if block -1 208 -1 crafting_table if block 0 208 0 air";
         if (yard) {
           if (w.context().position.z <= 0 || h.z <= 0 || f.z <= 0) return false;
           if (wood && logs !== 3) return false;
@@ -722,6 +761,68 @@ export async function firstBedTrial(
         );
         const occupied = await readScore(r, "#rest", "fixture");
         checkpoint(`bedding-occupied-${occupied}`);
+        if (camp) {
+          const start = w.context();
+          if (
+            occupied !== 1 ||
+            !(await body.observe()).self.sleeping ||
+            w.beds().length !== 2 ||
+            start.stock.white_bed ||
+            start.stock.oak_planks ||
+            start.stock.oak_log !== 1
+          )
+            return false;
+          for (
+            let i = 0;
+            i < 16 &&
+            (w.context().day === start.day ||
+              (await body.observe()).self.sleeping);
+            i++
+          )
+            await delay(500);
+          const state = roomSchema.parse(store.readRoom());
+          if (
+            w.context().day <= start.day ||
+            (await body.observe()).self.sleeping ||
+            !state.landmarks?.home ||
+            key(state.landmarks.home) !== key(base) ||
+            !state.forest ||
+            key(state.forest.work) !== key(forest.work)
+          )
+            return false;
+          checkpoint("work-bed-morning");
+          for (let turn = 0; turn < 5; turn++) {
+            const resume = room.provision(await body.observe(), () => false);
+            checkpoint("work-bed-next-" + (resume?.op?.kind ?? "idle"));
+            if (
+              !resume?.op ||
+              resume.bedding ||
+              (resume.op.kind !== "equip" &&
+                resume.op.kind !== "move_to" &&
+                (resume.op.kind !== "craft" || resume.op.item !== "oak_planks"))
+            )
+              return false;
+            await room.supply(
+              resume,
+              async (act) =>
+                (await body.execute(act)).status === "successful"
+                  ? body.observe()
+                  : null,
+              () => true,
+            );
+            if (resume.op.kind === "craft") break;
+            await delay(500);
+          }
+          const boards = await readInventoryCount(
+            r,
+            bot,
+            "oak_planks",
+            "#wood",
+            "fixture",
+          );
+          checkpoint(`work-bed-boards-${boards}`);
+          return boards === 4 && w.beds().length === 2;
+        }
         return (
           occupied === 1 &&
           (await body.observe()).self.sleeping &&
@@ -766,7 +867,7 @@ export async function firstBedTrial(
       );
       const head = step.bedHead;
       if (op.kind === "place" && head) {
-        const found = w.beds()[0];
+        const found = w.beds().find((b) => key(b.head) === key(head));
         checkpoint(
           [
             "bedding-site",
@@ -786,6 +887,7 @@ export async function firstBedTrial(
     }
     return false;
   } finally {
+    if (camp) await r.command("gamerule minecraft:advance_time false");
     store.close();
   }
 }

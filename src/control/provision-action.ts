@@ -125,6 +125,7 @@ interface Worksite {
   firstTable?: Point;
   bedHead?: Point;
   bedding?: true;
+  bedCamp?: Point;
   restoreButton?: true;
   workshopDoor?: { door: Point; cross: boolean; clearDirt?: true };
 }

@@ -538,6 +538,7 @@ export async function verifyOrdeal(
       forest: () => forestTrial(client, body, r, bot),
       "far-sheep": () => firstShearsTrial(client, body, r, bot, true),
       "first-shears": () => firstShearsTrial(client, body, r, bot),
+      "work-bed": () => firstBedTrial(client, body, r, bot, "work-bed"),
       "bed-wood": () => firstBedTrial(client, body, r, bot, "wood"),
       "bed-yard": () => firstBedTrial(client, body, r, bot, "yard"),
       "first-bed": () => firstBedTrial(client, body, r, bot),

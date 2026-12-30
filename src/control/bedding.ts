@@ -18,7 +18,7 @@ import type { Stores, Trip } from "./storage.js";
 import { workshopAccess } from "./workshop-access.js";
 
 const floor =
-  /^(?:[a-z_]+_planks|iron_block|stone|stone_bricks|bricks|cobblestone|grass_block|dirt|andesite|polished_andesite|deepslate_tiles)$/u;
+  /^(?:[a-z_]+_planks|iron_block|stone|granite|diorite|deepslate|cobbled_deepslate|tuff|podzol|coarse_dirt|rooted_dirt|mycelium|stone_bricks|bricks|cobblestone|grass_block|dirt|andesite|polished_andesite|deepslate_tiles)$/u;
 const sides = [
   [1, 0],
   [-1, 0],
@@ -26,19 +26,41 @@ const sides = [
   [0, -1],
 ] as const;
 
+type Camp = NonNullable<RoomState["forest"] | RoomState["relay"]>;
+
+// A remembered outpost alone is not a reason to leave a job. Only furnish
+// a workshop we can see and are already using, on the current floor.
+export function workCamp(s: RoomState, w: World, c: Context) {
+  return [s.relay, s.forest].find(
+    (site): site is Camp =>
+      !!site &&
+      site.dimension === c.dimension &&
+      Math.abs(c.position.y - site.work.y) <= 3 &&
+      distance(c.position, site.work) <= 10 &&
+      w.block(site.chest) === "chest" &&
+      w.block(site.crafting_table) === "crafting_table" &&
+      ("entry" in site
+        ? site.placed.length === 2
+        : w.block(site.furnace) === "furnace"),
+  );
+}
+
+export const sameBedroom = (home: Point, p: Point) =>
+  Math.abs(home.y - p.y) <= 5 && distance(home, p) <= 24;
+
 export function hasBed(s: RoomState, w: World, home: Point) {
   const bed = s.landmarks?.bed;
-  if (bed && distance(home, bed) <= 24) {
+  if (bed && sameBedroom(home, bed)) {
     const block = w.block(bed);
     if (block == null || block.endsWith("_bed")) return true;
   }
-  return w.beds?.().some((b) => distance(home, b.head) <= 24);
+  return w.beds?.().some((b) => sameBedroom(home, b.head));
 }
 
 function bedSpace(s: RoomState, w: World, c: Context, cells: Point[]) {
   const vacant = (p: Point) =>
-    w.block(p) === "air" &&
-    w.block(offset(p)) === "air" &&
+    ["air", "cave_air"].includes(w.block(p) ?? "") &&
+    ["air", "cave_air"].includes(w.block(offset(p)) ?? "") &&
     floor.test(w.block(offset(p, 0, -1)) ?? "") &&
     !reservedSite(s, c.dimension, p);
   for (const p of cells) {
@@ -94,7 +116,13 @@ function sites(c: Context) {
 
 // The player looks at the top face of the support before placing. The head
 // extends one block in the resulting facing direction. Avoid diagonal ties.
-export function bedHead(s: RoomState, w: World, c: Context, foot: Point) {
+export function bedHead(
+  s: RoomState,
+  w: World,
+  c: Context,
+  foot: Point,
+  camp?: Camp,
+) {
   const dx = foot.x + 0.5 - c.position.x,
     dz = foot.z + 0.5 - c.position.z;
   if (
@@ -107,6 +135,32 @@ export function bedHead(s: RoomState, w: World, c: Context, foot: Point) {
     Math.abs(dx) > Math.abs(dz)
       ? offset(foot, Math.sign(dx), 0, 0)
       : offset(foot, 0, 0, Math.sign(dz));
+  if (camp) {
+    const { work } = camp;
+    const hut = "entry" in camp ? s.mineHut : s.hut;
+    for (const p of [foot, head]) {
+      if (p.y !== work.y || distance(p, work) > 6 || distance(p, work) <= 1)
+        return;
+      // Preserve the tunnel axis, the access strip to the door and
+      // the clear apron that makes an existing forestry site usable.
+      if ("entry" in camp) {
+        if (camp.entry.x === work.x ? p.x === work.x : p.z === work.z) return;
+      } else if (
+        [camp.chest, camp.furnace, camp.crafting_table].some(
+          (q) => distance(p, q) <= 1,
+        )
+      )
+        return;
+      if (
+        hut?.dimension === c.dimension &&
+        key(hut.work) === key(work) &&
+        (distance(p, hut.inside) <= 1.5 ||
+          distance(p, work) + distance(p, hut.outside) ===
+            distance(work, hut.outside))
+      )
+        return;
+    }
+  }
   if (!bedSpace(s, w, c, [foot, head])) return;
   return w.visibleFloor?.(foot, true) ? head : undefined;
 }
@@ -120,6 +174,7 @@ export function prepareBed(
   stores: Stores,
   drop: (items: string[]) => Step | undefined,
   eligible: (a: Step | undefined) => boolean,
+  camp?: Camp,
 ):
   | (Step & { bedHead?: Point })
   | Trip
@@ -127,7 +182,7 @@ export function prepareBed(
   | { shearsIron: number }
   | { bedTimber: true }
   | undefined {
-  const home = s.landmarks?.home;
+  const home = camp?.chest ?? s.landmarks?.home;
   if (
     !home ||
     !overworld(c.dimension) ||
@@ -166,22 +221,33 @@ export function prepareBed(
   )
     return;
   if (near) stores.refresh(s, w, c, restricted);
-  const stored = near && !s.locks.includes("open_window") ? stores.stock() : {};
+  const stored =
+    !near || s.locks.includes("open_window")
+      ? {}
+      : camp
+        ? (stores.cacheAt(home, c.dimension) ?? {})
+        : stores.stock();
   const take = (item: string, n: number) =>
-    stored[item] ? stores.fetch(c, [item], n) : undefined;
+    stored[item]
+      ? camp
+        ? stores.takeAtCamp(s, w, c, home, item, n)
+        : stores.fetch(c, [item], n)
+      : undefined;
   const items = Array.from(
     new Set([...Object.keys(free), ...Object.keys(stored)]),
   );
   const bed = items.find((k) => k.endsWith("_bed") && free[k]);
   const returnToRoom = () =>
-    workshopAccess(s, w, c, move(home, "寝床を用意").op) ??
-    (!near ? move(home, "寝床を用意するため拠点に戻る") : undefined);
+    camp
+      ? undefined
+      : (workshopAccess(s, w, c, move(home, "寝床を用意").op) ??
+        (!near ? move(home, "寝床を用意するため拠点に戻る") : undefined));
   if (bed) {
     const enter = returnToRoom();
     if (enter) return enter;
     for (const p of sites(c)) {
       if (Math.abs(p.y - home.y) > 1 || distance(p, home) > 10) continue;
-      const head = bedHead(s, w, c, p);
+      const head = bedHead(s, w, c, p, camp);
       if (!head) continue;
       const place: Step = {
         phase: "拠点に寝床を設置",
@@ -195,7 +261,9 @@ export function prepareBed(
   const spare = items.find((k) => stored[k] && k.endsWith("_bed"));
   if (spare) return take(spare, 1);
   if (s.locks.includes("craft")) return;
-  const group = w.herd?.().animals ?? [];
+  const local = (p: Point) =>
+    !camp || (Math.abs(p.y - camp.work.y) <= 3 && distance(camp.work, p) <= 10);
+  const group = (w.herd?.().animals ?? []).filter((a) => local(a.position));
   const colors = Array.from(
     new Set([
       ...items.filter((k) => k.endsWith("_wool")),
@@ -216,9 +284,14 @@ export function prepareBed(
       // (two missing ingredients) ahead of making one (three missing boards).
       if (!recipe) return returnToRoom();
       const ready = recipe.input[wool] === 3 && !recipe.missing;
-      const table = w
-        .craftingTables?.()
-        .find((p) => distance(home, p) < 16 && !restricted(p));
+      const table = camp
+        ? restricted(camp.crafting_table)
+          ? undefined
+          : camp.crafting_table
+        : w
+            .craftingTables?.()
+            .find((p) => distance(home, p) < 16 && !restricted(p));
+      if (camp && !table) return;
       const makeTable =
         !table && !free.crafting_table && !stored.crafting_table;
       // Once we have checked the workshop supplies, follow the tree leg
@@ -233,7 +306,7 @@ export function prepareBed(
             (k.endsWith("_planks") && total(k) >= (makeTable ? 4 : 3)),
         )
       )
-        return { bedTimber: true };
+        return camp ? undefined : { bedTimber: true };
       // Walk to the actual workbench before returning to the sleeping
       // room. A bench in the yard may be on the other side of the gate.
       const enter =
@@ -279,11 +352,19 @@ export function prepareBed(
     }
     if (stored[wool]) return take(wool, 3 - held);
     const loose = drop([wool]);
-    if (loose) return loose;
-    const sheep = shearable(w, zones, wool).sort(
-      (a, b) =>
-        distance(a.position, c.position) - distance(b.position, c.position),
-    )[0];
+    if (
+      loose &&
+      (!camp ||
+        loose.op?.kind === "collect_item" ||
+        (loose.op?.kind === "move_to" && local(loose.op.position)))
+    )
+      return loose;
+    const sheep = shearable(w, zones, wool)
+      .filter((a) => local(a.position))
+      .sort(
+        (a, b) =>
+          distance(a.position, c.position) - distance(b.position, c.position),
+      )[0];
     if (!sheep || s.locks.includes("equip")) continue;
     if (free.shears) {
       const action = shearStep(sheep, wool, v);
@@ -295,6 +376,9 @@ export function prepareBed(
     }
   }
   if (free.shears || s.locks.includes("equip")) return;
+  // A mine without a flock must not consume its iron reserve or start a
+  // surface expedition just to prepare a second pair of shears.
+  if (camp && !group.some((a) => a.fleece && !a.fleece.sheared)) return;
   if (stored.shears) return take("shears", 1);
   const missing = 2 - (free.iron_ingot ?? 0);
   if (missing <= 0) {
@@ -312,7 +396,7 @@ export function prepareBed(
   const ore =
     ores.find((k) => total(k) >= missing) ?? ores.find((k) => total(k) > 0);
   if (!ore || ores.reduce((n, k) => n + total(k), 0) < missing)
-    return { shearsIron: missing };
+    return camp ? undefined : { shearsIron: missing };
   // Make a single small batch for the first shears. Keep normal production
   // thresholds unchanged and use the ordinary furnace receipt for recovery.
   const count = Math.min(missing, total(ore));
@@ -330,6 +414,7 @@ export function prepareBed(
     if (need > 0) return take(fuel, need);
     for (const p of w.ironSites?.() ?? []) {
       if (
+        !local(p) ||
         restricted(p) ||
         reservedSite(s, c.dimension, p) ||
         distance(p, home) > 16 ||
