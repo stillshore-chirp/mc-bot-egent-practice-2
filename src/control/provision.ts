@@ -139,7 +139,13 @@ import {
   workRetry,
 } from "./provision-policy.js";
 import { quarryStands } from "./quarry.js";
-import { Garden, canCultivate, hoes, plotsWashedOut } from "./garden.js";
+import {
+  Garden,
+  canCultivate,
+  hoes,
+  plotsWashedOut,
+  gardenLost,
+} from "./garden.js";
 import { drySandEdge } from "./yard.js";
 import {
   expansionRadius,
@@ -1067,6 +1073,7 @@ export class Provisioner {
     const permittedCandidate = (
       a: Action | undefined,
       bank?: Point,
+      planting = false,
     ): a is Action => {
       if (!feasible(a) || !a.op) return false;
       // A missing ingredient may itself be crafted first, changing the pack.
@@ -1130,6 +1137,9 @@ export class Provisioner {
       if (homeArea(c.position)) {
         const at = range(c.position, distantBase);
         if (at <= 4 || a.leavingWorkshop) return true;
+        // Short walks to seeds and new rows on this bank are not a
+        // return from the mine. Never extend this exception below ground.
+        if (planting && range(p, c.position) <= 32) return true;
         // Empty-site checks precede the first load. Keep both the
         // inspection and its funded work inside this same workshop.
         if (bank && range("furnace" in a ? a.furnace : p, bank) <= 8)
@@ -1819,6 +1829,7 @@ export class Provisioner {
       return choose(reserveMeal, "食料の補充", "非常食を1個確保");
     }
     const firstField = firstFieldSearch(context, {
+      planting: (step) => permittedCandidate(step, undefined, true),
       growing,
       miningJob,
       breakingOff,
@@ -4040,6 +4051,16 @@ export class Provisioner {
           );
       }
     }
+    // A distant furnace can wait. Prepare a hoe only after locating
+    // a usable replacement site, before travelling to a vanished crop.
+    const restart = firstField(() => {
+      const task =
+        take(hoes, 1) ??
+        drop(hoes) ??
+        materials((free.cobblestone ?? 0) >= 2 ? "stone_hoe" : "wooden_hoe", 1);
+      if (eligible(task)) return task;
+    });
+    if (restart) return choose(restart, "食料の補充", "水辺で作付けを再開");
     const fieldRouteAction = fieldRoute(context, {
       detour: blockedField,
       interruptedLeg,
@@ -6056,7 +6077,13 @@ export class Provisioner {
     if ("garden" in a) {
       if (op.kind === "use") {
         ok = ok && w.block(a.garden) === "farmland";
-        if (ok && a.firstField && !s.garden)
+        if (
+          ok &&
+          a.firstField &&
+          (!s.garden ||
+            (s.garden.dimension === before.dimension &&
+              gardenLost(w, s.garden)))
+        )
           s.garden = { ...a.firstField, anchor: a.garden };
       }
       if (op.kind === "place") {

@@ -865,6 +865,113 @@ it("resumes food work after losing seeds without losing either unplanted cell on
   expect(state().replant).toBeUndefined();
 });
 
+it.each([
+  "lost",
+  "walk",
+  "starter",
+  "unsafe",
+  "locked",
+  "unknown",
+  "survivor",
+  "crop",
+  "dry",
+  "protected",
+  "bread",
+  "no soil",
+])(
+  "replans at a washed-out garden with an underground workshop (%s)",
+  (mode) => {
+    const { store, world, blocks, state, agent } = setup();
+    const s = state(),
+      dimension = "overworld",
+      work = { x: 0, y: 18, z: 0 },
+      water = { x: 5, y: 69, z: 0 },
+      grass = { x: 1, y: 70, z: 0 };
+    s.landmarks = { home: { ...origin, x: -6 } };
+    s.relay = {
+      dimension,
+      work,
+      entry: { ...work, x: -1 },
+      crafting_table: { ...work, z: -1 },
+      chest: { ...work, z: 1 },
+      placed: ["crafting_table", "chest"],
+      visits: 1,
+    };
+    blocks.set(key(s.relay.chest), "chest");
+    blocks.set(key(s.relay.crafting_table), "crafting_table");
+    s.smelting = {
+      dimension,
+      position: { ...work, x: 1 },
+      ore: "birch_log",
+      count: 2,
+      check: Date.now() - 100,
+    };
+    blocks.set(key(s.smelting.position), "furnace");
+    const anchor = { x: 9, y: 69, z: 1 },
+      other = { ...anchor, z: 2 };
+    s.garden = {
+      dimension,
+      anchor,
+      plots: [anchor, other, { ...anchor, x: 10 }, { ...other, x: 10 }],
+    };
+    blocks.set(key(anchor), "water");
+    blocks.set(key(other), mode === "survivor" ? "farmland" : "air");
+    if (mode !== "dry") blocks.set(key(water), "water");
+    blocks.set(key(grass), "short_grass");
+    blocks.set(key({ ...grass, y: 69 }), "grass_block");
+    const plots = [2, 3].flatMap((x) => [0, 1].map((z) => ({ x, y: 69, z })));
+    for (const p of plots)
+      blocks.set(key(p), mode === "no soil" ? "dirt_path" : "grass_block");
+    if (mode === "starter") {
+      s.garden = {
+        dimension,
+        anchor: { x: 2, y: 69, z: 0 },
+        plots,
+        starting: true,
+      };
+      blocks.set(key(s.garden.anchor), "farmland");
+    }
+    if (mode === "locked") s.locks = ["dig"];
+    if (mode === "protected")
+      s.zones = [{ id: 1, dimension, kind: "protect", a: grass, b: grass }];
+    store.writeRoom(s);
+    const room = new ControlRoom(
+      store,
+      {
+        ...world,
+        block: (p) =>
+          mode === "unknown" && key(p) === key(other) ? null : world.block(p),
+        context: () => ({
+          ...world.context(),
+          food: 16,
+          health: 20,
+          stock: {
+            stone_hoe: 1,
+            bread: mode === "bread" ? 1 : 0,
+            wheat_seeds: mode === "walk" ? 1 : 0,
+          },
+        }),
+        safeApproach: () => mode !== "unsafe",
+        seedGrass: () => [grass],
+        fieldWater: () => [water],
+        foodCrops: () => (mode === "crop" ? [{ ...other, y: 70 }] : []),
+      },
+      agent,
+    );
+    const step = room.provision(view, () => false);
+    const cut = { kind: "dig", position: grass };
+    if (mode === "lost" || mode === "starter") expect(step?.op).toEqual(cut);
+    else if (mode === "walk")
+      expect(step).toMatchObject({
+        op: { kind: "move_to" },
+        firstField: { starting: true },
+        garden: plots[0],
+      });
+    else expect(step?.op).not.toEqual(cut);
+    expect(state().garden).toEqual(s.garden);
+  },
+);
+
 it.each([20, 11])(
   "starts a riverside field without a farming order or a remembered crop at health %i",
   (health) => {
