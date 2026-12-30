@@ -1322,6 +1322,8 @@ it.each([
   "reserve too far",
   "reserve lost",
   "reserve lost low",
+  "reserve lost low nearby",
+  "reserve lost low nearby unsafe",
   "reserve lost hurt",
   "reserve lost hurt unsafe",
   "reserve lost hurt fed",
@@ -1376,7 +1378,11 @@ it.each([
   const low = mode.startsWith("reserve lost low");
   const hurt = mode.startsWith("reserve lost hurt");
   const pantry = {
-    x: mode === "reserve too far" || lost ? 45 : 26,
+    x: mode.includes("nearby")
+      ? 20
+      : mode === "reserve too far" || lost
+        ? 45
+        : 26,
     y: 68,
     z: -5,
   };
@@ -1500,6 +1506,14 @@ it.each([
       } as unknown as PlayerBodyObservation,
       () => false,
     );
+  if (mode.includes("nearby")) {
+    // The field contact expired before we reached this pantry.
+    visible = true;
+    const first = next();
+    if (mode.endsWith("unsafe")) expect(first?.take).toBeUndefined();
+    else expect(first?.take).toMatchObject({ item: "rotten_flesh", count: 1 });
+    return;
+  }
   const first = next();
   if (!first?.visitField) throw Error("expected direct field visit");
   let current = true;

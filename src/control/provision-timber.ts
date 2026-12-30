@@ -236,9 +236,10 @@ export function timberRoute(
   },
 ): (journey: NonNullable<SupplyMemory["timberTrip"]>) => Action | undefined {
   const timberReturn = (journey: NonNullable<SupplyMemory["timberTrip"]>) => {
-    const home = journey.surfaceFuel
-      ? journey.home
-      : (front?.work ?? journey.home);
+    const home =
+      journey.surfaceFuel || journey.fieldTimber
+        ? journey.home
+        : (front?.work ?? journey.home);
     const pickup = drop(
       journey.repairWood ? [journey.repairWood.log] : fallenLogs,
       true,
@@ -249,6 +250,7 @@ export function timberRoute(
     const returnStep = (p: Point, phase: string, radius: number): Action => ({
       ...move(p, phase, radius),
       timberReturn: journey.target,
+      ...(journey.fieldTimber ? { fieldTimber: true as const } : {}),
       ...(journey.surfaceFuel ? { surfaceFuel: true as const } : {}),
     });
     const leg =
@@ -307,7 +309,7 @@ export function treeSearch(
   }: SupplyContext,
   {
     underground,
-    bank,
+    fieldTimber,
     needWood,
     surfaceFuel,
     departure,
@@ -322,7 +324,7 @@ export function treeSearch(
     prospecting,
   }: {
     underground: boolean;
-    bank: Point | undefined;
+    fieldTimber: boolean;
     needWood: boolean;
     surfaceFuel: boolean;
     departure: () => Action | undefined;
@@ -356,7 +358,7 @@ export function treeSearch(
         !prospecting.undergroundWork &&
         !prospecting.returningToBase);
     if (
-      (underground && !needWood && !surfaceTrip && !bank) ||
+      (underground && !needWood && !surfaceTrip && !fieldTimber) ||
       memory.timberTrip?.returning
     )
       return;
@@ -367,8 +369,10 @@ export function treeSearch(
     const phase = "生活用の原木を採取";
     let skipped = 0;
     const repeated = exp?.supply;
+    // The bank may lie in a valley below the home. Keep its timber
+    // separate from deliveries to the underground workshop.
     const purpose = (step: Action | undefined): Action | undefined =>
-      bank && step?.timber
+      fieldTimber && step?.timber
         ? { ...step, fieldTimber: true }
         : surfaceFuel && step?.timber
           ? { ...step, surfaceFuel: true }
@@ -378,10 +382,6 @@ export function treeSearch(
       c,
       phase,
       (p, name) => {
-        // A surveyed bank can be lower than the home on a hill.
-        // Keep the tool trip near the row, within the replanting survey.
-        if (bank && (range(p, bank) > 24 || range(p, c.position) > 24))
-          return false;
         if (log && log !== name) return false;
         if (
           exp &&
@@ -527,9 +527,11 @@ export function gatherFuel(
     !tripFuel.spareUntil &&
     !tripFuel.fuel
   ) {
+    // A hoe trip starts while a remote furnace is pending. The same
+    // furnace is not a reason to turn back at the first waypoint.
     const ready =
       upkeep &&
-      !s.smelting &&
+      (!s.smelting || tripFuel.fieldTimber) &&
       !s.locks.includes("move_to") &&
       !s.locks.includes("dig") &&
       now < tripFuel.until &&

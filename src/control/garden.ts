@@ -214,7 +214,7 @@ function firstField(
   rebuild: boolean,
 ): Bed | undefined {
   const water = (w.fieldWater?.() ?? []).filter(
-    (p) => w.block(p) === "water" && distance(p, home) <= 44,
+    (p) => w.block(p) === "water" && distance(p, home) <= (rebuild ? 56 : 44),
   );
   // Prefer the original compact patch. A narrow riverbank can also
   // support a full starting row when the old field has washed away.
@@ -232,6 +232,7 @@ function firstField(
       ground.set(
         id,
         distance(home, p) > 4 &&
+          (!rebuild || distance(home, p) <= 56) &&
           ["grass_block", "dirt"].includes(w.block(p) ?? "") &&
           suitable(p),
       );
@@ -279,7 +280,10 @@ export class Garden {
     unsafe: (p: Point) => boolean,
     eligible: (a: Step) => boolean,
     fallen: Step | undefined,
-    rebuild?: { prepareHoe: (bank: Point) => Step | undefined },
+    rebuild?: {
+      prepareHoe: () => Step | undefined;
+      reject: (reason: string) => void;
+    },
   ): Step | GardenWork | undefined {
     const existing =
       rebuild && s.garden && gardenLost(w, s.garden) ? undefined : s.garden;
@@ -316,11 +320,14 @@ export class Garden {
         return;
       if (
         this.initial?.dimension !== c.dimension ||
-        !this.initial.plots.every((p) => distance(home, p) <= 48 && suitable(p))
+        !this.initial.plots.every(
+          (p) => distance(home, p) <= (rebuild ? 56 : 48) && suitable(p),
+        )
       ) {
         this.initial = firstField(w, c, home, suitable, !!rebuild);
       }
       if (!this.initial) {
+        rebuild?.reject("再建できる水辺の四区画なし");
         this.retry = Date.now() + 30000;
         return;
       }
@@ -336,8 +343,11 @@ export class Garden {
     ).length;
     if (plants >= 3) return;
     if (!plan.plots.some(suitable)) return;
-    if (rebuild && !hoes.some((h) => free[h]))
-      return rebuild.prepareHoe(plan.anchor);
+    if (rebuild && !hoes.some((h) => free[h])) {
+      const task = rebuild.prepareHoe();
+      if (!task) rebuild.reject("作付け候補あり・クワの調達先なし");
+      return task;
+    }
     if (!free.wheat_seeds) {
       if (fallen && eligible(fallen)) return fallen;
       if (s.locks.includes("dig") || s.locks.includes("move_to")) return;
@@ -360,6 +370,7 @@ export class Garden {
         const step = { ...approach(c, p, op, phase), expectedBlock: name };
         if (eligible({ op, phase }) && eligible(step)) return step;
       }
+      rebuild?.reject("作付け候補あり・種の調達先なし");
       this.retry = Date.now() + 30000;
       return;
     }

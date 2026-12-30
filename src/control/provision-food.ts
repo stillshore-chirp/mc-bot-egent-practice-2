@@ -424,6 +424,7 @@ export function firstFieldSearch(
     restricted,
     risk,
     eligible,
+    checks,
   }: SupplyContext,
   {
     planting,
@@ -447,9 +448,7 @@ export function firstFieldSearch(
     garden: Garden;
   },
 ) {
-  return (
-    prepareHoe?: (bank: Point) => Step | undefined,
-  ): Action | undefined => {
+  return (prepareHoe?: () => Step | undefined): Action | undefined => {
     if (prepareHoe) {
       // Only a confirmed washout can replace a remembered field.
       // Leave established crops and larger seed stocks to local recovery.
@@ -500,7 +499,12 @@ export function firstFieldSearch(
             (!!prepareHoe && w.safeApproach?.(offset(p), "supply") === false),
           prepareHoe ? planting : eligible,
           drop(["wheat_seeds"], false, (d) => !risk(d.position)),
-          prepareHoe ? { prepareHoe } : undefined,
+          prepareHoe
+            ? {
+                prepareHoe,
+                reject: (reason) => checks.reject("畑の再建", reason),
+              }
+            : undefined,
         );
       }
     }

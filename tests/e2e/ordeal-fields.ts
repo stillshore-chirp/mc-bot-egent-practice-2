@@ -493,9 +493,11 @@ export async function firstFieldTrial(
   r: LocalRcon,
   bot: string,
   injured = false,
-  rebuild: boolean | "bank" = false,
+  rebuild: boolean | "bank" | "ridge" = false,
 ) {
-  const bank = rebuild === "bank";
+  const ridge = rebuild === "ridge";
+  const bank = ridge || rebuild === "bank";
+  const treeX = ridge ? -30 : 2;
   const lost = !!rebuild;
   const store = CompanionStore.open(":memory:");
   const w = client.survey;
@@ -521,8 +523,14 @@ export async function firstFieldTrial(
                   "fill 3 207 -5 12 207 6 stone",
                   "fill 4 207 0 7 207 0 dirt",
                   "setblock 7 207 1 water",
-                  "setblock 2 208 0 birch_log",
-                  "setblock 2 209 0 birch_leaves[persistent=true]",
+                  ...(ridge
+                    ? [
+                        "fill -32 207 -4 -13 207 4 grass_block",
+                        "fill -32 208 -1 -1 208 1 air",
+                      ]
+                    : []),
+                  `setblock ${treeX} 208 0 birch_log`,
+                  `setblock ${treeX} 209 0 birch_leaves[persistent=true]`,
                   "give " + bot + " stone_pickaxe",
                 ]
               : ["give " + bot + " stick 3"]),
@@ -545,7 +553,9 @@ export async function firstFieldTrial(
     store.writeRoom(
       roomSchema.parse({
         // The chosen bank is inside the home radius. The player is just outside.
-        landmarks: { home: { x: lost ? 26 : -4, y: bank ? 226 : 208, z: 0 } },
+        landmarks: {
+          home: { x: ridge ? -38 : lost ? 26 : -4, y: bank ? 226 : 208, z: 0 },
+        },
         ...(lost
           ? {
               ...(bank
@@ -660,6 +670,7 @@ export async function firstFieldTrial(
       checkpoint("sow-" + op.kind + "-" + result.status);
       return result.status === "successful" ? body.observe() : null;
     };
+    const legs = new Map<string, number>();
     let walks = 0,
       longest = 0;
     let cuts = 0,
@@ -680,6 +691,26 @@ export async function firstFieldTrial(
           return false;
         }
       }
+      if (ridge && step.op.kind === "move_to") {
+        const role = step.timberReturn
+          ? "return"
+          : step.timber
+            ? "wood"
+            : "furnace" in step
+              ? "furnace"
+              : "other";
+        const x = Math.floor(step.op.position.x);
+        const leg = `${role}-x${x}-logs${w.context().stock.birch_log ?? 0}-hoe${w.context().stock.stone_hoe ?? 0}`;
+        checkpoint("sow-leg-" + leg);
+        if (!w.context().stock.stone_hoe) {
+          legs.set(leg, (legs.get(leg) ?? 0) + 1);
+          if ((legs.get(leg) ?? 0) > 2) return false;
+        }
+      }
+      if (ridge && step.op.kind === "move_to" && step.op.position.y < 200) {
+        checkpoint("sow-diverted-underground");
+        return false;
+      }
       if (lost && step.visitField) {
         checkpoint("sow-returned-to-lost-plot");
         return false;
@@ -690,7 +721,7 @@ export async function firstFieldTrial(
         !(
           bank &&
           step.expectedBlock === "birch_log" &&
-          key(step.op.position) === "2,208,0"
+          key(step.op.position) === `${treeX},208,0`
         )
       )
         return false;
@@ -756,7 +787,7 @@ export async function firstFieldTrial(
       if (lost)
         return (
           (!bank ||
-            (w.block({ x: 2, y: 208, z: 0 }) === "air" &&
+            (w.block({ x: treeX, y: 208, z: 0 }) === "air" &&
               planted.every((p) => p.z === 0 && p.x >= 4 && p.x <= 7))) &&
           !!w.context().stock.stone_hoe &&
           !!roomSchema.parse(store.readRoom()).smelting

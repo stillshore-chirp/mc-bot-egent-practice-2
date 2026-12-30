@@ -242,6 +242,7 @@ export class SupplyMemory {
         until: number;
         target: Point;
         legs: number;
+        fieldTimber?: true;
         surfaceDeparture?: boolean;
         interruptedReturn?: true;
         surfaceFuel?: true;
