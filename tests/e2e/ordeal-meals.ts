@@ -622,6 +622,7 @@ export async function fieldMealTrial(
   bot: string,
   owner: string,
   create: Create,
+  hurtOnApproach = false,
 ) {
   const store = CompanionStore.open(":memory:", { ownerUsername: owner });
   const w = client.survey;
@@ -684,7 +685,60 @@ export async function fieldMealTrial(
       w.foodCrops().length
     )
       throw new SmokeError("WORLD_FIXTURE_FAILED");
-    await executeRepairStep(room, body, dimension, first, "field");
+    if (hurtOnApproach) {
+      const dispatch = { live: true };
+      await room.supply(
+        first,
+        async (operation) => {
+          if (operation.kind !== "move_to")
+            throw new SmokeError("WORLD_FIXTURE_FAILED");
+          const cancel = new AbortController();
+          const walking = body.execute(operation, cancel.signal);
+          const hp = w.context().health;
+          try {
+            for (let i = 0; i < 24 && w.context().position.x > 6.5; i++)
+              await delay(50);
+            if (w.context().position.x > 6.5)
+              throw new SmokeError("MOVE_NOT_CONFIRMED");
+            await r.command("damage " + bot + " 2 minecraft:generic");
+            for (let i = 0; i < 10 && w.context().health >= hp; i++)
+              await delay(50);
+          } finally {
+            dispatch.live = false;
+            cancel.abort();
+          }
+          const interrupted = await walking;
+          checkpoint("field-hurt-" + interrupted.status);
+          if (
+            interrupted.status !== "interrupted" ||
+            !interrupted.sameLife ||
+            w.context().health >= hp ||
+            w.context().health <= 0 ||
+            w.foodCrops().length
+          )
+            throw new SmokeError("WORLD_FIXTURE_FAILED");
+          return null;
+        },
+        () => dispatch.live,
+      );
+      await delay(1000);
+      if (
+        dispatch.live ||
+        room.provision(await body.observe(), () => false, "preview")?.visitField
+      )
+        throw new SmokeError("MOVE_NOT_CONFIRMED");
+      checkpoint("field-hurt-deferred");
+      await delay(60500);
+      const retry = room.provision(
+        await body.observe(),
+        () => false,
+        "selection",
+      );
+      if (!retry?.visitField || retry.op?.kind !== "move_to")
+        throw new SmokeError("MOVE_NOT_CONFIRMED");
+      checkpoint("field-hurt-retried");
+      await executeRepairStep(room, body, dimension, retry, "field");
+    } else await executeRepairStep(room, body, dimension, first, "field");
     if (
       w.cropAge(crop) !== 6 ||
       !w.foodCrops().some((p) => key(p) === key(crop))
