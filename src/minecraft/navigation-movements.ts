@@ -226,7 +226,7 @@ function unsafeSurface(block: SafeBlock): boolean {
 
 /** Walk-only navigation that can use ordinary doors without creating blocks. */
 export interface EscapeGap {
-  readonly hazards: readonly { x: number; z: number }[];
+  readonly hazards: readonly { x: number; z: number; minimum?: number }[];
   readonly minimum: number;
 }
 
@@ -318,7 +318,10 @@ export class NavigationMovements extends Movements {
           const t = length2
             ? Math.max(0, Math.min(1, -(x * dx + z * dz) / length2))
             : 0;
-          return Math.hypot(x + dx * t, z + dz * t) < guard.minimum;
+          return (
+            Math.hypot(x + dx * t, z + dz * t) <
+            Math.max(guard.minimum, h.minimum ?? 0)
+          );
         })
       )
         next.cost += 8;
