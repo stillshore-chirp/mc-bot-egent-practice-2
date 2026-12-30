@@ -473,6 +473,124 @@ it("checks the timber destination before crossing the hungry return boundary", (
 });
 
 it.each([
+  "reachable",
+  "hidden",
+  "leaf",
+  "split drops",
+  "out of reach",
+  "stump",
+  "distant",
+  "insufficient",
+  "branch",
+  "wounded",
+  "no sight check",
+] as const)(
+  "keeps a pickup at the stump only for an immediately reachable trunk cut (%s)",
+  async (variant) => {
+    const { world, store, agent, blocks } = setup();
+    store.writeRoom(roomSchema.parse({ landmarks: { home: origin } }));
+    const root = { ...origin, x: 46 },
+      upper = {
+        ...root,
+        y: variant === "out of reach" ? 76 : 71,
+        x: variant === "branch" ? 47 : 46,
+      };
+    blocks.set(key(root), "birch_log");
+    blocks.set(key(upper), "birch_log");
+    blocks.set(key({ ...root, y: 69 }), "dirt");
+    if (variant === "leaf")
+      blocks.set(key({ ...upper, x: 45 }), "birch_leaves");
+    const room = new ControlRoom(
+      store,
+      {
+        ...world,
+        ...(variant === "no sight check"
+          ? {}
+          : {
+              visibleFloor: (p: Point) =>
+                variant !== "hidden" && (variant !== "leaf" || p.x === 45),
+            }),
+        context: () => ({
+          ...world.context(),
+          stock: { bread: 4, stone_axe: 1 },
+          health: variant === "wounded" ? 10 : 20,
+          position: { ...origin, x: 44 },
+        }),
+      },
+      agent,
+    );
+    const harvest = {
+      dimension: "overworld",
+      root,
+      log: "birch_log",
+      logs: [root, upper],
+      stump: variant === "stump",
+      scaffold: [],
+    };
+    await room.supply(
+      {
+        phase: "伐採",
+        timber: root,
+        harvest,
+        op: { kind: "dig", position: root },
+        expectedBlock: "birch_log",
+      },
+      async () => {
+        blocks.delete(key(root));
+        return view;
+      },
+      () => true,
+    );
+    const inventory =
+      variant === "insufficient" || variant === "split drops"
+        ? Array.from({ length: 36 }, (_, i) => ({
+            slot: 9 + i,
+            name: i === 0 ? "birch_log" : "dirt",
+            count: i === 0 ? (variant === "split drops" ? 62 : 63) : 64,
+            stackSize: 64,
+          }))
+        : [];
+    const item = {
+      id: 11,
+      distance: 2.5,
+      position: {
+        dimension: "overworld",
+        x: variant === "distant" ? 41.5 : 46.5,
+        y: 70,
+        z: 0.5,
+      },
+      droppedItem: { name: "birch_log", count: 1 },
+    };
+    const observed = {
+      ...view,
+      self: { ...view.self, inventory },
+      perception: {
+        ...view.perception,
+        nearbyDroppedItems: {
+          entities:
+            variant === "split drops" ? [item, { ...item, id: 12 }] : [item],
+        },
+      },
+    } as unknown as PlayerBodyObservation;
+    const next = () => room.provision(observed, () => false);
+    if (variant === "reachable") {
+      const cut = next();
+      expect(cut?.op).toEqual({ kind: "dig", position: upper });
+      if (!cut) throw Error();
+      await room.supply(
+        cut,
+        async () => {
+          blocks.delete(key(upper));
+          return view;
+        },
+        () => true,
+      );
+    }
+    expect(next()?.op).toEqual({ kind: "collect_item", entityId: 11 });
+  },
+);
+
+it.each([
   "falling",
   "lower",
   "other",

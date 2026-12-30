@@ -1940,7 +1940,7 @@ export async function kilnTrial(
       }
       if (sites.every((q) => client.survey.block(q.position) === q.item)) break;
     }
-    if (cuts.size !== 5 || !verifiedLogs) {
+    if (cuts.size !== 5 || verifiedLogs !== 5) {
       checkpoint("kiln-incomplete-timber");
       throw new SmokeError("SERVER_READBACK_MISMATCH");
     }
