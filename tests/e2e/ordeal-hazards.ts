@@ -3,6 +3,7 @@ import {
   escapeHazards,
   escapeRoute,
   visibleThreats,
+  travelContact,
 } from "../../src/player/field-defense.js";
 import { cell } from "../../src/control/gallery.js";
 import { setTimeout as delay } from "node:timers/promises";
@@ -1153,5 +1154,129 @@ export async function stackedBurialTrial(
     await r.command("tp " + bot + " 0.5 70 0.5");
     await r.command("fill 5 87 -17 11 94 -15 air");
     await delay(500);
+  }
+}
+
+// Hold the enemy on the same stair while the walker approaches, then
+// let the escape search and the work planner select the next actions.
+export async function stairContactTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+  owner: string,
+) {
+  const store = CompanionStore.open(":memory:");
+  const dimension = client.survey.context().dimension;
+  const position = { x: -6, y: 207, z: 4 };
+  try {
+    for (const cmd of [
+      "time set 16000",
+      "clear " + bot,
+      "give " + bot + " dirt 1",
+      "fill -10 206 -1 10 218 6 stone",
+      "fill -6 208 0 0 212 0 air",
+      "fill -6 208 1 -6 211 5 air",
+      "setblock -6 207 4 air",
+      ...Array.from(
+        { length: 6 },
+        (_, i) => `fill ${i + 1} ${209 + i} 0 ${i + 1} ${213 + i} 0 air`,
+      ),
+      "fill 7 214 0 9 218 0 air",
+      "tp " + bot + " -2.5 208 0.5 -90 0",
+      'summon zombie 6.5 214 0.5 {NoAI:1b,IsBaby:0b,PersistenceRequired:1b,Tags:["stair_contact"]}',
+    ])
+      await r.command(cmd);
+    await delay(750);
+    store.writeRoom(
+      roomSchema.parse({
+        landmarks: { home: { x: -6, y: 208, z: 5 } },
+        repairs: [
+          {
+            dimension,
+            position,
+            item: "dirt",
+            evidence: "design",
+            at: Date.now(),
+          },
+        ],
+      }),
+    );
+    const room = makeRoom(client, store);
+    const start = await body.observe();
+    const [mob] = visibleThreats(start, owner);
+    if (mob?.name !== "zombie" || !body.worksite || mob.distance <= 10)
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    const stop = new AbortController();
+    const result = await body.execute(
+      { kind: "move_to", position: { x: 8.5, y: 214, z: 0.5 }, range: 0.5 },
+      stop.signal,
+      false,
+      {
+        travelContact: travelContact(start, owner),
+        onTravelThreat: (id) => {
+          if (id === mob.id) stop.abort();
+        },
+      },
+    );
+    const contact = await body.observe();
+    const [near] = visibleThreats(contact, owner);
+    const here = await readServerPosition(r, bot);
+    checkpoint(
+      "stairs-" +
+        result.status +
+        "-gap-" +
+        (near?.distance.toFixed(1) ?? "lost") +
+        "-height-" +
+        here.y.toFixed(1),
+    );
+    if (
+      result.status !== "interrupted" ||
+      !stop.signal.aborted ||
+      near?.id !== mob.id ||
+      near.distance <= 5 ||
+      near.distance > 10 ||
+      here.y >= 211
+    )
+      throw new SmokeError("MOVE_NOT_CONFIRMED");
+    const exit = escapeRoute(
+      contact,
+      body.worksite(),
+      [near.position],
+      () => true,
+    );
+    if (
+      exit?.kind !== "move_to" ||
+      (await body.execute(exit)).status !== "successful"
+    )
+      throw new SmokeError("MOVE_NOT_CONFIRMED");
+    const out = await readServerPosition(r, bot);
+    checkpoint("stairs-away-" + out.x.toFixed(1));
+    checkpoint("stairs-turn-" + out.z.toFixed(1));
+    if (out.x > here.x - 3) throw new SmokeError("MOVE_NOT_CONFIRMED");
+    for (let i = 0; i < 5; i++) {
+      const action = room.provision(await body.observe(), () => false);
+      checkpoint("stairs-work-" + (action?.op?.kind ?? "none"));
+      if (!action || (!("repair" in action) && action.op?.kind !== "equip"))
+        throw new SmokeError("JOURNEY_INCOMPLETE");
+      await executeRepairStep(room, body, dimension, action, "stairs");
+      await delay(450);
+      if (action.op?.kind !== "place") continue;
+      await r.command(
+        "execute store success score #stairs fixture if entity @e[tag=stair_contact] if block -6 207 4 dirt",
+      );
+      if (
+        (await readScore(r, "#stairs", "fixture")) !== 1 ||
+        roomSchema.parse(store.readRoom()).repairs.length ||
+        (await body.observe()).self.health !== start.self.health
+      )
+        throw new SmokeError("SERVER_READBACK_MISMATCH");
+      checkpoint("stairs-repaired");
+      return true;
+    }
+    throw new SmokeError("JOURNEY_INCOMPLETE");
+  } finally {
+    store.close();
+    await r.command("kill @e[tag=stair_contact]");
   }
 }

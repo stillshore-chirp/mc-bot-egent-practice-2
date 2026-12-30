@@ -7064,6 +7064,31 @@ it("passes the current horizontal distance to travelThreat for the same approach
   expect(accept).toHaveBeenCalledWith(mob.id, "zombie", 1.37);
 });
 
+it.each([1, -1])(
+  "detects a visible contact along the same flight of steps (%i)",
+  (slope) => {
+    const fake = makeFakeBot();
+    registerFakeZombie(fake);
+    const enemy = addFakeZombieEntity(fake);
+    const toward = { x: 0, z: -12 };
+    const check = () => travelThreat(fake.bot, toward, () => true);
+    for (let i = 0; i <= 6; i++)
+      addHomeBlock(fake, "stone", new Vec3(0, 63 + i * slope, -i));
+    enemy.position.set(0, 64 + 6 * slope, -6);
+    expect(check()).toBe(enemy.id);
+    expect(travelThreat(fake.bot, toward, () => false)).toBeUndefined();
+    expect(travelThreat(fake.bot, { x: 0, z: 12 })).toBeUndefined();
+    enemy.position.set(0, 64 + 6 * slope, -8);
+    expect(check()).toBeUndefined();
+    enemy.position.set(0, 64 + 6 * slope, -6);
+    addHomeBlock(fake, "stone", new Vec3(0, 65 + 3 * slope, -3));
+    expect(check()).toBeUndefined();
+    fake.blocks.delete(`0,${65 + 3 * slope},-3`);
+    fake.blocks.delete(`0,${63 + 4 * slope},-4`);
+    expect(check()).toBeUndefined();
+  },
+);
+
 it("keeps close travel contacts behind a wall or on another floor from interrupting", () => {
   const fake = makeFakeBot();
   registerFakeZombie(fake);

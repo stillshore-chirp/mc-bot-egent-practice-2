@@ -53,6 +53,7 @@ import {
 import {
   golemSweepTrial,
   shooterReturnTrial,
+  stairContactTrial,
   blastAlleyTrial,
   blastCoverTrial,
   blastPocketTrial,
@@ -701,6 +702,7 @@ export async function verifyOrdeal(
         blastAlleyTrial(client, body, r, bot, owner, "elbow"),
       "blast-crossing": () =>
         blastAlleyTrial(client, body, r, bot, owner, true),
+      "stair-contact": () => stairContactTrial(client, body, r, bot, owner),
       "shooter-return": () => shooterReturnTrial(client, body, r, bot, owner),
       "blast-alley": () => blastAlleyTrial(client, body, r, bot, owner),
       "blast-far": () =>
