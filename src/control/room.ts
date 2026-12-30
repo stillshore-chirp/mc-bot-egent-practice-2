@@ -449,6 +449,7 @@ export class ControlRoom {
     action: Parameters<Provisioner["run"]>[0],
     execute: Execute,
     current: () => boolean,
+    interruptedByThreat = () => false,
   ) {
     if (
       this.ready() ||
@@ -537,6 +538,7 @@ export class ControlRoom {
           tracked,
           current,
           () => settledCraftMiss,
+          interruptedByThreat,
         )) === true;
     } finally {
       this.supplying = undefined;
