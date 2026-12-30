@@ -180,6 +180,151 @@ export async function gardenRecoveryTrial(
   }
 }
 
+// The stairs initially run away from the remembered field. Only the
+// connected walking surface leads to the upper turn and the crop.
+export async function fieldClimbTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+  owner: string,
+  create: Create,
+) {
+  const store = CompanionStore.open(":memory:", { ownerUsername: owner });
+  const w = client.survey,
+    dimension = w.context().dimension;
+  const anchor = { x: 17, y: 207, z: -13 },
+    crop = { ...anchor, y: 208 },
+    work = { x: 6, y: 176, z: -16 };
+  const home = { x: 10, y: 208, z: -13 };
+  store.writeRoom(
+    roomSchema.parse({
+      landmarks: { home },
+      relay: {
+        dimension,
+        work,
+        entry: { ...work, x: 5 },
+        chest: { ...work, z: -15 },
+        crafting_table: { ...work, z: -17 },
+        placed: ["chest", "crafting_table"],
+        visits: 1,
+      },
+      garden: {
+        dimension,
+        anchor,
+        plots: [0, 1, 2, 3].map((n) => ({ ...anchor, z: anchor.z + n })),
+      },
+      repairs: [
+        {
+          dimension,
+          position: { ...home, y: 211 },
+          item: "cobblestone",
+          evidence: "blast",
+          at: Date.now(),
+        },
+      ],
+    }),
+  );
+  const room = makeRoom(client, store);
+  const runtime = create(body, owner, store, room);
+  try {
+    for (const cmd of [
+      "time set 3000",
+      "fill -12 174 -18 20 212 -9 air",
+      "fill 6 175 -17 7 175 -15 granite",
+      "setblock 6 176 -15 chest",
+      "setblock 6 176 -17 crafting_table",
+      ...Array.from(
+        { length: 16 },
+        (_, i) => `setblock ${5 - i} ${176 + i} -16 stone`,
+      ),
+      "fill -10 191 -15 -10 191 -13 stone",
+      ...Array.from(
+        { length: 16 },
+        (_, i) => `setblock ${i - 9} ${192 + i} -13 stone`,
+      ),
+      "fill 6 207 -15 20 207 -10 grass_block",
+      "setblock 17 207 -14 water",
+      "setblock 17 207 -13 farmland[moisture=7]",
+      "setblock 17 208 -13 wheat[age=7]",
+      "setblock 16 208 -12 crafting_table",
+      "clear " + bot,
+      "tp " + bot + " 6.5 176 -15.5 90 0",
+      ...["wheat 2", "wheat_seeds 4", "torch 8", "stone_pickaxe"].map(
+        (i) => "give " + bot + " " + i,
+      ),
+      "effect give " + bot + " hunger 2 180 true",
+    ])
+      await r.command(cmd);
+    await delay(2250);
+    await r.command("damage " + bot + " 7 minecraft:generic");
+    await delay(600);
+    const start = w.context();
+    if (
+      start.health !== 13 ||
+      start.food !== 16 ||
+      start.stock.wheat !== 2 ||
+      w.cropAge(crop) !== 7 ||
+      w.foodCrops().length
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    const first = room.provision(await body.observe(), () => false, "preview");
+    checkpoint("field-climb-start-" + (first?.op?.kind ?? "idle"));
+    if (
+      first?.op?.kind !== "move_to" ||
+      first.visitField !== false ||
+      first.op.position.y <= work.y
+    )
+      return false;
+    const from = new Date().toISOString();
+    await runtime.start();
+    let last = 0,
+      high = work.y,
+      harvested = false,
+      crafted = false;
+    for (let i = 0; i < 160; i++) {
+      await delay(250);
+      const ops = store.readOutcomeHistory({
+        from,
+        to: new Date().toISOString(),
+        limit: 80,
+      }).records;
+      for (const a of ops.slice(last)) {
+        if (!a.bodyEvidence.sameLife) return false;
+        const op = a.operation,
+          y = Math.floor(a.bodyEvidence.after.position?.y ?? 0);
+        checkpoint(
+          "field-climb-" + op.kind + "-" + a.status + "-y" + String(y),
+        );
+        if (a.status !== "successful") continue;
+        if (op.kind === "move_to") {
+          if (y < high - 2) return false;
+          high = Math.max(high, y);
+        }
+        if (op.kind === "dig" && key(op.position) === key(crop) && high >= 206)
+          harvested = true;
+        if (harvested && op.kind === "craft" && op.item === "bread")
+          crafted = true;
+        if (op.kind === "consume") {
+          await r.command(
+            "execute store result score #fed fixture run data get entity " +
+              bot +
+              " foodLevel",
+          );
+          const fed = await readScore(r, "#fed", "fixture");
+          checkpoint("field-climb-fed-" + String(fed));
+          return crafted && fed > start.food && w.cropAge(crop) !== 7;
+        }
+      }
+      last = ops.length;
+    }
+    return false;
+  } finally {
+    await runtime.shutdown();
+    store.close();
+  }
+}
+
 // The plot was already visited before a bone was found behind a wall.
 // No more natural growth, teleports or inventory grants after departure.
 export async function fieldMealTrial(

@@ -15,8 +15,9 @@ import {
   supportTable,
   type Context,
   type Step,
+  type World,
 } from "./planning.js";
-import { shelterLeg } from "./prospect.js";
+import { shelterLeg, surfaceRoutes } from "./prospect.js";
 import type { Action } from "./provision-action.js";
 import type {
   Eligible,
@@ -582,6 +583,47 @@ export function fieldMaintenance(
   return tendField;
 }
 
+// A switchback can start by moving away from the field. Accept that
+// detour only when the observed floor connects all the way to the plot.
+// Rebuild the short leg on arrival rather than remembering a clear route.
+function fieldClimb(
+  w: World,
+  from: Point,
+  plant: Point,
+  restricted: (p: Point) => boolean,
+) {
+  // Allow two legs of lateral detour without surveying unrelated caves.
+  const legSteps = 18;
+  const distance = range(from, plant);
+  const prev = new Map<string, Point>();
+  const reaches = surfaceRoutes(
+    w,
+    from,
+    (p) =>
+      restricted(p) ||
+      range(from, p) + range(p, plant) > distance + 2 * legSteps,
+    96,
+    (p, parent) => prev.set(key(p), parent),
+    (name) =>
+      name.endsWith("_stairs") ||
+      name === "farmland" ||
+      name === "tuff" ||
+      name === "deepslate",
+  );
+  if (!reaches(plant)) return;
+  const path: Point[] = [];
+  let q = prev.get(key(plant));
+  while (q) {
+    path.push(q);
+    q = prev.get(key(q));
+  }
+  // The start is last. Skip the first five steps so a short approach
+  // cannot count as another arrival within the movement tolerance.
+  return path
+    .slice(-legSteps - 1, -5)
+    .find((p) => range(p, from) >= 4 && !w.block(p)?.endsWith("_door"));
+}
+
 export function fieldRoute(
   {
     s,
@@ -746,8 +788,13 @@ export function fieldRoute(
           continue;
         const leg = forage && d > 24;
         if (leg) deferField("畑までの安全な中継地点を再確認");
+        const climb =
+          leg && front && plant.y - front.work.y >= 8
+            ? fieldClimb(w, c.position, plant, restricted)
+            : undefined;
         const dest = leg
-          ? shelterLeg(w, c.position, plant, (q) => restricted(q), "supply")
+          ? (climb ??
+            shelterLeg(w, c.position, plant, (q) => restricted(q), "supply"))
           : plant;
         if (!dest) continue;
         deferField("畑への移動を再試行するまで待機");
