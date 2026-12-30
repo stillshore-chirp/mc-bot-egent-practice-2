@@ -247,6 +247,7 @@ export function timberRoute(
     const reject = (p: Point) => restricted(p);
     const returnStep = (p: Point, phase: string, radius: number): Action => ({
       ...move(p, phase, radius),
+      timberReturn: journey.target,
       ...(journey.surfaceFuel ? { surfaceFuel: true as const } : {}),
     });
     const leg =
@@ -258,7 +259,7 @@ export function timberRoute(
       if (eligible(back)) return choose(back, "資材の調達");
     }
     const coast = returnFromCoast(home);
-    if (coast) return coast;
+    if (coast) return { ...coast, timberReturn: journey.target };
     const shorter = closerLeg(w, c.position, home, reject);
     if (shorter) {
       const approach = returnStep(
@@ -341,9 +342,16 @@ export function treeSearch(
     // A missed return also sets homebound above ground. Allow the
     // workshop fallback and its outbound legs, never a new mine detour.
     const surfaceTrip =
-      !front &&
-      prospecting.returningToBase &&
-      (stalledSurface || !!memory.timberTrip);
+      (!front &&
+        prospecting.returningToBase &&
+        (stalledSurface || !!memory.timberTrip)) ||
+      // The 8-block depth heuristic also covers valleys. Continue a
+      // confirmed outbound leg in the open, never start a mine detour.
+      (underground &&
+        memory.timberTrip?.surfaceDeparture &&
+        (!front || c.position.y > front.work.y + 5) &&
+        !prospecting.undergroundWork &&
+        !prospecting.returningToBase);
     if (
       (underground && !needWood && !surfaceTrip) ||
       memory.timberTrip?.returning
@@ -537,6 +545,11 @@ export function gatherFuel(
       }
     }
     if (commit && needsLog) memory.deferTree(c.dimension, tripFuel.target, now);
+    if (tripFuel.interruptedReturn && needsLog) {
+      if (commit) memory.timberTrip = undefined;
+      checks.reject("原木", "退避後の採木候補なし・帰路を固定せず再計画");
+      return;
+    }
     if (commit) tripFuel.returning = true;
     checks.reject("原木", "往路の条件が変化したため採取を中断");
     if (range(c.position, tripFuel.home) > 12) {

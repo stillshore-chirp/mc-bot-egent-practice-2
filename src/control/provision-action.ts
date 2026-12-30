@@ -140,6 +140,7 @@ interface Resources {
   fieldDestination?: Point;
   timber?: Point;
   timberRelay?: true;
+  timberReturn?: Point;
   harvest?: Harvest;
   kilnFuel?: number;
   surfaceFuel?: true;

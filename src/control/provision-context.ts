@@ -242,6 +242,8 @@ export class SupplyMemory {
         until: number;
         target: Point;
         legs: number;
+        surfaceDeparture?: boolean;
+        interruptedReturn?: true;
         surfaceFuel?: true;
         relayFuel?: true;
         spareUntil?: number;

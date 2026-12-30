@@ -728,6 +728,18 @@ it("replans a blocked timber return and processes one log after navigation fails
   const back = next();
   expect(back?.op).toMatchObject({ kind: "move_to", position: { x: 0.5 } });
   if (!back) throw Error();
+  let active = true;
+  await room.supply(
+    back,
+    async () => {
+      active = false;
+      return null;
+    },
+    () => active,
+    () => true,
+  );
+  // Cargo still has a destination. Contact must not restart logging.
+  expect(next()?.op).toEqual(back.op);
   await room.supply(
     back,
     async () => null,
@@ -965,15 +977,28 @@ it.each([
   },
 );
 
-it.each(["continue", "blocked", "late", "expired", "no route"] as const)(
+it.each([
+  "continue",
+  "blocked",
+  "late",
+  "expired",
+  "no route",
+  "valley",
+  "contact",
+  "cancel",
+] as const)(
   "rechecks the timber leg when the shovel recipe competes with charcoal (%s)",
   async (condition) => {
     const { world, store, agent, blocks } = setup();
-    store.writeRoom(roomSchema.parse({ landmarks: { home: origin } }));
+    const experience = initialExperience("overworld", Date.now());
+    if (condition === "valley") experience.depart = Date.now();
+    store.writeRoom(
+      roomSchema.parse({ landmarks: { home: origin }, experience }),
+    );
     const registry = minecraftData("1.21.11");
     const survey = new Survey(() => ({ registry }) as unknown as Bot, "test");
     const trunk = { ...origin, x: 46 },
-      via = { ...origin, x: 13 };
+      via = { ...origin, x: 13, y: condition === "valley" ? 62 : origin.y };
     const stock = {
       bread: 4,
       stone_axe: 1,
@@ -1002,7 +1027,8 @@ it.each(["continue", "blocked", "late", "expired", "no route"] as const)(
         trees: () => [trunk],
         safeApproach: (p) => !blocked || p.x < 20,
         timberRoute: () =>
-          condition === "no route" && position.x > 0
+          ["no route", "contact", "cancel"].includes(condition) &&
+          position.x > 0
             ? undefined
             : {
                 target: trunk,
@@ -1048,6 +1074,25 @@ it.each(["continue", "blocked", "late", "expired", "no route"] as const)(
     await perform("move_to");
     blocked = condition === "blocked";
 
+    if (condition === "contact" || condition === "cancel") {
+      const back = next();
+      if (!back || back.op?.kind !== "move_to") throw Error("missing return");
+      expect(back.op.position.x).toBe(0.5);
+      let active = true;
+      await room.supply(
+        back,
+        async () => {
+          active = false;
+          return null;
+        },
+        () => active,
+        () => condition === "contact",
+      );
+      const after = next();
+      if (condition === "contact") expect(after?.op).not.toEqual(back.op);
+      else expect(after?.op).toEqual(back.op);
+      return;
+    }
     if (condition === "late") tick = 11300;
     if (condition === "expired" || condition === "no route") {
       if (condition === "expired") {

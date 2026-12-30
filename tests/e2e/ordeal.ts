@@ -865,6 +865,7 @@ export async function verifyOrdeal(
       "wet-loss": () => wetLossTrial(client, body, r, bot),
       "recover-timber": () => hungryTimberTrial(client, body, r, bot),
       "split-floor": () => localTimberTrial(client, body, r, bot, "split"),
+      "timber-contact": () => localTimberTrial(client, body, r, bot, "contact"),
       "timber-reselect": () => localTimberTrial(client, body, r, bot, "miss"),
       "timber-yard": () => localTimberTrial(client, body, r, bot, "yard"),
       "timber-ring": () => localTimberTrial(client, body, r, bot, "ring"),
