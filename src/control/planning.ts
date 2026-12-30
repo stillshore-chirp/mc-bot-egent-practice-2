@@ -834,6 +834,7 @@ export function placeStation(
   world: World,
   zones: Zone[],
   item: "furnace" | "crafting_table",
+  available?: (step: Step) => boolean,
 ): Step {
   const station = item === "furnace" ? "かまど" : "作業台";
   for (const p of nearby(c, 2)) {
@@ -858,10 +859,12 @@ export function placeStation(
       !isAir(world.block(p) ?? "")
     )
       continue;
-    return {
+    const step: Step = {
       phase: station + "を設置",
       op: { kind: "place", item, position: p, face: "up" },
     };
+    // Failure belongs to a particular site, not the entire appliance.
+    if (!available || available(step)) return step;
   }
   return {
     phase: station + "の置き場所を確認",
