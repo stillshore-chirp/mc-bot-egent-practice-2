@@ -1282,6 +1282,9 @@ it.each([
   "reserve unsafe",
   "reserve too far",
   "reserve lost",
+  "reserve lost low",
+  "reserve lost fed",
+  "reserve lost low bread",
   "reserve lost unsafe",
   "reserve lost seeds",
   "reserve lost unknown",
@@ -1328,6 +1331,7 @@ it.each([
     ];
   const supplies = mode.startsWith("reserve");
   const lost = mode.startsWith("reserve lost");
+  const low = mode.startsWith("reserve lost low");
   const pantry = {
     x: mode === "reserve too far" || lost ? 45 : 26,
     y: 68,
@@ -1340,7 +1344,9 @@ it.each([
         dimension,
         stock: {
           rotten_flesh: 27,
-          ...(mode === "reserve ordinary" ? { bread: 2 } : {}),
+          ...(mode === "reserve ordinary" || mode === "reserve lost low bread"
+            ? { bread: 2 }
+            : {}),
         },
         space: {},
         at: start,
@@ -1368,7 +1374,12 @@ it.each([
   if (lost) {
     for (const p of s.garden.plots) blocks.set(key(p), "water");
   }
-  let position = mode === "bread" ? { ...work, x: 7 } : work;
+  let position =
+    low || mode === "reserve lost fed"
+      ? { x: 12, y: 68, z: 0 }
+      : mode === "bread"
+        ? { ...work, x: 7 }
+        : work;
   let visible = false;
   const room = new ControlRoom(
     store,
@@ -1381,8 +1392,21 @@ it.each([
       context: () => ({
         ...world.context(),
         position,
-        health: mode.startsWith("healthy") ? 17 : 11,
-        food: starving ? 0 : mode.startsWith("healthy") ? 14 : 8,
+        health:
+          low || mode === "reserve lost fed"
+            ? 13
+            : mode.startsWith("healthy")
+              ? 17
+              : 11,
+        food: low
+          ? 6
+          : mode === "reserve lost fed"
+            ? 7
+            : starving
+              ? 0
+              : mode.startsWith("healthy")
+                ? 14
+                : 8,
         stock: {
           iron_pickaxe: 1,
           stone_hoe: 1,
@@ -1462,9 +1486,15 @@ it.each([
       expect(action?.visitField).not.toBe(true);
     if (mode === "hunger" || mode === "no route" || mode === "protected soil")
       expect(action?.op).toEqual(first.op);
-    if (lost && mode !== "reserve lost")
+    if (mode === "reserve lost low bread")
+      expect(action?.take?.item).toBe("bread");
+    if (lost && mode !== "reserve lost" && mode !== "reserve lost low")
       expect(action?.take?.item).not.toBe("rotten_flesh");
-    if (mode === "reserve" || mode === "reserve lost")
+    if (
+      mode === "reserve" ||
+      mode === "reserve lost" ||
+      mode === "reserve lost low"
+    )
       expect(action).toMatchObject({
         take: { item: "rotten_flesh", count: 1 },
         op: { kind: "move_to", position: { y: 68 } },

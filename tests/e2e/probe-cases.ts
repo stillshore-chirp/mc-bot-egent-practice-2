@@ -208,6 +208,7 @@ export const cases = [
   "field-view",
   "field-contact",
   "field-detour",
+  "field-depleted",
   "field-distant",
   "field-reserve",
   "field-hurt",

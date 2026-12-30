@@ -780,7 +780,8 @@ export async function fieldMealTrial(
   bot: string,
   owner: string,
   create: Create,
-  interruption?: "hurt" | "contact" | "starving" | "detour" | "distant",
+  interruption?:
+    "hurt" | "contact" | "starving" | "detour" | "distant" | "depleted",
 ) {
   const store = CompanionStore.open(":memory:", { ownerUsername: owner });
   const w = client.survey;
@@ -788,7 +789,8 @@ export async function fieldMealTrial(
     crop = { ...anchor, y: 208 };
   const home = { x: 12, y: 208, z: -16 };
   const dimension = w.context().dimension;
-  const distant = interruption === "distant";
+  const depleted = interruption === "depleted";
+  const distant = interruption === "distant" || depleted;
   const starving = interruption === "starving" || distant;
   const detour = interruption === "detour";
   const contact = interruption === "contact" || starving || detour;
@@ -881,16 +883,24 @@ export async function fieldMealTrial(
           ]),
       "effect give " +
         bot +
-        (starving ? " hunger 8 255 true" : " hunger 2 180 true"),
+        (depleted
+          ? " hunger 4 205 true"
+          : starving
+            ? " hunger 8 255 true"
+            : " hunger 2 180 true"),
     ])
       await r.command(cmd);
-    await delay(starving ? 8250 : 2250);
-    if (starving && w.context().food !== 0)
+    await delay(depleted ? 4250 : starving ? 8250 : 2250);
+    const initialFood = w.context().food;
+    if (
+      starving &&
+      (depleted ? initialFood < 1 || initialFood > 6 : initialFood !== 0)
+    )
       throw new SmokeError("WORLD_FIXTURE_FAILED");
     await r.command(
       "damage " +
         bot +
-        (detour ? " 3" : contact ? " 9" : " 4") +
+        (depleted ? " 7" : detour ? " 3" : contact ? " 9" : " 4") +
         " minecraft:generic",
     );
     await delay(600);
@@ -977,7 +987,21 @@ export async function fieldMealTrial(
           position: { x: 17.5, y: 208, z: -15.5 },
           range: 0.5,
         });
-        if (retreat.status !== "successful" || w.context().food !== 0)
+        const afterRetreat = w.context().food;
+        checkpoint(
+          "field-after-retreat-" +
+            retreat.status +
+            "-" +
+            String(w.context().health) +
+            "-" +
+            String(afterRetreat),
+        );
+        if (
+          retreat.status !== "successful" ||
+          (depleted
+            ? afterRetreat < 1 || afterRetreat > 6 || w.context().health !== 13
+            : afterRetreat !== 0)
+        )
           throw new SmokeError("MOVE_NOT_CONFIRMED");
         const plan = room.provision(
           await body.observe(),
@@ -1049,7 +1073,7 @@ export async function fieldMealTrial(
             "starving-fed-" + String(fed) + "-remaining-" + String(left),
           );
           return (
-            fed > 0 &&
+            fed > afterRetreat &&
             took >= 0 &&
             took < eaten &&
             left === 26 &&
