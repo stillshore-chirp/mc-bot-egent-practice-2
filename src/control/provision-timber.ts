@@ -113,7 +113,34 @@ export function resumeTree(
             (e) => quickPickup(c.position, e.position) || falling(e.position),
           )
         : undefined;
-      if (eligible(pickup)) return choose(pickup, "原木の回収");
+      // Let drops at the stump accumulate while we can cut the same
+      // column in place. Collect before moving, clearing leaves or climbing.
+      const collect = eligible(pickup) ? pickup : undefined;
+      if (collect) {
+        const op = collect.op;
+        const local = v.perception.nearbyDroppedItems?.entities.filter(
+          (e) =>
+            e.droppedItem?.name === t.log &&
+            e.position.dimension === t.dimension &&
+            range(e.position, offset(t.root, 0.5, 0, 0.5)) <= 2,
+        );
+        if (
+          op?.kind !== "collect_item" ||
+          !local?.some((e) => e.id === op.entityId) ||
+          t !== memory.trunk ||
+          t.stump ||
+          !t.logs.length ||
+          weakened ||
+          threatened ||
+          !w.visibleFloor ||
+          !canReceive(
+            carriedSlots,
+            t.log,
+            local.reduce((n, e) => n + (e.droppedItem?.count ?? 0), 1),
+          )
+        )
+          return choose(collect, "原木の回収");
+      }
       const next = continueTree(
         w,
         c,
@@ -121,6 +148,14 @@ export function resumeTree(
         (p) => restricted(p) || protectedHarvest(s, w, t, p),
         eligible,
       );
+      if (
+        collect &&
+        (next?.op?.kind !== "dig" ||
+          next.expectedBlock !== t.log ||
+          next.op.position.x !== t.root.x ||
+          next.op.position.z !== t.root.z)
+      )
+        return choose(collect, "原木の回収");
       if (next) {
         if (commit && t === saved) {
           memory.trunk = t;
