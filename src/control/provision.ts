@@ -207,6 +207,7 @@ import {
   supportTable,
   inBedRange,
   sleepPlan,
+  nightStart,
   shearable,
   type Context,
   type World,
@@ -238,7 +239,10 @@ import {
   routineWalk,
   type RouteContact,
 } from "./provision-contact.js";
+import { EveningDeparture } from "./provision-evening.js";
 export class Provisioner {
+  private readonly evening = new EveningDeparture();
+  awaitingBedtime = false;
   private lastContact?: RouteContact;
   private readonly memory = new SupplyMemory();
   private readonly bank = new FurnaceBank();
@@ -514,6 +518,7 @@ export class Provisioner {
     if (!this.due(w)) return;
     this.resting = false;
     this.awaitingHarvest = false;
+    this.awaitingBedtime = false;
     delete this.assessment;
     const now = Date.now();
     const checks = new SupplyChecks();
@@ -659,6 +664,28 @@ export class Provisioner {
           else accepted.delete(target);
         }, evaluate)
       : evaluate();
+    if (result && now >= this.retryRest) {
+      const plan = this.evening.choose(
+        result,
+        s,
+        w,
+        c,
+        v,
+        now,
+        (p) => unsafe(p) || this.beds.has(key(p)),
+      );
+      if (plan === "bedside") {
+        this.awaitingBedtime = true;
+        this.assessment = {
+          at: now,
+          dimension: c.dimension,
+          needs: ["就寝"],
+          reason: "資材調達の往復より先に日が暮れるため、寝床で就寝を準備",
+        };
+        this.after = now + Math.min(2000, (nightStart - c.tick) * 50);
+        result = undefined;
+      } else result = plan;
+    }
     if (
       result &&
       !result.retreat &&
@@ -1143,7 +1170,7 @@ export class Provisioner {
       const homeArea = (q: Point) =>
         q.y > front.work.y + 5 && range(q, distantBase) <= 24;
       if (!homeArea(p)) return true;
-      // Only sleepPlan tags this local approach. A bed used as a hint
+      // Only voluntary sleep tags this local approach. A bed used as a hint
       // for finding a workshop must not start a trip home.
       if ("voluntaryRest" in a) return true;
       // Two points on the same bank can straddle the home radius.

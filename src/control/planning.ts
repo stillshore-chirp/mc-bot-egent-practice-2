@@ -1126,6 +1126,8 @@ export function inBedRange(position: Point, head: Point) {
   );
 }
 
+export const nightStart = 12541;
+
 export function sleepPlan(
   state: RoomState,
   world: World,
@@ -1141,7 +1143,7 @@ export function sleepPlan(
       ask: "この次元では安全に就寝できません。地上世界で指示してください",
     };
 
-  if (!(c.tick >= 12541 && c.tick <= 23458) && !world.thunderstorm?.())
+  if (!(c.tick >= nightStart && c.tick <= 23458) && !world.thunderstorm?.())
     return { phase: "夜か雷雨を待って就寝", delay: 8000 };
   const beds = world.beds?.() ?? [];
   if (!beds.length)

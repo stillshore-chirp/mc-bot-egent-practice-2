@@ -3,6 +3,8 @@ import type { Bot } from "mineflayer";
 import minecraftData from "minecraft-data";
 import { Survey } from "../../src/minecraft/survey.js";
 import { it, expect, vi } from "vitest";
+import { EveningDeparture } from "../../src/control/provision-evening.js";
+import { move } from "../../src/control/planning.js";
 import { ControlRoom } from "../../src/control/room.js";
 import { key, type Point } from "../../src/minecraft/survey.js";
 import { roomSchema } from "../../src/control/model.js";
@@ -721,3 +723,98 @@ it.each([false, true])(
     expect(step()?.op).toEqual({ kind: "sleep", position: head });
   },
 );
+
+it("keeps nearby errands and urgent work, but plans a quarry round trip around sleep", () => {
+  const { world, state, store, agent } = setup();
+  const s = state();
+  const from = { ...origin, x: 0.5, z: 0.5 },
+    head = { ...origin, z: -3 };
+  const c = { ...world.context(), position: from, tick: 11800 };
+  const bed = {
+    head,
+    foot: { ...head, z: -2 },
+    indoor: true,
+    unsafe: false,
+    occupied: false,
+  };
+  const w = { ...world, beds: () => [bed] };
+  const gather = {
+    ...move({ ...origin, x: 18 }, "採石"),
+    expectedBlock: "stone",
+  };
+  const plan = new EveningDeparture();
+  const choose = (
+    a: Parameters<EveningDeparture["choose"]>[0] = gather,
+    now = 100,
+  ) => plan.choose(a, s, w, c, view, now, () => false);
+  const near = {
+    ...move({ ...origin, x: 5 }, "近くで採石"),
+    expectedBlock: "stone",
+  };
+  expect(choose(near)).toBe(near);
+  expect(choose({ ...gather, expectedBlock: "wheat" })).toMatchObject({
+    op: gather.op,
+  });
+  expect(choose({ ...gather, retreat: true })).toMatchObject({ op: gather.op });
+  expect(choose()).toMatchObject({
+    bed: head,
+    op: { kind: "move_to", position: { z: -2.5 } },
+  });
+  c.position = { ...from, z: -1.5 };
+  c.tick += 25;
+  expect(choose(gather, 1300)).toBe("bedside");
+  c.tick = 12541;
+  expect(choose(gather, 36500)).toBe(gather);
+  expect(
+    new ControlRoom(store, { ...w, context: () => c }, agent).provision(
+      view,
+      () => false,
+    )?.op,
+  ).toEqual({ kind: "sleep", position: head });
+  c.tick = 500;
+  c.day++;
+  expect(choose(gather, 38000)).toBe(gather);
+});
+
+it("abandons bedtime preparation if daylight is frozen or the bed becomes unavailable", () => {
+  const { world, state } = setup();
+  const s = state();
+  const c = { ...world.context(), tick: 12200 };
+  const bed = {
+    head: origin,
+    foot: target,
+    indoor: true,
+    unsafe: false,
+    occupied: false,
+  };
+  const w = { ...world, beds: () => [bed] };
+  const gather = {
+    ...move({ ...origin, x: 18 }, "採石"),
+    expectedBlock: "stone",
+  };
+  const plan = new EveningDeparture();
+  const choose = (now = 0) =>
+    plan.choose(gather, s, w, c, view, now, () => false);
+  bed.occupied = true;
+  expect(choose()).toBe(gather);
+  bed.occupied = false;
+  bed.unsafe = true;
+  expect(choose()).toBe(gather);
+  bed.unsafe = false;
+  bed.indoor = false;
+  expect(choose()).toBe(gather);
+  bed.indoor = true;
+  s.locks = ["use"];
+  expect(choose()).toBe(gather);
+  s.locks = [];
+  c.food = 6;
+  expect(choose()).toBe(gather);
+  c.food = 20;
+  expect(choose()).toBe("bedside");
+  bed.occupied = true;
+  expect(choose(2000)).toBe(gather);
+  bed.occupied = false;
+  expect(choose(5100)).toBe(gather);
+  c.tick += 10;
+  expect(choose(6000)).toBe(gather);
+});
