@@ -75,7 +75,15 @@ export function recentRelayDescent(
     now - site.at < 120000 &&
     (latest?.result === "初回到達" ||
       latest?.result === "再訪・目標差分なし" ||
-      latest?.result === "新しい岩面")
+      latest?.result === "新しい岩面" ||
+      // The descent succeeded. A missed approach or cut at another
+      // face puts that site on cooldown, not the entire gallery network.
+      (latest &&
+        latest.at > site.at &&
+        latest.at <= now &&
+        latest.retry > now &&
+        ((latest.result === "未到達" && latest.key.startsWith("gallery/")) ||
+          (latest.result === "採掘失敗" && latest.key.startsWith("probe/")))))
   );
 }
 
