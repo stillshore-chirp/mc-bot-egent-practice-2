@@ -1,4 +1,4 @@
-import { standingCell } from "./gallery.js";
+import { galleryFloor, standingCell } from "./gallery.js";
 import { closerLeg } from "./prospect.js";
 import { key, type Point } from "../minecraft/survey.js";
 import type { PlayerBodyObservation as View } from "../minecraft/player-body.js";
@@ -24,6 +24,53 @@ export const hoes = [
   "stone_hoe",
   "wooden_hoe",
 ];
+
+// A nearby plot may still be screened by a bank or a placed block.
+// Use the same approach for a new row and for sowing after a harvest.
+export function sowFromBank(
+  w: World,
+  c: Context,
+  p: Point,
+  plant: Step,
+  restricted: (p: Point) => boolean,
+  eligible: (a: Step) => boolean,
+): Step | undefined {
+  const here = standingCell(w, c.position);
+  if (
+    distance(c.position, offset(p, 0.5, 0, 0.5)) <= 3.2 &&
+    here.y >= p.y - 1 &&
+    w.visibleFloor?.(p) !== false
+  )
+    return plant;
+  // A broad radius can end two blocks below the tilled surface.
+  // Prefer walking onto the bank, not jumping onto the crop.
+  const bank = [
+    offset(p, 1, 0),
+    offset(p, -1, 0),
+    offset(p, 0, 0, 1),
+    offset(p, 0, 0, -1),
+  ]
+    .filter((q) => {
+      const floor = w.block(offset(q, 0, -1));
+      return (
+        (floor === "grass_block" ||
+          floor === "dirt_path" ||
+          galleryFloor(floor ?? "")) &&
+        w.block(q) === "air" &&
+        w.block(offset(q)) === "air" &&
+        !restricted(q)
+      );
+    })
+    .sort((a, b) => distance(c.position, a) - distance(c.position, b));
+  // If the bank still has no sight line, finish on the plot.
+  // Never alternate between banks that hide the same soil.
+  if (key(here) === key(p)) return;
+  const onBank = bank.some((q) => key(here) === key(q));
+  for (const q of onBank ? [p] : [...bank, p]) {
+    const leg = move(q, "移動・" + plant.phase, 0.65);
+    if (eligible(leg)) return leg;
+  }
+}
 
 const isSoil = (n: string | null) =>
   n === "farmland" || n === "grass_block" || n === "dirt";
@@ -469,16 +516,18 @@ export class Garden {
       // An unworked bank can still have grass between us and the soil.
       // Stand next to the first plots before using the hoe through it.
       const close = starter && !tilled;
-      const step: Step =
+      const step: Step | undefined =
         d > (close ? 1.8 : 3.2)
           ? move(up, "次の列へ移動" + label, close ? 1 : 2)
-          : !tilled && hoe && hand !== hoe
-            ? {
-                phase: "畑を広げるクワを準備" + label,
-                op: { kind: "equip", item: hoe, destination: "hand" },
-              }
-            : action;
-      if (!eligible(step)) continue;
+          : tilled
+            ? sowFromBank(w, c, up, action, unsafe, eligible)
+            : hoe && hand !== hoe
+              ? {
+                  phase: "畑を広げるクワを準備" + label,
+                  op: { kind: "equip", item: hoe, destination: "hand" },
+                }
+              : action;
+      if (!step || !eligible(step)) continue;
       // A valid distant plot can wait for recovery. Keep looking for
       // local work without marking the whole field unavailable for a minute.
       if (step.op?.kind === "move_to" && deferTravel?.(step.op.position)) {
