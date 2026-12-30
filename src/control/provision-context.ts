@@ -219,6 +219,13 @@ export interface SupplyContext extends Conditions {
 }
 // Volatile work across decisions. The room owns persistent records.
 export class SupplyMemory {
+  quarryViews: {
+    from: Point;
+    faces: Point[];
+    dimension: string;
+    until: number;
+  }[] = [];
+  nextQuarryLook = 0;
   kilnSeen?: { position: Point; dimension: string; until: number };
   shores: { p: Point; dimension: string; until: number }[] = [];
   nextShore = 0;

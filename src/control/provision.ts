@@ -41,6 +41,7 @@ import {
   soilSearch,
   sandSearch,
   pavingSupply,
+  rememberQuarry,
   patchSearch,
   repairSearch,
 } from "./provision-repair.js";
@@ -2249,6 +2250,9 @@ export class Provisioner {
       surveyYard(s, w, c);
     }
     const local = Number.isFinite(wait);
+    let outcrop: Point[] | undefined;
+    if (commit && upkeep && !local && !s.smelting && !threatened && !indoors)
+      outcrop = rememberQuarry(context, this.memory);
     // Smelting is progress, but a short first batch cannot make armour.
     // Re-enter exploration without waiting for another inactivity alarm.
     const shortBatch =
@@ -3091,7 +3095,14 @@ export class Provisioner {
         batch.check === wait &&
         rawTypes.includes(batch.ore)
       ) {
-        const supply = pavingSupply(context, free, drop, dig, workEligible);
+        const supply = pavingSupply(
+          context,
+          free,
+          drop,
+          dig,
+          workEligible,
+          this.memory,
+        );
         if (workEligible(supply))
           return choose(supply, "待ち時間を活用", "舗装の石材を準備");
       }
@@ -3910,7 +3921,6 @@ export class Provisioner {
       .flatMap((z) => Array.from(box(z)))
       .filter((p) => !restricted(p));
 
-    let outcrop: Point[] | undefined;
     const naturalStone = () =>
       (outcrop ??= w.exposedStone?.() ?? []).find(
         (p) =>

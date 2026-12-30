@@ -579,10 +579,19 @@ export async function pavingWhileSmeltingTrial(
   r: LocalRcon,
   bot: string,
   owner: string,
+  layout: "direct" | "hidden" | "diagonal" = "direct",
 ) {
   const store = CompanionStore.open(":memory:", { ownerUsername: owner });
   const home = { x: 0, y: 208, z: 0 };
-  const furnace = { ...home, x: -2 };
+  const hidden = layout === "hidden";
+  const diagonal = layout === "diagonal";
+  const count = diagonal ? 6 : 4;
+  const furnace = diagonal ? { ...home, x: 2, z: 2 } : { ...home, x: -2 };
+  const at = [furnace.x, furnace.y, furnace.z].join(" ");
+  // At least 25 cardinal steps to a stand, but within the local radius.
+  const rock = diagonal ? { ...home, x: 13, z: 14 } : { ...home, x: 6 };
+  const face = [rock.x, rock.y, rock.z].join(" ");
+  const support = [rock.x, rock.y - 1, rock.z].join(" ");
   const target = { ...home, z: 3, y: 207 };
   const inventory = (item: string) =>
     readInventoryCount(r, bot, item, "#held", "fixture");
@@ -591,15 +600,16 @@ export async function pavingWhileSmeltingTrial(
     for (const cmd of [
       "time set 3000",
       "clear " + bot,
-      "fill -12 206 -12 12 206 12 dirt",
-      "fill -12 207 -12 12 207 12 grass_block",
-      "fill -12 208 -12 12 214 12 air",
-      "setblock -2 208 0 furnace",
+      "fill -12 206 -12 18 206 18 dirt",
+      "fill -12 207 -12 18 207 18 grass_block",
+      "fill -12 208 -12 18 214 18 air",
+      `setblock ${at} furnace`,
       "fill -2 207 3 2 207 3 stone_bricks",
       "setblock 0 207 3 air",
-      "fill 6 207 0 6 208 0 stone",
-      "setblock 6 209 0 grass_block",
-      "tp " + bot + " 0.5 208 0.5 -90 0",
+      `fill ${support} ${face} stone`,
+      `setblock ${rock.x} 209 ${rock.z} grass_block`,
+      ...(hidden ? ["fill 2 208 0 2 209 0 oak_planks"] : []),
+      "tp " + bot + (hidden ? " 0.5 208 -2.5 -90 0" : " 0.5 208 0.5 -90 0"),
       ...[
         "bread 12",
         "torch 32",
@@ -608,7 +618,7 @@ export async function pavingWhileSmeltingTrial(
         "iron_pickaxe",
         "birch_planks 8",
         "cobblestone 3",
-        "raw_iron 4",
+        "raw_iron " + String(count),
         "coal",
       ].map((i) => "give " + bot + " " + i),
     ])
@@ -631,12 +641,29 @@ export async function pavingWhileSmeltingTrial(
     const room = makeRoom(client, store);
     const run = (step: Parameters<typeof executeRepairStep>[3]) =>
       executeRepairStep(room, body, "overworld", step, "paving");
+    const visible = () =>
+      client.survey.exposedStone().some((p) => key(p) === key(rock));
+    if (hidden) {
+      if (!visible()) throw new SmokeError("WORLD_FIXTURE_FAILED");
+      checkpoint("paving-view");
+      // Observe from the entrance before approaching the furnace. Only the
+      // setup walk is prescribed; later return to this view is autonomous.
+      room.provision(await body.observe(), () => false, "selection");
+      const walk = await body.execute({
+        kind: "move_to",
+        position: { x: 0.5, y: 208, z: 0.5 },
+        range: 0.3,
+      });
+      if (walk.status !== "successful" || visible())
+        throw new SmokeError("WORLD_FIXTURE_FAILED");
+      checkpoint("paving-hidden");
+    }
     // Start from a known load in the single furnace. The planner owns every
     // decision from here through pickup, the next firing and construction.
     await run(
       heat(client.survey.context(), furnace, {
         ore: "raw_iron",
-        count: 4,
+        count,
         fuel: "coal",
         units: 1,
       }),
@@ -644,11 +671,12 @@ export async function pavingWhileSmeltingTrial(
     const receipt = state().smelting;
     if (
       receipt?.ore !== "raw_iron" ||
-      receipt.count !== 4 ||
-      !client.survey.exposedStone().some((p) => p.x === 6 && p.z === 0)
+      receipt.count !== count ||
+      visible() === hidden
     )
       throw new SmokeError("WORLD_FIXTURE_FAILED");
     checkpoint("paving-loaded");
+    let seenAgain = false;
     let stone = false,
       recovered = false;
     for (let i = 0; i < 28; i++) {
@@ -664,16 +692,30 @@ export async function pavingWhileSmeltingTrial(
         await delay(active.check - Date.now() + 350);
         continue;
       }
+      if (hidden && !stone) {
+        if (next.op.kind === "dig" && (!seenAgain || !visible()))
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
+        if (
+          next.op.kind === "move_to" &&
+          !seenAgain &&
+          (next.op.position.x > 2 || next.op.position.z > -1)
+        )
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
+      }
       checkpoint("paving-" + next.op.kind);
       await run(next);
       await delay(300);
+      if (hidden && !seenAgain && visible()) {
+        seenAgain = true;
+        checkpoint("paving-in-view");
+      }
       if (!stone && (await inventory("cobblestone")) === 4) {
         if (Date.now() >= receipt.check || state().smelting?.ore !== "raw_iron")
           throw new SmokeError("SERVER_READBACK_MISMATCH");
         stone = true;
         checkpoint("paving-stone-before-due");
       }
-      if (!recovered && (await inventory("iron_ingot")) === 4) {
+      if (!recovered && (await inventory("iron_ingot")) === count) {
         const lag = Date.now() - receipt.check;
         checkpoint("paving-iron-lag-ms-" + String(lag));
         if (!stone || lag > 8000 || state().smelting)
@@ -688,12 +730,22 @@ export async function pavingWhileSmeltingTrial(
       );
       return (await readScore(r, "#paved", "fixture")) === 1;
     };
+    if (
+      hidden &&
+      (!seenAgain ||
+        !(await check(
+          "if block 2 208 0 oak_planks if block 2 209 0 oak_planks",
+        )))
+    )
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
     const road = await check("if block 0 207 3 stone_bricks");
-    const quarry = await check("if block 6 208 0 air if block 6 207 0 stone");
-    const empty = await check("unless data block -2 208 0 Items[0]");
+    const quarry = await check(
+      `if block ${face} air if block ${support} stone`,
+    );
+    const empty = await check(`unless data block ${at} Items[0]`);
     // The first load leaves burn time. Only our spare fuel may remain.
     const fuel = await check(
-      "if items block -2 208 0 container.1 minecraft:birch_planks unless items block -2 208 0 container.0 * unless items block -2 208 0 container.2 *",
+      `if items block ${at} container.1 minecraft:birch_planks unless items block ${at} container.0 * unless items block ${at} container.2 *`,
     );
     const left = await inventory("stone_bricks");
     checkpoint(
@@ -722,6 +774,87 @@ export async function pavingWhileSmeltingTrial(
   } finally {
     store.close();
   }
+}
+
+// Fix the fractional landing position independently of the random velocity
+// of a mined drop. The diagonal paving probe covers the actual cut and firing.
+export async function quarryEdgeTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+) {
+  const held = () =>
+    readInventoryCount(r, bot, "cobblestone", "#edge", "fixture");
+  const cap = { x: 13, y: 209, z: 14 };
+  const under = { ...cap, y: 207 };
+  const w = client.survey;
+  for (const command of [
+    "clear " + bot,
+    "fill 8 207 8 18 207 18 grass_block",
+    "fill 8 208 8 18 211 18 air",
+    "setblock 13 207 14 stone",
+    "setblock 13 209 14 grass_block",
+    "give " + bot + " cobblestone 3",
+    "tp " + bot + " 13.52 208 13.33 0 30",
+    'summon item 13.19 208 14.96 {Item:{id:"minecraft:cobblestone",count:1},Motion:[0.0d,0.0d,0.0d]}',
+  ])
+    await r.command(command);
+  await delay(750);
+  const target = (
+    await body.observe()
+  ).perception.nearbyDroppedItems?.entities.find(
+    (d) => d.droppedItem?.name === "cobblestone",
+  );
+  if (
+    !target ||
+    target.distance < 1.4 ||
+    (await held()) !== 3 ||
+    w.block(cap) !== "grass_block" ||
+    w.block(under) !== "stone"
+  )
+    throw new SmokeError("WORLD_FIXTURE_FAILED");
+  let checks = 0;
+  const result = await body.execute(
+    { kind: "collect_item", entityId: target.id },
+    undefined,
+    false,
+    {
+      securePassage: () => {
+        checks++;
+        return true;
+      },
+    },
+  );
+  const stock = await held();
+  checkpoint(
+    ["quarry-edge", result.itemCollectionOutcome ?? "none", stock, checks].join(
+      "-",
+    ),
+  );
+  if (
+    result.status !== "successful" ||
+    result.itemCollectionOutcome !== "collected" ||
+    stock !== 4 ||
+    checks < 12
+  )
+    throw new SmokeError("ITEM_COLLECTION_NOT_CONFIRMED");
+  const next = await body.execute({
+    kind: "move_to",
+    position: { x: 13.5, y: 208, z: 9.5 },
+    range: 0.5,
+  });
+  const pos = await readServerPosition(r, bot);
+  if (
+    next.status !== "successful" ||
+    Math.hypot(pos.x - 13.5, pos.z - 9.5) > 0.6 ||
+    (await held()) !== 4 ||
+    w.block(cap) !== "grass_block" ||
+    w.block(under) !== "stone"
+  )
+    throw new SmokeError("SERVER_READBACK_MISMATCH");
+  checkpoint("quarry-edge-return");
+  return true;
 }
 
 export async function stackedKilnTrial(

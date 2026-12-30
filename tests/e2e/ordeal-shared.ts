@@ -201,6 +201,30 @@ export async function executeRepairStep(
       );
       if (result.detail?.includes("No visible supporting"))
         checkpoint(scenario + "-hidden");
+      if (
+        scenario === "paving" &&
+        op.kind === "collect_item" &&
+        result.status !== "successful"
+      ) {
+        const self = result.after?.self.position;
+        const drop = result.after?.perception.nearbyDroppedItems?.entities.find(
+          (d) => d.id === op.entityId,
+        );
+        checkpoint(
+          "paving-drop-" + (result.itemCollectionOutcome ?? "unknown"),
+        );
+        if (self && drop)
+          checkpoint(
+            [
+              "paving-gap-cm",
+              Math.round(
+                Math.hypot(self.x - drop.position.x, self.z - drop.position.z) *
+                  100,
+              ),
+              Math.round(Math.abs(self.y - drop.position.y) * 100),
+            ].join("-"),
+          );
+      }
       checkpoint(scenario + "-" + result.status);
       if (result.status !== "successful") return null;
       const after = await body.observe();
