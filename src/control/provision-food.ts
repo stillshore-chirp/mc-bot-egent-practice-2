@@ -174,7 +174,7 @@ export function storedMeal(
 export function fieldReserve(
   { c, v, stores, w, eligible, risk }: SupplyContext,
   allowDistant: boolean,
-) {
+): Action | undefined {
   if (!canReceive(v.self.inventory, "rotten_flesh")) return;
   const meal = stores.fetch(c, ["rotten_flesh"], 1);
   if (
