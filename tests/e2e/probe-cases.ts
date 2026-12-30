@@ -169,6 +169,7 @@ export const cases = [
   "recover",
   "recover-wild",
   "recover-between",
+  "recover-pantry",
   "recover-reserve",
   "recover-choice",
   "restocked-chest",

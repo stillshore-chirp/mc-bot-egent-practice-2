@@ -145,6 +145,117 @@ it("targets an observed missing diamond tool beyond 48 blocks after a recent los
   expect(next()).toBeUndefined();
 });
 
+it.each([
+  "reserve",
+  "underground",
+  "fed",
+  "bread",
+  "ripe",
+  "locked",
+  "healthy",
+  "unchanged",
+  "no reserve",
+  "remote",
+  "ordinary",
+])(
+  "prioritizes a recovery meal over preparing tools at the relay (%s)",
+  (mode) => {
+    const { store, world, blocks, agent, state } = setup();
+    const below = mode === "underground" || mode === "fed";
+    const s = state(),
+      chest = { ...origin, z: mode === "remote" ? 15 : -1 },
+      crop = { ...origin, z: 2, y: below ? 96 : 70 },
+      anchor = { ...crop, y: crop.y - 1 };
+    s.landmarks = { home: { ...origin, y: 96 } };
+    if (mode !== "ordinary")
+      s.relay = {
+        dimension: "overworld",
+        work: origin,
+        entry: { ...origin, x: -1 },
+        chest,
+        crafting_table: target,
+        placed: ["chest", "crafting_table"],
+        visits: 1,
+      };
+    if (mode === "locked") s.locks = ["open_window"];
+    s.garden = {
+      dimension: "overworld",
+      anchor,
+      plots: [0, 1, 2, 3].map((z) => ({ ...anchor, z })),
+    };
+    const pantry: Record<string, number> = { rotten_flesh: 23 };
+    if (mode === "bread") pantry.bread = 2;
+    if (mode === "no reserve") delete pantry.rotten_flesh;
+    s.storageMemory = [
+      {
+        position: chest,
+        dimension: "overworld",
+        stock: pantry,
+        space: {},
+        at: Date.now(),
+      },
+    ];
+    store.writeRoom(s);
+    blocks.set(key(chest), "chest");
+    blocks.set(key(target), "crafting_table");
+    blocks.set(key(crop), "wheat");
+    blocks.set(key(anchor), "farmland");
+    const stock: Record<string, number> = {
+      stick: 5,
+      cobblestone: 64,
+      oak_planks: 6,
+    };
+    if (mode === "unchanged") stock.rotten_flesh = 1;
+    const survey = new Survey(
+      () => ({ registry: minecraftData("1.21.11") }) as unknown as Bot,
+      "test",
+    );
+    const room = new ControlRoom(
+      store,
+      {
+        ...world,
+        baseChests: () => [chest],
+        safeApproach: () => true,
+        foodCrops: () => (below ? [] : [crop]),
+        cropAge: () => (mode === "ripe" ? 7 : 3),
+        context: () => ({
+          ...world.context(),
+          health: mode === "healthy" ? 20 : 4,
+          food: mode === "fed" ? 19 : 15,
+          stock,
+        }),
+        recipe: survey.recipe.bind(survey),
+      },
+      agent,
+    );
+    const action = room.provision(
+      { ...view, perception: { ...view.perception, blocks: [], entities: [] } },
+      () => false,
+      "selection",
+      undefined,
+      mode === "unchanged",
+    );
+    if (mode === "fed") expect(action?.op?.kind).toBe("craft");
+    else if (mode === "bread")
+      expect(action).toMatchObject({ take: { item: "bread" } });
+    else if (mode === "ripe")
+      expect(action?.op).toMatchObject({ kind: "dig", position: crop });
+    else if (
+      mode === "reserve" ||
+      mode === "ordinary" ||
+      mode === "underground"
+    )
+      expect(action).toMatchObject({
+        take: { item: "rotten_flesh", count: 1 },
+        op: { kind: "open_window" },
+      });
+    else {
+      expect(action).not.toMatchObject({ take: { item: "rotten_flesh" } });
+      if (mode !== "healthy") expect(action?.op?.kind).not.toBe("craft");
+    }
+  },
+);
+
 it("prefers recovery to more starter tools after a severe hit", () => {
   const { store, world, agent, blocks } = setup();
   const reg = minecraftData("1.21.11");
