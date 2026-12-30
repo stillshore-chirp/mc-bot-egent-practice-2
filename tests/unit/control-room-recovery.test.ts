@@ -765,7 +765,116 @@ it.each([
 );
 
 it.each([
+  "upper",
+  "camp",
+  "partial",
+  "two wheat",
+  "enough",
+  "healing",
+  "bread",
+  "reserve",
+  "remote",
+  "locked",
+  "protected",
+  "no hoe",
+  "no stock",
+  "attack",
+  "one left",
+] as const)("packs seeds in reach only on a needed food trip (%s)", (mode) => {
+  const { store, world, blocks, state, agent } = setup();
+  const s = state(),
+    dimension = "overworld",
+    chest = { ...origin, z: -1 },
+    anchor = { ...origin, y: 95 };
+  const position =
+    mode === "camp"
+      ? chest
+      : { ...chest, y: 71, z: mode === "remote" ? -15 : -1 };
+  s.landmarks = { home: { ...origin, y: 96 } };
+  s.relay = {
+    dimension,
+    work: origin,
+    entry: { ...origin, x: -1 },
+    chest,
+    crafting_table: target,
+    placed: ["chest", "crafting_table"],
+    visits: 1,
+  };
+  s.garden = {
+    dimension,
+    anchor,
+    plots: [0, 1, 2, 3].map((z) => ({ ...anchor, z })),
+  };
+  if (mode !== "camp") s.extraChests = [{ dimension, position, anchor: chest }];
+  const stock: Record<string, number> = {
+    wheat_seeds: mode === "one left" ? 1 : 10,
+  };
+  if (mode === "bread") stock.bread = 3;
+  if (mode === "reserve") stock.rotten_flesh = 3;
+  if (mode !== "no stock")
+    s.storageMemory = [
+      { position, dimension, stock, space: {}, at: Date.now() },
+    ];
+  if (mode === "locked") s.locks = ["open_window"];
+  if (mode === "protected")
+    s.zones = [{ dimension, id: 1, kind: "protect", a: position, b: position }];
+  store.writeRoom(s);
+  blocks.set(key(chest), "chest");
+  blocks.set(key(position), "chest");
+  blocks.set(key(target), "crafting_table");
+  const bag: Record<string, number> = {
+    wheat_seeds: mode === "partial" ? 1 : mode === "enough" ? 4 : 0,
+  };
+  if (mode === "two wheat") bag.wheat = 2;
+  if (mode !== "no hoe") bag.stone_hoe = 1;
+  const room = new ControlRoom(
+    store,
+    {
+      ...world,
+      context: () => ({
+        ...world.context(),
+        health: 10,
+        food: mode === "healing" ? 18 : 16,
+        stock: bag,
+      }),
+    },
+    agent,
+  );
+  const step = room.provision(
+    mode === "attack"
+      ? ({
+          ...view,
+          perception: {
+            ...view.perception,
+            nearbyHostiles: {
+              entities: [{ distance: 3, health: 20, position: target }],
+            },
+          },
+        } as unknown as PlayerBodyObservation)
+      : view,
+    () => false,
+  );
+  if (
+    mode === "camp" ||
+    mode === "upper" ||
+    mode === "partial" ||
+    mode === "two wheat"
+  )
+    expect(step).toMatchObject({
+      op: { kind: "open_window" },
+      take: {
+        item: "wheat_seeds",
+        count: mode === "partial" ? 3 : mode === "two wheat" ? 2 : 4,
+      },
+    });
+  else if (mode === "bread" || mode === "reserve")
+    expect(step?.take?.item).toBe(mode === "bread" ? "bread" : "rotten_flesh");
+  else expect(step?.take?.item).not.toBe("wheat_seeds");
+});
+
+it.each([
   "lost",
+  "injured",
   "water",
   "two plants",
   "partial",
@@ -825,7 +934,7 @@ it.each([
             mode === "water"
               ? { x: 0.5, y: 68, z: 2.5 }
               : { ...origin, x: -1.5, z: 2.5 },
-          health: 19,
+          health: mode === "injured" ? 10 : 19,
           food: 14,
           stock: { stone_hoe: 1, wheat_seeds: mode === "no seeds" ? 1 : 4 },
         }),
@@ -843,7 +952,7 @@ it.each([
       } as unknown as PlayerBodyObservation,
       () => false,
     );
-    if (mode === "lost" || mode === "two plants")
+    if (mode === "lost" || mode === "injured" || mode === "two plants")
       expect(step?.op).toMatchObject({
         kind: "use",
         target: { position: soil },

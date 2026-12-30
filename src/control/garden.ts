@@ -1,5 +1,6 @@
 import { galleryFloor, standingCell } from "./gallery.js";
 import { closerLeg } from "./prospect.js";
+import { recoveryHealth } from "../minecraft/food.js";
 import { key, type Point } from "../minecraft/survey.js";
 import type { PlayerBodyObservation as View } from "../minecraft/player-body.js";
 import type { RoomState, Stock } from "./model.js";
@@ -389,6 +390,8 @@ export class Garden {
         !reservedSite(s, c.dimension, offset(p)),
     );
     const supply = growing.length + (free.wheat ?? 0);
+    // While injured, restore only the first meal, never expedition reserves.
+    if (c.health < recoveryHealth && supply >= 3) return;
     // A first loaf can justify working a new bank at a known soil
     // marker. For frequent trips, replace lost capacity only beside
     // an observed row. Unknown blocks do not establish a washout.

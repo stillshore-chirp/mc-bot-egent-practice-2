@@ -4019,8 +4019,9 @@ export class Provisioner {
       !s.smelting &&
       !breakingOff &&
       !threatened &&
-      !weakened &&
-      !stranded &&
+      // Waiting cannot heal a hungry player. Recovery checks for soil
+      // within the existing field, without sending us on a work trip.
+      ((!weakened && !stranded) || (needMeal && forage)) &&
       !food.some((item) => c.stock[item]) &&
       (free.wheat ?? 0) < 3
     ) {
