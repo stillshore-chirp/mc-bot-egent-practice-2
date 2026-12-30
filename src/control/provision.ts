@@ -40,6 +40,7 @@ import { furnacePick, relaySupplies } from "./provision-workshop.js";
 import {
   soilSearch,
   sandSearch,
+  pavingSupply,
   patchSearch,
   repairSearch,
 } from "./provision-repair.js";
@@ -2862,6 +2863,31 @@ export class Provisioner {
       const ready = patch();
       if (ready) return ready;
     }
+    // A successful walk is not progress if the interaction at its end
+    // cannot be retried yet. Check it before approach replaces it with a move.
+    const dig = (p: Point, name: string, phase: string): Step | undefined => {
+      const op = { kind: "dig", position: p } as const;
+      if (!eligible({ phase, op })) return;
+      // ironSites requires a visible block or an exposed face.
+      if (oreTier(name) > 0) return oreStep(p, name, phase, "survey");
+      if (name === "stone" && range(c.position, p) > 4) {
+        for (const stand of quarryStands(
+          w,
+          c.position,
+          p,
+          (q) => offLimits(q, zones) || restricted(q),
+        )) {
+          const leg = move(stand, "移動・" + phase, 0.65);
+          if (eligible(leg)) return { ...leg, expectedBlock: name };
+        }
+        if (w.block(offset(p)) !== "air") return;
+      }
+      return {
+        ...approach(c, p, op, phase),
+        expectedBlock: name,
+        ...(name.endsWith("_log") ? { timber: p } : {}),
+      };
+    };
     const grow = (nearby = local) =>
       upkeep && !growing.length && !s.replant
         ? this.garden.next(
@@ -2932,6 +2958,20 @@ export class Provisioner {
           if (eligible(pickup))
             return choose(pickup, "待ち時間を活用", "近くの不足品を回収");
         }
+      }
+      if (
+        upkeep &&
+        !tight &&
+        !weakened &&
+        !needMeal &&
+        !s.replant &&
+        batch?.dimension === c.dimension &&
+        batch.check === wait &&
+        rawTypes.includes(batch.ore)
+      ) {
+        const supply = pavingSupply(context, free, drop, dig, workEligible);
+        if (workEligible(supply))
+          return choose(supply, "待ち時間を活用", "舗装の石材を準備");
       }
       return pause(
         s.smelting?.check === wait
@@ -3600,31 +3640,6 @@ export class Provisioner {
     const wood = Object.keys(choices).filter(
       (k) => k.endsWith("_log") && total(k) > 0,
     );
-    // A successful walk is not progress if the interaction at its end
-    // cannot be retried yet. Check it before approach replaces it with a move.
-    const dig = (p: Point, name: string, phase: string): Step | undefined => {
-      const op = { kind: "dig", position: p } as const;
-      if (!eligible({ phase, op })) return;
-      // ironSites requires a visible block or an exposed face.
-      if (oreTier(name) > 0) return oreStep(p, name, phase, "survey");
-      if (name === "stone" && range(c.position, p) > 4) {
-        for (const stand of quarryStands(
-          w,
-          c.position,
-          p,
-          (q) => offLimits(q, zones) || restricted(q),
-        )) {
-          const leg = move(stand, "移動・" + phase, 0.65);
-          if (eligible(leg)) return { ...leg, expectedBlock: name };
-        }
-        if (w.block(offset(p)) !== "air") return;
-      }
-      return {
-        ...approach(c, p, op, phase),
-        expectedBlock: name,
-        ...(name.endsWith("_log") ? { timber: p } : {}),
-      };
-    };
     const timberSearches = new Map<string, Action | undefined>();
     const missingHandle =
       front &&

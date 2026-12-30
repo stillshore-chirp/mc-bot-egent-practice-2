@@ -94,6 +94,7 @@ import {
   localCharcoalTrial,
   plankBankTrial,
   relayBankTrial,
+  pavingWhileSmeltingTrial,
   reservedKilnTrial,
   kilnTrial,
   sandTripTrial,
@@ -483,6 +484,8 @@ export async function verifyOrdeal(
       junction: () => diamondSupplyTrial(client, body, r, bot, "junction"),
       traffic: () => trafficTrial(client, body, r, bot),
       "relay-exit": () => relayExitTrial(client, body, r, bot),
+      "paving-while-smelting": () =>
+        pavingWhileSmeltingTrial(client, body, r, bot, owner),
       "stacked-kiln": () => stackedKilnTrial(client, body, r, bot, owner),
       "surface-spur": async () => {
         await restedDescent(client, body, r, bot, "surface");

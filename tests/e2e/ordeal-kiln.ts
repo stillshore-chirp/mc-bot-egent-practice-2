@@ -1,3 +1,4 @@
+import { heat } from "../../src/control/smelting.js";
 import { randomUUID } from "node:crypto";
 import { cell } from "../../src/control/gallery.js";
 import { reservedSite } from "../../src/control/homestead.js";
@@ -359,6 +360,157 @@ export async function localCharcoalTrial(
     )
       throw new SmokeError("SERVER_READBACK_MISMATCH");
     checkpoint(scenario + "-torches-8");
+    return true;
+  } finally {
+    store.close();
+  }
+}
+
+export async function pavingWhileSmeltingTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+  owner: string,
+) {
+  const store = CompanionStore.open(":memory:", { ownerUsername: owner });
+  const home = { x: 0, y: 208, z: 0 };
+  const furnace = { ...home, x: -2 };
+  const target = { ...home, z: 3, y: 207 };
+  const inventory = (item: string) =>
+    readInventoryCount(r, bot, item, "#held", "fixture");
+  const state = () => roomSchema.parse(store.readRoom());
+  try {
+    for (const cmd of [
+      "time set 3000",
+      "clear " + bot,
+      "fill -12 206 -12 12 206 12 dirt",
+      "fill -12 207 -12 12 207 12 grass_block",
+      "fill -12 208 -12 12 214 12 air",
+      "setblock -2 208 0 furnace",
+      "fill -2 207 3 2 207 3 stone_bricks",
+      "setblock 0 207 3 air",
+      "fill 6 207 0 6 208 0 stone",
+      "setblock 6 209 0 grass_block",
+      "tp " + bot + " 0.5 208 0.5 -90 0",
+      ...[
+        "bread 12",
+        "torch 32",
+        "stick 8",
+        "iron_sword",
+        "iron_pickaxe",
+        "birch_planks 8",
+        "cobblestone 3",
+        "raw_iron 4",
+        "coal",
+      ].map((i) => "give " + bot + " " + i),
+    ])
+      await r.command(cmd);
+    await delay(750);
+    store.writeRoom(
+      roomSchema.parse({
+        landmarks: { home },
+        repairs: [
+          {
+            position: target,
+            dimension: "overworld",
+            item: "stone_bricks",
+            evidence: "blast",
+            at: Date.now() - 20000,
+          },
+        ],
+      }),
+    );
+    const room = makeRoom(client, store);
+    const run = (step: Parameters<typeof executeRepairStep>[3]) =>
+      executeRepairStep(room, body, "overworld", step, "paving");
+    // Start from a known load in the single furnace. The planner owns every
+    // decision from here through pickup, the next firing and construction.
+    await run(
+      heat(client.survey.context(), furnace, {
+        ore: "raw_iron",
+        count: 4,
+        fuel: "coal",
+        units: 1,
+      }),
+    );
+    const receipt = state().smelting;
+    if (
+      receipt?.ore !== "raw_iron" ||
+      receipt.count !== 4 ||
+      !client.survey.exposedStone().some((p) => p.x === 6 && p.z === 0)
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    checkpoint("paving-loaded");
+    let stone = false,
+      recovered = false;
+    for (let i = 0; i < 28; i++) {
+      const next = room.provision(
+        await body.observe(),
+        () => false,
+        "selection",
+      );
+      const active = state().smelting;
+      if (!next?.op) {
+        if (!stone || !active || active.check <= Date.now())
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
+        await delay(active.check - Date.now() + 350);
+        continue;
+      }
+      checkpoint("paving-" + next.op.kind);
+      await run(next);
+      await delay(300);
+      if (!stone && (await inventory("cobblestone")) === 4) {
+        if (Date.now() >= receipt.check || state().smelting?.ore !== "raw_iron")
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
+        stone = true;
+        checkpoint("paving-stone-before-due");
+      }
+      if (!recovered && (await inventory("iron_ingot")) === 4) {
+        const lag = Date.now() - receipt.check;
+        checkpoint("paving-iron-lag-ms-" + String(lag));
+        if (!stone || lag > 8000 || state().smelting)
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
+        recovered = true;
+      }
+      if (recovered && !state().repairs.length) break;
+    }
+    const check = async (condition: string) => {
+      await r.command(
+        "execute store success score #paved fixture run execute " + condition,
+      );
+      return (await readScore(r, "#paved", "fixture")) === 1;
+    };
+    const road = await check("if block 0 207 3 stone_bricks");
+    const quarry = await check("if block 6 208 0 air if block 6 207 0 stone");
+    const empty = await check("unless data block -2 208 0 Items[0]");
+    // The first load leaves burn time. Only our spare fuel may remain.
+    const fuel = await check(
+      "if items block -2 208 0 container.1 minecraft:birch_planks unless items block -2 208 0 container.0 * unless items block -2 208 0 container.2 *",
+    );
+    const left = await inventory("stone_bricks");
+    checkpoint(
+      [
+        "paving-final",
+        Number(road),
+        Number(quarry),
+        Number(empty),
+        Number(fuel),
+        left,
+        state().repairs.length,
+      ].join("-"),
+    );
+    if (
+      !recovered ||
+      state().smelting ||
+      state().repairs.length ||
+      left !== 3 ||
+      !road ||
+      !quarry ||
+      !(empty || fuel)
+    )
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    checkpoint("paving-repaired");
     return true;
   } finally {
     store.close();

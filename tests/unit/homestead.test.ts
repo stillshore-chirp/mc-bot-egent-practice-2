@@ -1833,6 +1833,100 @@ it("records the repair risk alongside the proposal without rerunning the planner
 });
 
 it.each([
+  "short",
+  "due",
+  "enough",
+  "stone",
+  "bricks",
+  "far",
+  "risk",
+  "locked",
+  "missing",
+  "other",
+  "wrong-furnace",
+  "protected",
+  "five gaps",
+  "four gaps",
+  "blocked",
+])("rechecks masonry demand while iron cooks (%s)", (mode) => {
+  const { c, stock, state, store, put, w } = fixture();
+  const position = offset(origin, -2, 0);
+  const site = offset(origin, 0, -1, 4);
+  const face = offset(origin, mode === "far" ? 26 : 3, 0);
+  put(position, mode === "wrong-furnace" ? "blast_furnace" : "furnace");
+  put(face, "stone");
+  put(offset(site, 0, -1), "dirt");
+  if (mode === "blocked") put(site, "stone_bricks");
+  if (mode !== "missing")
+    state.repairs.push({
+      position: site,
+      item: "stone_bricks",
+      evidence: "blast",
+      at: Date.now() - 20000,
+      dimension: c.dimension,
+    });
+  if (mode === "protected")
+    state.zones.push({
+      id: 1,
+      kind: "deny",
+      dimension: c.dimension,
+      a: face,
+      b: face,
+    });
+  if (mode === "four gaps" || mode === "five gaps") {
+    for (let x = 1; x < (mode === "four gaps" ? 4 : 5); x++) {
+      const p = offset(site, x, 0);
+      put(offset(p, 0, -1), "dirt");
+      state.repairs.push({
+        position: p,
+        item: "stone_bricks",
+        evidence: "blast",
+        at: Date.now() - 20000,
+        dimension: c.dimension,
+      });
+    }
+  }
+  state.smelting = {
+    position,
+    dimension: c.dimension,
+    ore: mode === "other" ? "sand" : "raw_iron",
+    count: 4,
+    check: Date.now() + (mode === "due" ? 500 : 40000),
+  };
+  if (mode === "locked") state.locks.push("dig");
+  Object.assign(stock, {
+    stone_pickaxe: 1,
+    stone_sword: 1,
+    stick: 4,
+    bread: 8,
+    torch: 32,
+    cobblestone: mode === "enough" || mode.endsWith("gaps") ? 4 : 3,
+    stone: mode === "stone" ? 1 : 0,
+    stone_bricks: mode === "bricks" ? 1 : 0,
+  });
+  store.writeRoom(state);
+  const room = new ControlRoom(
+    store,
+    { ...w, ironSites: () => [position], exposedStone: () => [face] },
+    { consult: vi.fn(), status: vi.fn() },
+  );
+  const a = room.provision(
+    view,
+    (p) => mode === "risk" && key(p) === key(face),
+  );
+  if (mode === "short" || mode === "five gaps") {
+    expect(a?.op).toMatchObject({ kind: "equip", item: "stone_pickaxe" });
+    expect(a?.trace?.route).toContain("舗装の石材を準備");
+  } else {
+    expect(a?.trace?.route).not.toEqual(
+      expect.arrayContaining(["舗装の石材を準備"]),
+    );
+    expect(a?.op?.kind).not.toBe("dig");
+  }
+  expect(roomSchema.parse(store.readRoom()).smelting).toEqual(state.smelting);
+});
+
+it.each([
   ["glass", "sand", 1],
   ["smooth_stone", "cobblestone", 1],
   ["smooth_stone", "stone", 1],
