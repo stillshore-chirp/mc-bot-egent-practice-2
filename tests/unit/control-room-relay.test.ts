@@ -2872,6 +2872,136 @@ it("keeps the relay furnace ahead of a drop three blocks below its floor", () =>
   expect(plan(-3)?.op?.kind).toBe("collect_item");
 });
 
+it.each([
+  "rock",
+  "equip",
+  "open",
+  "zone",
+  "reserved",
+  "lava",
+  "ceiling",
+  "built",
+  "no tool",
+  "dig",
+  "place",
+  "short",
+  "changed",
+  "missing",
+] as const)(
+  "expands into a single rear recess at a tight relay (%s)",
+  async (mode) => {
+    const { store, state, blocks, stock, w, agent, v, furnace } =
+      relayWorkshop();
+    state.landmarks = { home: { ...origin, y: 100 } };
+    const p = { ...origin, x: 1, y: origin.y + 1 };
+    const back = { ...p, x: 2 };
+    for (const q of [
+      p,
+      back,
+      { ...p, y: p.y + 1 },
+      { ...p, y: p.y - 1 },
+      { ...p, z: -1 },
+      { ...p, z: 1 },
+    ])
+      blocks.set(key(q), "stone");
+    Object.assign(stock, {
+      furnace: 1,
+      coal: mode === "short" ? 1 : 3,
+      torch: 32,
+    });
+    if (mode === "open") blocks.delete(key(p));
+    if (mode === "built") blocks.set(key(p), "stone_bricks");
+    if (mode === "lava") blocks.set(key(back), "lava");
+    if (mode === "ceiling") blocks.set(key({ ...p, y: p.y + 1 }), "gravel");
+    if (mode === "zone")
+      state.zones.push({
+        id: 1,
+        kind: "protect",
+        dimension: "overworld",
+        a: p,
+        b: p,
+      });
+    if (mode === "reserved")
+      state.jobs.push({
+        id: ++state.seq,
+        dimension: "overworld",
+        title: "Wall",
+        goal: "Clear",
+        intent: { kind: "clear", a: p, b: p },
+        priority: 1,
+        schedule: { when: "now" },
+        deadline: null,
+        status: "waiting",
+        phase: "Wall",
+        next: 0,
+        cursor: 0,
+        tries: 0,
+        start: 0,
+        urgent: false,
+        approved: [],
+        skipped: [],
+        cycles: 0,
+        matched: 0,
+        triggered: false,
+      });
+    if (mode === "dig" || mode === "place") state.locks.push(mode);
+    store.writeRoom(state);
+    const equipped = {
+      ...v,
+      self: {
+        ...v.self,
+        inventory: mode === "no tool" ? [] : v.self.inventory,
+        equipment:
+          mode === "equip" || mode === "no tool"
+            ? {}
+            : { hand: v.self.inventory[0] },
+      },
+    } as PlayerBodyObservation;
+    const room = new ControlRoom(
+      store,
+      { ...w, ironSites: () => [furnace] },
+      agent,
+    );
+    const next = () => room.provision(equipped, () => false);
+    const first = next();
+    if (first && "inspect" in first) first.inspect(undefined);
+    const step = first && "inspect" in first ? next() : first;
+    if (mode === "equip")
+      expect(step?.op).toMatchObject({ kind: "equip", item: "stone_pickaxe" });
+    else if (mode === "open")
+      expect(step?.op).toMatchObject({
+        kind: "place",
+        item: "furnace",
+        position: p,
+      });
+    else if (mode === "rock" || mode === "changed" || mode === "missing") {
+      expect(step?.op).toMatchObject({ kind: "dig", position: p });
+      if (!step) throw Error();
+      if (mode === "missing") stock.furnace = 0;
+      const execute = vi.fn(
+        async (
+          _op: unknown,
+          _phase: unknown,
+          _expected: unknown,
+          guard?: () => boolean,
+        ) => {
+          expect(guard?.()).toBe(true);
+          blocks.set(key(back), "water");
+          expect(guard?.()).toBe(false);
+          return null;
+        },
+      );
+      if (mode === "changed") blocks.set(key(p), "chest");
+      await room.supply(step, execute, () => true);
+      expect(execute).toHaveBeenCalledTimes(mode === "rock" ? 1 : 0);
+    } else
+      expect(step).toMatchObject({
+        furnace,
+        input: { ore: "raw_iron", count: 8 },
+      });
+  },
+);
+
 it("uses an existing stop to process iron for missing armour before descending", () => {
   const { store, state, stock, w, agent, v, furnace } = relayWorkshop();
   if (!state.experience) throw Error();

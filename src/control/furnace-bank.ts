@@ -1,5 +1,6 @@
 import { key, type Point } from "../minecraft/survey.js";
 import { distance, offset, reservedSite } from "./homestead.js";
+import { furnaceRecess } from "./relay.js";
 import { storageFront } from "./storehouse.js";
 import type { RoomState, Stock } from "./model.js";
 import type { Context, World, Step } from "./planning.js";
@@ -200,8 +201,19 @@ export class FurnaceBank {
             if (eligible(approach)) return approach;
           }
         }
-        if (!spaces.length)
-          checks.reject("加工能力", "通路を保てる増設場所なし");
+        if (!spaces.length) {
+          const recess =
+            iron && ready.length === 1 && demand.active > 1
+              ? furnaceRecess(s, w, c, workshop, free)
+              : undefined;
+          if (recess && eligible(recess)) {
+            // Secure the furnace before opening the wall.
+            if (free.furnace) return recess;
+            const next = supply();
+            if (next && eligible(next)) return next;
+            checks.reject("加工能力", "増設用の予備資材なし");
+          } else checks.reject("加工能力", "通路を保てる増設場所なし");
+        }
       }
     }
     if (!demand) return preparation;

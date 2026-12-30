@@ -119,6 +119,7 @@ interface Worksite {
   relay?: NonNullable<RoomState["relay"]>;
   hutStep?: HutStep;
   workshop?: Point;
+  furnaceRecess?: true;
   sortingAt?: string;
   refillStep?: "out" | "back" | "join";
   relayGuard?: () => boolean;

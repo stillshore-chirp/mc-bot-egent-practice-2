@@ -70,6 +70,8 @@ export const cases = [
   "herd",
   "river",
   "plank-bank",
+  "relay-bank",
+  "relay-bank-wet",
   "rock-kiln",
   "local-charcoal",
   "relay-charcoal",

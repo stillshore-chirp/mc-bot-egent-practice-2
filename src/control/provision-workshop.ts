@@ -16,6 +16,20 @@ import type { RelayWork } from "./relay.js";
 import { fitFurnace, prepareHandles } from "./relay.js";
 import { heat, type Heat } from "./smelting.js";
 
+// Both the initial kiln and a later expansion use the same available pick.
+export function furnacePick(v: SupplyContext["v"], stock: Context["stock"]) {
+  const hand = v.self.equipment.hand;
+  const usable = (i: typeof hand) =>
+    !!i && i.name.endsWith("_pickaxe") && stock[i.name] && i.durability !== 0;
+  if (usable(hand)) return true;
+  const pick = v.self.inventory.find(usable);
+  if (pick)
+    return {
+      phase: "前線の炉の設営準備",
+      op: { kind: "equip", item: pick.name, destination: "hand" },
+    } satisfies Step;
+}
+
 // The work cell faces a recessed chest. Attach a second box to the
 // rear wall, leaving the passage and both lids usable without digging.
 function upperChest(
@@ -267,20 +281,8 @@ export function relaySupplies(
       const step = fitFurnace(w, ctx, liveStation, stock, denyBay);
       if (step?.op?.kind !== "dig") return step;
       if (s.locks.includes("place") || s.locks.includes("dig")) return;
-      const hand = v.self.equipment.hand;
-      const usable = (i: typeof hand) =>
-        !!i &&
-        i.name.endsWith("_pickaxe") &&
-        stock[i.name] &&
-        i.durability !== 0;
-      if (usable(hand)) return step;
-      const pick = v.self.inventory.find(usable);
-      if (pick)
-        return {
-          relay: liveStation,
-          phase: "前線の炉の設営準備",
-          op: { kind: "equip", item: pick.name, destination: "hand" },
-        };
+      const pick = furnacePick(v, stock);
+      return pick === true ? step : pick && { relay: liveStation, ...pick };
     };
     const task = install();
     if (eligible(task)) {

@@ -35,7 +35,7 @@ import {
   surveyStand,
   visibleMinerals,
 } from "./provision-ore.js";
-import { relaySupplies } from "./provision-workshop.js";
+import { furnacePick, relaySupplies } from "./provision-workshop.js";
 import {
   soilSearch,
   sandSearch,
@@ -100,6 +100,7 @@ import {
   stowCargo,
   processingMinimum,
   furnaceBay,
+  furnaceRecess,
   surfaceBase,
   inspectRelay,
   relayStep,
@@ -3103,7 +3104,7 @@ export class Provisioner {
     const capacity = (input: NonNullable<Heat["input"]>, quantity: number) => {
       const local = rawTypes.includes(input.ore) ? surfaceBank : undefined;
       const anchor = local ?? front?.work ?? distantBase;
-      return this.bank.plan(
+      const plan = this.bank.plan(
         s,
         w,
         c,
@@ -3136,6 +3137,12 @@ export class Provisioner {
         },
         now,
       );
+      if (plan?.op?.kind === "dig") {
+        const pick = furnacePick(v, free);
+        if (pick !== true)
+          return pick && permittedCandidate(pick) ? pick : undefined;
+      }
+      return plan;
     };
     const fieldTrip =
       liveStation &&
@@ -4481,6 +4488,7 @@ export class Provisioner {
     }
     if (
       a.workshop &&
+      !a.furnaceRecess &&
       op.kind === "place" &&
       (!availableStock(s, before, w).furnace ||
         !storageFront(s, w, before, op.position, a.workshop) ||
@@ -4548,6 +4556,23 @@ export class Provisioner {
     )
       return;
     let confirmDig: (() => boolean) | undefined;
+    if (a.furnaceRecess) {
+      const verify = () => {
+        const live = w.context();
+        if (!a.workshop || !current() || !allowed(op, s, live.dimension))
+          return false;
+        const stock = availableStock(s, live, w);
+        const step = furnaceRecess(s, w, live, a.workshop, stock);
+        return (
+          !!stock.furnace &&
+          !!step &&
+          step.expectedBlock === a.expectedBlock &&
+          JSON.stringify(step.op) === JSON.stringify(op)
+        );
+      };
+      if (!verify()) return;
+      if (op.kind === "dig") confirmDig = verify;
+    }
     const stump = a.stump;
     if (stump) {
       const valid = () => {
