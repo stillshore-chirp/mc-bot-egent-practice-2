@@ -266,6 +266,7 @@ export function recoveryCrops(
     recoveryBase,
     outsideRecovery,
     fieldCheck,
+    interruptedLeg,
   }: {
     recoveryField: Point | undefined;
     mealInReach: boolean;
@@ -280,6 +281,7 @@ export function recoveryCrops(
     recoveryBase: Point | undefined;
     outsideRecovery: (p: Point) => boolean | undefined;
     fieldCheck: number;
+    interruptedLeg: { plant: Point; via: Point } | undefined;
   },
 ): Action | undefined {
   const {
@@ -371,6 +373,8 @@ export function recoveryCrops(
         !mealInReach &&
         now >= fieldCheck &&
         recoveryField.y - c.position.y >= 8 &&
+        (!interruptedLeg ||
+          key(interruptedLeg.plant) !== key(offset(recoveryField))) &&
         !restricted(recoveryField)
       ) {
         const plant = offset(recoveryField);
@@ -671,6 +675,7 @@ export function fieldRoute(
     forage,
     deferField,
     fieldCheck,
+    interruptedLeg,
   }: {
     detour: Point | undefined;
     packedForFood: boolean;
@@ -690,6 +695,7 @@ export function fieldRoute(
     forage: boolean;
     deferField: (reason: string, visit?: Action) => void;
     fieldCheck: number;
+    interruptedLeg: { plant: Point; via: Point } | undefined;
   },
 ): Action | "immature" | undefined {
   const {
@@ -880,18 +886,27 @@ export function fieldRoute(
           continue;
         const leg = forage && d > 24;
         if (leg) deferField("畑までの安全な中継地点を再確認");
+        // Recompute the connected route around an interrupted waypoint.
+        // Never convert this short detour into a crop maturity observation.
+        const via =
+          interruptedLeg && key(interruptedLeg.plant) === key(plant)
+            ? interruptedLeg.via
+            : undefined;
+        const avoid = via
+          ? (p: Point) => restricted(p) || range(via, p) <= 2
+          : restricted;
         const climb =
           leg && front && plant.y - front.work.y >= 8
-            ? fieldClimb(w, c.position, plant, restricted)
+            ? fieldClimb(w, c.position, plant, avoid)
             : undefined;
         const dest = leg
-          ? (climb ??
-            shelterLeg(w, c.position, plant, (q) => restricted(q), "supply"))
+          ? (climb ?? shelterLeg(w, c.position, plant, avoid, "supply"))
           : plant;
         if (!dest) continue;
         const visit = {
           ...move(dest, "栽培した畑へ戻って生育を確認", 2),
           visitField: !leg,
+          ...(leg ? { fieldDestination: plant } : {}),
         };
         if (eligible(visit)) {
           const seed = forage && departureSeeds(context, free);

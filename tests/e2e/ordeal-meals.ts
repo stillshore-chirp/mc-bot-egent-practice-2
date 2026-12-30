@@ -195,6 +195,7 @@ export async function fieldClimbTrial(
   create: Create,
   stage:
     | "ripe"
+    | "contact"
     | "unripe"
     | "margin"
     | "edge"
@@ -473,6 +474,62 @@ export async function fieldClimbTrial(
         : deficit && first?.op?.kind !== "equip" && first?.op?.kind !== "use"
     )
       return false;
+    if (stage === "contact") {
+      if (!first || first.op?.kind !== "move_to") return false;
+      const watch = travelContact(sight, owner);
+      let active = true;
+      await room.supply(
+        first,
+        async (op) => {
+          const cancel = new AbortController();
+          await expectRconSuccess(
+            r,
+            'summon husk 3.5 179 -15.5 {NoAI:1b,IsBaby:0b,PersistenceRequired:1b,DeathLootTable:"minecraft:empty",Tags:["climb_route"]}',
+          );
+          try {
+            await delay(400);
+            const result = await body.execute(op, cancel.signal, false, {
+              travelContact: watch,
+              onTravelThreat: () => {
+                active = false;
+                cancel.abort();
+              },
+            });
+            if (active || result.status !== "interrupted" || !result.sameLife)
+              throw new SmokeError("WORLD_FIXTURE_FAILED");
+            checkpoint("climb-contact-interrupted");
+            return null;
+          } finally {
+            await r.command("kill @e[tag=climb_route]");
+          }
+        },
+        () => active,
+        () => !active,
+      );
+      await delay(1000);
+      const immediate = room.provision(
+        await body.observe(),
+        () => false,
+        "preview",
+      );
+      if (JSON.stringify(immediate?.op) === JSON.stringify(first.op)) {
+        checkpoint("climb-repeated-waypoint");
+        return false;
+      }
+      await delay(10000);
+      const again = room.provision(
+        await body.observe(),
+        () => false,
+        "preview",
+      );
+      if (
+        again?.visitField !== false ||
+        again.op?.kind !== "move_to" ||
+        again.op.position.y <= work.y
+      )
+        return false;
+      checkpoint("climb-waypoint-retried");
+    }
     const from = new Date().toISOString();
     await runtime.start();
     let low = start.health;

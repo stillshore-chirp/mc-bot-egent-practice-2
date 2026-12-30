@@ -199,6 +199,7 @@ export const cases = [
   "field-starving",
   "field-drop",
   "field-edge",
+  "field-climb-contact",
   "field-climb",
   "field-blast",
   "field-margin",

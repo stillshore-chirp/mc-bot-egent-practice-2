@@ -137,6 +137,7 @@ interface Resources {
   stump?: Stump;
   pair?: Pair;
   visitField?: boolean;
+  fieldDestination?: Point;
   timber?: Point;
   timberRelay?: true;
   harvest?: Harvest;

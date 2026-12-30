@@ -396,6 +396,12 @@ export class Provisioner {
   >();
   private oreArrival: OreArrival | undefined;
   private fieldCheck = 0;
+  private fieldLeg?: {
+    dimension: string;
+    plant: Point;
+    via: Point;
+    until: number;
+  };
   private fieldContact?: { dimension: string; target: Point; until: number };
   private fieldHadFertilizer = false;
   private breachCheck = 0;
@@ -1768,7 +1774,11 @@ export class Provisioner {
     const reserveMeal = canTakeReserve
       ? storedMeal(context, "reserve")
       : undefined;
+    const leg = this.fieldLeg;
+    const interruptedLeg =
+      leg?.dimension === c.dimension && leg.until > now ? leg : undefined;
     const recoveryCropsAction = recoveryCrops(context, {
+      interruptedLeg,
       mealInReach: !!reserveMeal || checkEmergencyMeal,
       recoveryField,
       needMeal,
@@ -3989,6 +3999,7 @@ export class Provisioner {
     }
     const fieldRouteAction = fieldRoute(context, {
       detour: blockedField,
+      interruptedLeg,
       packedForFood,
       seedDemand,
       recoverSeed,
@@ -5310,7 +5321,11 @@ export class Provisioner {
       // handling. Remember only this unconfirmed approach, never a field
       // visit. Death discards this planner. Hunger damage at zero food
       // must not keep the only route to food on cooldown.
-      if (!ok && a.visitField && op.kind === "move_to") {
+      if (
+        !ok &&
+        (a.visitField || a.fieldDestination) &&
+        op.kind === "move_to"
+      ) {
         let live: Context;
         try {
           live = w.context();
@@ -5320,6 +5335,21 @@ export class Provisioner {
         }
         if (live.dimension === before.dimension && live.health > 0) {
           const contact = interruptedByThreat();
+          if (a.fieldDestination) {
+            // A waypoint is not a visit. Avoid the interrupted corridor
+            // briefly, without putting the only staircase on a minute timer.
+            if (
+              contact ||
+              (live.food > 0 && before.food > 0 && live.health < before.health)
+            )
+              this.fieldLeg = {
+                dimension: live.dimension,
+                plant: a.fieldDestination,
+                via: cell(op.position),
+                until: Date.now() + 10000,
+              };
+            return;
+          }
           if (
             live.food > 0 &&
             before.food > 0 &&
@@ -5424,6 +5454,7 @@ export class Provisioner {
         live.dimension === before.dimension &&
         range(cell(live.position), cell(op.position)) <= op.range;
       if (ok) {
+        delete this.fieldLeg;
         delete this.fieldContact;
         this.fieldCheck = Date.now() + 180000;
         const free = availableStock(s, live, w);

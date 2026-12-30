@@ -1451,6 +1451,9 @@ it.each([
 
 const fieldRoutes = [
   "climb",
+  "contact",
+  "hurt",
+  "cancel",
   "pack",
   "turn",
   "rim",
@@ -1463,7 +1466,7 @@ const fieldRoutes = [
 ] as const;
 it.each(fieldRoutes)(
   "follows a connected switchback to a known field (%s)",
-  (mode) => {
+  async (mode) => {
     const { store, world, agent, state, blocks } = setup();
     const s = state(),
       dimension = "overworld";
@@ -1517,11 +1520,12 @@ it.each(fieldRoutes)(
     for (let x = 1; x <= end; x++)
       floor(x, mode === "bank" ? 58 + Math.min(2, x) : 58, 3);
     blocks.set(key(anchor), "farmland");
+    let hurt = false;
     const w = {
       ...world,
       context: () => ({
         ...world.context(),
-        health: mode === "recovering" ? 8 : 13,
+        health: mode === "recovering" || hurt ? 8 : 13,
         food: mode === "recovering" ? 19 : 16,
         position:
           mode === "turn"
@@ -1535,7 +1539,41 @@ it.each(fieldRoutes)(
         },
       }),
     };
-    const step = new ControlRoom(store, w, agent).provision(view, () => false);
+    const room = new ControlRoom(store, w, agent);
+    const next = () => room.provision(view, () => false);
+    const step = next();
+    if (mode === "contact" || mode === "hurt" || mode === "cancel") {
+      if (!step || step.visitField !== false || step.op?.kind !== "move_to")
+        throw Error("missing field waypoint");
+      const now = Date.now(),
+        clock = vi.spyOn(Date, "now").mockReturnValue(now);
+      onTestFinished(() => {
+        clock.mockRestore();
+      });
+      let active = true;
+      await room.supply(
+        step,
+        async () => {
+          active = false;
+          hurt = mode === "hurt";
+          return null;
+        },
+        () => active,
+        () => mode === "contact",
+      );
+      clock.mockReturnValue(now + 1000);
+      if (mode === "cancel") expect(next()?.op).toEqual(step.op);
+      else expect(next()?.op).not.toEqual(step.op);
+      clock.mockReturnValue(now + 11000);
+      const retry = next();
+      if (hurt)
+        expect(retry).toMatchObject({
+          visitField: true,
+          op: { kind: "move_to", position: { y: 58 } },
+        });
+      else expect(retry?.op).toEqual(step.op);
+      return;
+    }
     if (mode === "pack") {
       expect(step).toMatchObject({
         op: { kind: "open_window" },
