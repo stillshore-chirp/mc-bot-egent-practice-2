@@ -33,6 +33,7 @@ export interface OrdealResult {
   torchLight: number;
   failures: number;
   rested: boolean;
+  woke: boolean;
   dusk: boolean;
   coveredThreats: number;
   steps: number;

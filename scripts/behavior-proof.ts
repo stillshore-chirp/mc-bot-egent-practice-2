@@ -97,6 +97,7 @@ const measurements = z.object({
   coveredThreats: z.int().min(2),
   dusk: yes,
   rested: yes,
+  woke: yes,
   departureBeforeRest: z.int().min(0).max(6),
   failures: z.int().min(0).max(4),
   emptyVisits: z.int().min(1).max(3),
@@ -131,6 +132,10 @@ export const runResult = z.object({
     privateLogClosed: yes,
   }),
 });
+// The baseline used by plan() is the last saved run before morning work
+// was observed. Allow that exact record for historical comparison only.
+const priorRestRecord =
+  "d5a3600cdbe82e8bf29a2f878ec62775ac493065492f61da9f22f87ea3ccd706";
 export const proof = z
   .strictObject({
     checksum: z.string(),
@@ -140,11 +145,18 @@ export const proof = z
     result: runResult.strict().extend({
       evidence: runResult.shape.evidence
         .strict()
-        .extend({ ordeal: measurements.strict() }),
+        // Historical records predate the observation of morning work.
+        // Never accept a missing observation from a new run.
+        .extend({ ordeal: measurements.partial({ woke: true }).strict() }),
       cleanup: runResult.shape.cleanup.strict(),
     }),
   })
-  .refine(intact);
+  .refine(intact)
+  .refine(
+    (record) =>
+      record.result.evidence.ordeal.woke === true ||
+      record.checksum === priorRestRecord,
+  );
 export function verifyProof(data: unknown, inputs: string) {
   const checked = proof.safeParse(data);
   if (!checked.success || checked.data.inputs !== inputs)
