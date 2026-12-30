@@ -1019,21 +1019,25 @@ export async function galleryTransferTrial(
   body: PlayerBody,
   r: LocalRcon,
   bot: string,
-  mode: boolean | "empty" | "via" = false,
+  mode: boolean | "empty" | "interrupted" | "via" = false,
 ) {
   const via = mode === "via";
   const reentry = !!mode && !via;
-  const empty = mode === "empty";
+  const interrupted = mode === "interrupted";
+  const empty = mode === "empty" || interrupted;
   const trial = via
     ? "relay-waypoint"
-    : empty
-      ? "gallery-empty-relay"
-      : reentry
-        ? "gallery-reentry"
-        : "gallery-transfer";
+    : interrupted
+      ? "gallery-interrupted"
+      : empty
+        ? "gallery-empty-relay"
+        : reentry
+          ? "gallery-reentry"
+          : "gallery-transfer";
   const visited = { x: 1, y: 16, z: -18 };
   const neighbor = { ...visited, x: 2 };
   const middle = { ...visited, z: -14 };
+  const fork = { ...middle, z: -12 };
   const store = CompanionStore.open(":memory:");
   const w = client.survey;
   const home = { x: 0, y: 80, z: -18 };
@@ -1139,6 +1143,14 @@ export async function galleryTransferTrial(
         { y: 16, line: end.z, alongX: true, low: -10, high: end.x },
       ];
     }
+    if (interrupted)
+      experience.galleries.push({
+        y: 16,
+        line: middle.x,
+        alongX: false,
+        low: middle.z,
+        high: fork.z,
+      });
     const misses = roomSchema.parse({});
     if (via) {
       experience.galleries = [];
@@ -1229,7 +1241,7 @@ export async function galleryTransferTrial(
     }
     checkpoint(`${trial}-hidden`);
     const stages = empty
-      ? ["depart", "middle", "walk", "cut"]
+      ? ["depart", "middle", ...(interrupted ? ["miss"] : []), "walk", "cut"]
       : ["walk", "cut"];
     for (const stage of stages) {
       const step = room.provision(await body.observe(), () => false);
@@ -1258,7 +1270,13 @@ export async function galleryTransferTrial(
       )
         return false;
       const goal =
-        stage === "depart" ? visited : stage === "middle" ? middle : end;
+        stage === "depart"
+          ? visited
+          : stage === "middle"
+            ? middle
+            : stage === "miss"
+              ? fork
+              : end;
       if (
         stage === "cut"
           ? op.kind !== "dig" || key(op.position) !== key(face)
@@ -1285,12 +1303,19 @@ export async function galleryTransferTrial(
               expectedOutcome: step.phase,
             },
           });
-          const result = await body.execute(action, undefined, false, {
-            ...(guard ? { confirmDig: guard } : {}),
-            ...(step.survey && step.resumeFace
-              ? { stopOnStall: "resumeFace" as const }
-              : {}),
-          });
+          // Cancel the chosen approach before the first step. The other
+          // branch stays reachable without changing terrain or inventory.
+          const result = await body.execute(
+            action,
+            stage === "miss" ? AbortSignal.abort() : undefined,
+            false,
+            {
+              ...(guard ? { confirmDig: guard } : {}),
+              ...(step.survey && step.resumeFace
+                ? { stopOnStall: "resumeFace" as const }
+                : {}),
+            },
+          );
           store.recordOutcome(
             {
               operationId,
@@ -1306,6 +1331,22 @@ export async function galleryTransferTrial(
         () => true,
       );
       await delay(350);
+      if (stage === "miss") {
+        const latest = roomSchema.parse(store.readRoom()).experience?.sites[0];
+        if (
+          progress.done ||
+          key(await at()) !== key(middle) ||
+          latest?.key !== address("gallery", fork) ||
+          latest.result !== "未到達"
+        )
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
+        // An interrupted operation defers the next supply decision.
+        // Inspect the first eligible choice, not the idle cooldown.
+        for (let i = 0; i < 10 && !room.provisionDue; i++) await delay(50);
+        if (!room.provisionDue) throw new SmokeError("WORLD_FIXTURE_FAILED");
+        checkpoint(trial + "-missed");
+        continue;
+      }
       if (!progress.done || key(await at()) !== key(goal)) return false;
       if (stage === "depart" || stage === "middle") {
         const e = roomSchema.parse(store.readRoom()).experience;

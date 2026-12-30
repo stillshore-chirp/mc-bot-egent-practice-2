@@ -1098,6 +1098,10 @@ it.each([
   "partial light",
   "second landing",
   "after cut",
+  "interrupted transfer",
+  "interrupted probe",
+  "failed target",
+  "failed restock",
   "old departure",
 ] as const)(
   "gallery transfer bypasses the relay only when prepared to mine (%s)",
@@ -1117,11 +1121,15 @@ it.each([
       "cut off",
       "old landing",
       "other departure",
+      "failed target",
+      "failed restock",
       "unknown cache",
       "missed landing",
       "partial light",
       "second landing",
       "after cut",
+      "interrupted transfer",
+      "interrupted probe",
       "old departure",
     ].includes(mode);
     const revisiting = depleted && mode !== "first shortage";
@@ -1226,6 +1234,36 @@ it.each([
             now - ago - 8000,
             now - ago,
           );
+        if (
+          [
+            "interrupted transfer",
+            "interrupted probe",
+            "failed target",
+            "failed restock",
+          ].includes(mode)
+        ) {
+          const interrupted =
+            mode === "failed target" ? end : { ...start, x: 8 };
+          const probe = mode === "interrupted probe";
+          record(
+            e,
+            "interrupted",
+            address(
+              probe
+                ? "probe"
+                : mode === "failed restock"
+                  ? "storage"
+                  : "gallery",
+              interrupted,
+            ),
+            probe ? "dig" : "move_to",
+            reading,
+            undefined,
+            false,
+            now - 800,
+            now - 100,
+          );
+        }
         if (mode === "after cut")
           record(
             e,
@@ -1370,6 +1408,8 @@ it.each([
         "partial light",
         "second landing",
         "after cut",
+        "interrupted transfer",
+        "interrupted probe",
       ].includes(mode)
     )
       expect(next).toMatchObject({ op: direct, survey: end, returning: false });

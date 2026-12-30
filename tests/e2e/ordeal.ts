@@ -443,6 +443,8 @@ export async function verifyOrdeal(
       "relay-waypoint": () => galleryTransferTrial(client, body, r, bot, "via"),
       "gallery-transfer": () => galleryTransferTrial(client, body, r, bot),
       "gallery-reentry": () => galleryTransferTrial(client, body, r, bot, true),
+      "gallery-interrupted": () =>
+        galleryTransferTrial(client, body, r, bot, "interrupted"),
       "gallery-empty-relay": () =>
         galleryTransferTrial(client, body, r, bot, "empty"),
       "gallery-retrace": () => galleryRetraceTrial(client, body, r, bot),
