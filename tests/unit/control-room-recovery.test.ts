@@ -944,6 +944,63 @@ it.each([
   },
 );
 
+it.each([
+  ["iron_sword", 4, false, 15, true],
+  ["iron_leggings", 4.36, true, 12, true],
+  ["iron_leggings", 0.06, true, 12, true],
+  ["iron_leggings", 12, true, 12, false],
+  ["iron_sword", 6, false, 15, false],
+  ["iron_sword", 4, true, 3, false],
+  ["bread", 4, true, 3, false],
+] as const)(
+  "rechecks a live %s after the loss timer with health %s, contested %s, distance %s",
+  (name, health, contested, x, defer) => {
+    const { world, store, agent } = setup();
+    const site = { ...origin, x };
+    const state = roomSchema.parse({
+      losses: [
+        {
+          site,
+          at: Date.now() - 345000,
+          dimension: "overworld",
+          contested,
+          failed: false,
+        },
+      ],
+    });
+    store.writeRoom(state);
+    const room = new ControlRoom(
+      store,
+      { ...world, context: () => ({ ...world.context(), health, food: 16 }) },
+      agent,
+    );
+    const observed = {
+      ...view,
+      self: { ...view.self, position: origin, health, food: 16 },
+      perception: {
+        ...view.perception,
+        nearbyDroppedItems: {
+          entities: [
+            {
+              id: 5,
+              distance: x,
+              position: { ...site, dimension: "overworld" },
+              droppedItem: { name, count: 1 },
+            },
+          ],
+        },
+      },
+    } as unknown as PlayerBodyObservation;
+    expect(room.atLoss(site, "overworld")).toBe(false);
+    const step = room.provision(observed, () => false);
+    if (defer) expect(step?.op?.kind).not.toBe("collect_item");
+    else expect(step?.op).toMatchObject({ kind: "collect_item", entityId: 5 });
+    expect(room.contestedPickup(observed, site, name)).toBe(defer);
+    expect(room.contestedPickup(observed, site, "bread")).toBe(false);
+    expect(room.contestedPickup(observed, site)).toBe(false);
+  },
+);
+
 it("breaks off contested recovery across sword, supplies and blind iron search", () => {
   const { world, agent, store } = setup();
   const state = roomSchema.parse(store.readRoom());

@@ -2062,9 +2062,20 @@ export class ControlRoom {
     observeLossThreat(this.data, view);
     if (!prior && this.data.losses[0]?.contested) this.save();
   }
-  contestedPickup(view: PlayerBodyObservation, p: Point) {
+  contestedPickup(
+    view: PlayerBodyObservation,
+    p: Point,
+    observedItem?: string,
+  ) {
     return (
-      contestedLoss(this.data, view, p) ||
+      contestedLoss(
+        this.data,
+        view,
+        p,
+        view.self.position,
+        view.self.health,
+        observedItem,
+      ) ||
       stalledWetPickup(
         this.data,
         this.world,

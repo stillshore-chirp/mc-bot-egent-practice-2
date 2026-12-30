@@ -682,6 +682,7 @@ export async function verifyOrdeal(
         pursuitReturnTrial(client, body, r, bot, owner, create),
       "repair-retreat": () => contestedRepairTrial(client, body, r, bot),
       "repair-order": () => repairOrderTrial(client, body, r, bot),
+      "recover-expired": () => woundedPickupTrial(client, body, r, bot, true),
       "recover-pickup": () => woundedPickupTrial(client, body, r, bot),
       "wet-loss": () => wetLossTrial(client, body, r, bot),
       "recover-timber": () => hungryTimberTrial(client, body, r, bot),

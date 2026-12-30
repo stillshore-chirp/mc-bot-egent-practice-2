@@ -191,34 +191,47 @@ export function recentlyContestedWork(
   });
 }
 
+const recoveryGear =
+  /(?:_(?:pickaxe|shovel|axe|sword|hoe|helmet|chestplate|leggings|boots)|^shield|^elytra)$/u;
+
 export function contestedLoss(
   s: RoomState,
   v: View,
   p: Point,
   here: Point = v.self.position,
   health = v.self.health,
+  observedItem?: string,
 ) {
+  const now = Date.now();
+  // A confirmed piece of equipment can outlast the five-minute search.
+  // Keep the injury check for that trip, without renewing the search or
+  // treating a remembered site as evidence of an active threat.
+  if (
+    health != null &&
+    health < recoveryHealth &&
+    s.losses.some(
+      (loss) =>
+        loss.dimension === v.dimension &&
+        (health <= 4 || loss.contested === true) &&
+        distance(p, loss.site) <= 8 &&
+        (now - loss.at < 300000 ||
+          (observedItem && recoveryGear.test(observedItem))),
+    ) &&
+    distance(here, p) > 8
+  )
+    return true;
   if (!nearLoss(s, p, v.dimension)) return false;
   if (threatened(v, p)) return true;
-  const now = Date.now();
   return s.losses.some(
     (loss) =>
       loss.dimension === v.dimension &&
       now - loss.at < 300000 &&
       distance(p, loss.site) <= 16 &&
-      // Leaving melee range does not restore health. Keep nearby drops
-      // available, but defer a new trip to the pile until recovery.
-      ((health != null &&
-        // Two hearts can be lost to a single hit. For a known fight
-        // at this pile, use the ordinary recovery threshold instead.
-        (health <= 4 || (loss.contested === true && health < recoveryHealth)) &&
-        distance(here, p) > 8 &&
-        distance(p, loss.site) <= 8) ||
-        // A tracked drop below a fought-over ledge does not establish a
-        // walkable descent. Reconsider it once within a non-damaging drop.
-        // A failed descent applies to the pile, even when another planner
-        // wants a different item. Allow recovery once on the lower level.
-        (loss.failed && distance(p, loss.site) <= 8 && here.y - p.y > 1.5) ||
+      // A tracked drop below a fought-over ledge does not establish a
+      // walkable descent. Reconsider it once within a non-damaging drop.
+      // A failed descent applies to the pile, even when another planner
+      // wants a different item. Allow recovery once on the lower level.
+      ((loss.failed && distance(p, loss.site) <= 8 && here.y - p.y > 1.5) ||
         (loss.contested === true && Math.floor(here.y) - Math.floor(p.y) > 3) ||
         ((pursuit.get(loss) ?? 0) > now &&
           distance(here, p) > 2 &&
@@ -246,16 +259,18 @@ export function recoveryView(
       checks.add("収納", "拾得に必要な空き枠なし");
       return false;
     }
-    if (!recent) return true;
-    if (stalledWetPickup(s, w, c.dimension, c.position, d.position)) {
+    if (!recent && c.health >= recoveryHealth) return true;
+    if (recent && stalledWetPickup(s, w, c.dimension, c.position, d.position)) {
       checks.add("回収", "同じ水際で拾得も接近も進まず別の場所を優先");
       return false;
     }
-    if (submergedLoss(s, w, d.position, c.dimension, c.position)) {
+    if (recent && submergedLoss(s, w, d.position, c.dimension, c.position)) {
       checks.add("回収", "死亡地点の水没品を見送り");
       return false;
     }
-    if (contestedLoss(s, v, d.position, c.position, c.health)) {
+    if (
+      contestedLoss(s, v, d.position, c.position, c.health, d.droppedItem.name)
+    ) {
       checks.add(
         "回収",
         "死亡地点の敵・追跡・接近失敗・高低差・負傷時の距離を考慮して拾得を見送り",
@@ -480,9 +495,7 @@ export function recovery(
         distance(arrival.from, p) > 4 ||
         !loss.carried?.includes(item.name) ||
         owned.includes(item.name) ||
-        !/(?:_(?:pickaxe|shovel|axe|sword|hoe|helmet|chestplate|leggings|boots)|^shield|^elytra)$/u.test(
-          item.name,
-        ) ||
+        !recoveryGear.test(item.name) ||
         !reachableGear(w, c, p, zones)
       )
         continue;
