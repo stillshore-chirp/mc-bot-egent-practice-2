@@ -818,3 +818,106 @@ it("abandons bedtime preparation if daylight is frozen or the bed becomes unavai
   c.tick += 10;
   expect(choose(6000)).toBe(gather);
 });
+
+it.each(["within", "outside", "occupied", "missing", "forbidden"])(
+  "rechecks reach after an unconfirmed evening walk without claiming sleep (%s)",
+  async (mode) => {
+    const { store, world, agent, state } = setup();
+    const head = { ...origin, x: 1, z: -3 };
+    const bed = {
+      head,
+      foot: { ...head, z: -2 },
+      indoor: true,
+      occupied: false,
+      unsafe: false,
+    };
+    const c = {
+      ...world.context(),
+      position: { ...origin, x: 0.5, z: 0.5 },
+      tick: 11833,
+    };
+    const w = {
+      ...world,
+      context: () => c,
+      beds: () => (mode === "missing" && c.tick >= 12541 ? [] : [bed]),
+      safeApproach: () => true,
+    };
+    const s = state();
+    const plan = new EveningDeparture();
+    const gather = {
+      ...move({ ...origin, x: 30 }, "採石"),
+      expectedBlock: "stone",
+    };
+    const approach = plan.choose(gather, s, w, c, view, 0, () => false);
+    if (approach === "bedside" || !("bed" in approach)) throw Error();
+    if (mode === "forbidden") {
+      s.zones.push({
+        id: 1,
+        dimension: "overworld",
+        kind: "noUse",
+        a: bed.foot,
+        b: bed.foot,
+      });
+      store.writeRoom(s);
+    }
+    const room = new ControlRoom(store, w, agent);
+    vi.useFakeTimers();
+    try {
+      room.provision(view, () => false);
+      vi.advanceTimersByTime(25000);
+      await room.supply(
+        approach,
+        async () => {
+          if (mode !== "outside") c.position = { ...c.position, z: -0.5 };
+          c.tick = 12333;
+          return null;
+        },
+        () => true,
+      );
+      vi.advanceTimersByTime(240);
+      expect(room.awaitingBedtime).toBe(mode !== "outside");
+      expect(roomSchema.parse(store.readRoom()).rested).not.toBe(c.day);
+      if (mode === "occupied") bed.occupied = true;
+      c.tick = 12541;
+      vi.advanceTimersByTime(10500);
+      const next = room.provision(view, () => false);
+      if (mode === "within")
+        expect(next?.op).toEqual({ kind: "sleep", position: head });
+      else expect(next?.op?.kind).not.toBe("sleep");
+      if (mode === "outside") expect(next?.op?.kind).not.toBe("move_to");
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
+
+it("uses the interaction centre from either side of a bed after checking storage", () => {
+  const { world, state } = setup();
+  const head = { ...origin, x: 1, z: -3 };
+  const bed = {
+    head,
+    foot: { ...head, z: -2 },
+    indoor: true,
+    unsafe: false,
+    occupied: false,
+  };
+  const w = { ...world, beds: () => [bed] };
+  const c = {
+    ...world.context(),
+    tick: 12256,
+    position: { ...origin, x: 1.5, z: 1.9 },
+  };
+  const gather = {
+    ...move({ ...origin, x: 30 }, "採石"),
+    expectedBlock: "stone",
+  };
+  const plan = new EveningDeparture();
+  const choose = () =>
+    plan.choose(gather, state(), w, c, view, 100, () => false);
+  expect(choose()).toMatchObject({
+    bed: head,
+    op: { kind: "move_to", range: 2.4 },
+  });
+  c.position.z = -7.1;
+  expect(choose()).toBe(gather);
+});

@@ -1989,10 +1989,17 @@ export async function kilnTrial(
     let steps = 0;
     for (let i = 0; i < limit; i++) {
       steps = i + 1;
-      const evaluate = async (stage: "preview" | "selection") =>
-        room.provision(await body.observe(), outside, stage);
-      const preview = await evaluate("preview");
-      const step = preview?.shore ? await evaluate("selection") : preview;
+      // Record the view that actually selected the drop, without a second
+      // survey or an RCON round trip while it is falling towards the player.
+      const evaluate = async (stage: "preview" | "selection") => {
+        const decision = await body.observe();
+        return { decision, step: room.provision(decision, outside, stage) };
+      };
+      const first = await evaluate("preview");
+      const preview = first.step;
+      const { decision, step } = preview?.shore
+        ? await evaluate("selection")
+        : first;
       if (
         preview?.shore &&
         (room.decisions[0]?.stage !== "selection" ||
@@ -2010,7 +2017,10 @@ export async function kilnTrial(
         throw new SmokeError("WORLD_FIXTURE_FAILED");
       if (step?.shore) shore = true;
       checkpoint("kiln-" + (step?.op?.kind ?? "hold").replaceAll("_", "-"));
-      if (process.env.COMPANION_SMOKE_PROGRESS === "1") {
+      if (
+        step?.op?.kind !== "collect_item" &&
+        process.env.COMPANION_SMOKE_PROGRESS === "1"
+      ) {
         const obs = room.decisions[0];
         console.log(
           "kiln status",
@@ -2075,9 +2085,7 @@ export async function kilnTrial(
       if (
         cuts.size === 5 &&
         verifiedLogs < 5 &&
-        (step.op.kind === "move_to" ||
-          step.op.kind === "craft" ||
-          step.op.kind === "collect_item")
+        (step.op.kind === "move_to" || step.op.kind === "craft")
       )
         await logSnapshot("last-" + step.op.kind);
       await room.supply(
@@ -2118,6 +2126,10 @@ export async function kilnTrial(
             confirmDig ? { confirmDig } : undefined,
           );
           if (op.kind === "collect_item" && cuts.size) {
+            const selected =
+              decision.perception.nearbyDroppedItems?.entities.find(
+                (e) => e.id === op.entityId,
+              );
             const target =
               result.before?.perception.nearbyDroppedItems?.entities.find(
                 (e) => e.id === op.entityId,
@@ -2129,6 +2141,9 @@ export async function kilnTrial(
                 result.itemCollectionPathFailureReason ?? "none",
                 target ? Math.round(target.distance * 100) : "missing",
                 target?.droppedItem?.count ?? 0,
+                "selected",
+                selected ? Math.round(selected.distance * 100) : "missing",
+                selected?.droppedItem?.count ?? 0,
               ].join("-"),
             );
             if (result.status !== "successful")
@@ -2205,7 +2220,7 @@ export async function kilnTrial(
           checkpoint("kiln-wrong-furnace");
           throw new SmokeError("SERVER_READBACK_MISMATCH");
         }
-        if ("input" in step && step.input)
+        if ("furnace" in step && step.input)
           fired.push(batch.ore + "-" + String(batch.count));
         checkpoint("kiln-wait");
         room = makeRoom(client, store);

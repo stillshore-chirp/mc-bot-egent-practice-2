@@ -6315,16 +6315,31 @@ export class Provisioner {
       a.loss.failed = !closer;
     }
     if ("bed" in a) {
-      if (op.kind === "move_to" && !a.exitStep && !ok) {
-        this.blockedExit = {
-          from: { ...before.position },
-          toward: a.bed,
-          dimension: before.dimension,
-          failures: (this.blockedExit?.failures ?? 0) + 1,
-          until: Date.now() + 60000,
-        };
+      if (!ok && !a.exitStep) {
+        // An unfinished approach may have already reached interaction range.
+        // Leave sleep itself to a fresh observation of both halves of the bed.
+        const at = w.context();
+        const reached =
+          op.kind === "move_to" &&
+          a.voluntaryRest &&
+          at.dimension === before.dimension &&
+          inBedRange(at.position, a.bed);
+        if (reached) {
+          // The next wake precedes the movement retry. Keep idle exploration
+          // from taking over while we wait for that fresh decision.
+          this.awaitingBedtime = true;
+        } else {
+          this.beds.set(key(a.bed), Date.now() + 60000);
+          if (op.kind === "move_to")
+            this.blockedExit = {
+              from: { ...before.position },
+              toward: a.bed,
+              dimension: before.dimension,
+              failures: (this.blockedExit?.failures ?? 0) + 1,
+              until: Date.now() + 60000,
+            };
+        }
       }
-      if (!ok && !a.exitStep) this.beds.set(key(a.bed), Date.now() + 60000);
       if (op.kind === "sleep") {
         if (ok) {
           s.rested = before.day;

@@ -1120,10 +1120,12 @@ export function materialQuestion(item: string) {
     " が不足。保管庫・採取範囲を指定するか、代替材を使った版を保存してください"
   );
 }
+export const bedReach = 2.4;
+export function bedDistance(position: Point, head: Point) {
+  return distance(position, { ...head, x: head.x + 0.5, z: head.z + 0.5 });
+}
 export function inBedRange(position: Point, head: Point) {
-  return (
-    distance(position, { ...head, x: head.x + 0.5, z: head.z + 0.5 }) <= 2.4
-  );
+  return bedDistance(position, head) <= bedReach;
 }
 
 export const nightStart = 12541;
