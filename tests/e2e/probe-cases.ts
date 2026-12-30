@@ -135,6 +135,7 @@ export const cases = [
   "far-sheep",
   "bed-wood",
   "bed-yard",
+  "work-bed",
   "first-bed",
   "first-bed-near",
   "first-bed-no-table",

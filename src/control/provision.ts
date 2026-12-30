@@ -71,7 +71,14 @@ import { fieldHut } from "./field-hut.js";
 import { recoveryHealth } from "../minecraft/food.js";
 import { forestWork, noteCut } from "./forest.js";
 import { forestValid } from "./forest-site.js";
-import { bedHead, hasBed, prepareBed, tableSpace } from "./bedding.js";
+import {
+  bedHead,
+  hasBed,
+  prepareBed,
+  tableSpace,
+  workCamp,
+  sameBedroom,
+} from "./bedding.js";
 import { breed, selectPair } from "./breeding.js";
 import { workshopAccess, workshopButton } from "./workshop-access.js";
 import { FurnaceBank } from "./furnace-bank.js";
@@ -1269,8 +1276,10 @@ export class Provisioner {
     );
     const shelter =
       remembered && !relayDisrupted(w, remembered) ? remembered : undefined;
+    const camp = workCamp(s, w, c);
     // Limit detours for voluntary sleep, independently of weather.
     const localBed = (p: Point) => {
+      if (camp) return sameBedroom(camp.work, p) && range(c.position, p) <= 24;
       if (front) {
         // Do not change floors just to sleep. Once a supply errand
         // reaches the surface, use a bed on that level before going out.
@@ -2025,10 +2034,8 @@ export class Provisioner {
     let bedTimber = false;
     if (
       upkeep &&
-      !underground &&
-      !front &&
+      (camp || (!underground && !front && !this.memory.timberTrip)) &&
       !local &&
-      !this.memory.timberTrip &&
       !miningJob &&
       !s.smelting &&
       !s.replant &&
@@ -2044,11 +2051,28 @@ export class Provisioner {
       now >= this.bedCraftPause &&
       !s.firing
     ) {
-      const bedding = prepareBed(s, w, c, v, free, stores, drop, eligible);
+      const bedding = prepareBed(
+        s,
+        w,
+        c,
+        v,
+        free,
+        stores,
+        drop,
+        eligible,
+        camp,
+      );
       if (bedding && "shearsIron" in bedding) shearsIron = bedding.shearsIron;
       else if (bedding && "bedTimber" in bedding) bedTimber = true;
       else if (eligible(bedding))
-        return choose({ ...bedding, bedding: true }, "寝床の確保");
+        return choose(
+          {
+            ...bedding,
+            bedding: true,
+            ...(camp ? { bedCamp: camp.chest } : {}),
+          },
+          "寝床の確保",
+        );
     }
     const needsBatch = remaining(s);
     const order = s.expedition;
@@ -4614,6 +4638,12 @@ export class Provisioner {
         if (!confirmDig()) return;
       }
     }
+    const currentCamp = () => {
+      if (!a.bedCamp) return;
+      const site = workCamp(s, w, w.context());
+      if (site && key(site.chest) === key(a.bedCamp)) return site;
+    };
+    if (a.bedCamp && !currentCamp()) return;
     if (a.bedding && op.kind === "place" && op.item === "crafting_table") {
       confirmDig = () => {
         const live = w.context(),
@@ -4644,7 +4674,8 @@ export class Provisioner {
       const head = a.bedHead;
       confirmDig = () => {
         const live = w.context(),
-          home = s.landmarks?.home;
+          site = currentCamp(),
+          home = a.bedCamp ? site?.chest : s.landmarks?.home;
         if (
           !home ||
           !current() ||
@@ -4655,7 +4686,7 @@ export class Provisioner {
           hasBed(s, w, home)
         )
           return false;
-        const other = bedHead(s, w, live, op.position);
+        const other = bedHead(s, w, live, op.position, site);
         return !!other && key(other) === key(head);
       };
       if (!confirmDig()) return;

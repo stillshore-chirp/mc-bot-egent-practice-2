@@ -703,6 +703,26 @@ export class Stores {
   private read(p: Point) {
     return this.snapshot(p)?.stock;
   }
+  // Outpost chests are deliberately excluded from the general supply
+  // search. Draw only a known recipe ingredient from the current site.
+  takeAtCamp(
+    s: RoomState,
+    w: World,
+    c: Context,
+    p: Point,
+    item: string,
+    count: number,
+  ) {
+    if (
+      s.locks.includes("open_window") ||
+      reservedSite(s, c.dimension, p) ||
+      w.chestMate?.(p) ||
+      (this.blocked.get(key(p)) ?? 0) > Date.now() ||
+      !this.cacheAt(p, c.dimension)?.[item]
+    )
+      return;
+    return this.trip(c, { position: p }, { item, count });
+  }
   cacheAt(p: Point, dimension: string) {
     return dimension === this.dimension ? this.read(p) : undefined;
   }

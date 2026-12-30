@@ -1020,3 +1020,147 @@ it("prepares one sleeping place without an order and leaves missing materials to
   stock.white_wool = 3;
   expect(next()?.bedding).not.toBe(true);
 });
+
+it.each(["relay", "forest"] as const)(
+  "equips a %s work camp without replacing the home bed",
+  async (kind) => {
+    const { world, blocks, store, state, agent } = setup();
+    const s = state();
+    const survey = new Survey(
+      () => ({ registry: minecraftData("26.1") }) as unknown as Bot,
+      "test",
+    );
+    const home =
+      kind === "relay" ? { ...origin, y: 88 } : { ...origin, x: -70 };
+    const bed = { ...home, z: 2 };
+    s.landmarks = { home, bed };
+    const camp = {
+      dimension: "overworld",
+      work: origin,
+      chest: { ...origin, z: 1 },
+      crafting_table: { ...origin, z: -1 },
+    };
+    if (kind === "relay")
+      s.relay = {
+        ...camp,
+        entry: { ...origin, x: 5 },
+        placed: ["chest", "crafting_table"],
+        visits: 1,
+      };
+    else
+      s.forest = {
+        ...camp,
+        chest: { ...origin, x: -1, z: 1 },
+        crafting_table: { ...origin, x: -1, z: -1 },
+        furnace: { ...origin, x: -1 },
+      };
+    const site = s.relay ?? s.forest;
+    if (!site) throw Error("missing site");
+    const stock: Record<string, number> = { white_wool: 3, oak_planks: 3 };
+    const beds = [
+      {
+        head: bed,
+        foot: { ...bed, z: 3 },
+        indoor: true,
+        occupied: false,
+        unsafe: false,
+      },
+    ];
+    let tick = 14000;
+    const w = {
+      ...world,
+      craftingTables: () => [site.crafting_table],
+      recipe: survey.recipe.bind(survey),
+      context: () => ({
+        ...world.context(),
+        position: { ...origin, x: 0.5, z: 0.5 },
+        stock,
+        tick,
+      }),
+      visibleFloor: () => true,
+      beds: () => beds,
+    };
+    for (let x = -5; x <= 5; x++)
+      for (let z = -5; z <= 5; z++)
+        blocks.set(
+          key({ x, y: 69, z }),
+          kind === "relay" ? "deepslate" : "grass_block",
+        );
+    blocks.set(key(home), "chest");
+    blocks.set(key(bed), "red_bed");
+    blocks.set(key(site.chest), "chest");
+    blocks.set(key(site.crafting_table), "crafting_table");
+    if (s.forest) blocks.set(key(s.forest.furnace), "furnace");
+    const make = () => {
+      store.writeRoom(s);
+      return new ControlRoom(store, w, agent);
+    };
+    const next = () => make().provision(view, () => false);
+    expect(next()).toMatchObject({
+      bedding: true,
+      op: { kind: "craft", item: "white_bed" },
+    });
+    delete stock.white_wool;
+    s.storageMemory = [home, site.chest].map((position) => ({
+      position,
+      at: Date.now(),
+      dimension: "overworld",
+      stock: { white_wool: 8 },
+      space: {},
+    }));
+    expect(next()).toMatchObject({
+      bedding: true,
+      storage: { position: site.chest },
+      take: { item: "white_wool", count: 3 },
+    });
+    s.storageMemory.pop();
+    stock.iron_ingot = 2;
+    expect(next()?.bedding).not.toBe(true);
+    delete stock.iron_ingot;
+    delete stock.oak_planks;
+    stock.white_bed = 1;
+    s.locks = ["place"];
+    expect(next()?.bedding).not.toBe(true);
+    s.locks = [];
+    const room = make();
+    const place = room.provision(view, () => false);
+    if (place?.op?.kind !== "place" || !place.bedHead)
+      throw Error("missing camp bed");
+    const foot = place.op.position,
+      head = place.bedHead;
+    for (const p of [foot, head]) {
+      expect(p.y).toBe(origin.y);
+      expect(p.z === 0 && p.x >= 0).toBe(false);
+      expect(key(p)).not.toBe(key(site.chest));
+    }
+    const confirm = vi.fn();
+    await room.supply(
+      place,
+      async (op, _phase, _item, guard) => {
+        if (op.kind !== "place") return null;
+        confirm(guard?.());
+        beds.push({
+          head,
+          foot,
+          indoor: false,
+          occupied: false,
+          unsafe: false,
+        });
+        confirm(guard?.());
+        return null;
+      },
+      () => true,
+    );
+    expect(confirm.mock.calls).toEqual([[true], [false]]);
+    blocks.set(key(head), "white_bed");
+    blocks.set(key(foot), "white_bed");
+    expect(next()).toMatchObject({ bed: head });
+    tick = 2000;
+    expect(next()?.bedding).not.toBe(true);
+    expect(state().landmarks?.home).toEqual(home);
+    beds.pop();
+    for (const [k, v] of blocks)
+      if (v === "deepslate" || v === "grass_block") blocks.delete(k);
+    expect(next()?.bedding).not.toBe(true);
+  },
+);
