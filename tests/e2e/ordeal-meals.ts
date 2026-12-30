@@ -197,6 +197,7 @@ export async function fieldClimbTrial(
     | "starving"
     | "flooded"
     | "screened"
+    | "replacement"
     | "washout"
     | "deficit"
     | "trampled" = "ripe",
@@ -204,7 +205,8 @@ export async function fieldClimbTrial(
   const margin = stage === "margin",
     starving = stage === "starving",
     trampled = stage === "trampled",
-    deficit = stage === "deficit" || trampled,
+    replacement = stage === "replacement",
+    deficit = replacement || stage === "deficit" || trampled,
     screened = stage === "screened",
     washout = screened || stage === "washout" || stage === "flooded",
     edge = stage === "edge",
@@ -229,9 +231,24 @@ export async function fieldClimbTrial(
         placed: ["chest", "crafting_table"],
         visits: 1,
       },
+      ...(replacement
+        ? {
+            expedition: {
+              started: Date.now(),
+              initial: 8,
+              made: 0,
+              withdrawn: 0,
+              used: 0,
+              deposited: 0,
+              returned: 0,
+              frequent: true,
+            },
+          }
+        : {}),
       garden: {
         dimension,
-        anchor: stage === "flooded" ? { ...anchor, z: -14 } : anchor,
+        anchor:
+          replacement || stage === "flooded" ? { ...anchor, z: -14 } : anchor,
         plots: screened
           ? [
               anchor,
@@ -290,7 +307,7 @@ export async function fieldClimbTrial(
             "fill 14 207 -15 20 207 -10 stone replace grass_block",
             "fill 19 207 -13 19 207 -10 air",
             "fill 15 207 -13 16 207 -13 grass_block",
-            trampled
+            trampled || replacement
               ? "setblock 17 207 -13 dirt"
               : "setblock 17 208 -13 wheat[age=6]",
           ]
@@ -304,6 +321,15 @@ export async function fieldClimbTrial(
                   "fill 17 208 -13 17 208 -11 wheat[age=6]",
                 ]
               : ["setblock 17 208 -13 wheat[age=7]"]),
+      ...(replacement
+        ? [
+            "setblock 17 207 -13 grass_block",
+            "fill 15 207 -13 16 207 -13 farmland[moisture=7]",
+            "fill 15 208 -13 16 208 -13 wheat[age=0]",
+            "setblock 16 207 -14 farmland[moisture=7]",
+            "setblock 16 208 -14 wheat[age=0]",
+          ]
+        : []),
       ...(screened
         ? [
             "setblock 18 208 -12 cobblestone",
@@ -338,13 +364,14 @@ export async function fieldClimbTrial(
         bot +
         (starving
           ? " hunger 5 255 true"
-          : margin
+          : margin || replacement
             ? " hunger 2 220 true"
             : " hunger 2 180 true"),
     ])
       await r.command(cmd);
     await delay(starving ? 5250 : 2250);
-    if (!margin) await r.command("damage " + bot + " 7 minecraft:generic");
+    if (!margin && !replacement)
+      await r.command("damage " + bot + " 7 minecraft:generic");
     await delay(600);
     const start = w.context();
     const sight = await body.observe();
@@ -358,15 +385,26 @@ export async function fieldClimbTrial(
         ].join("-"),
     );
     if (
-      (stage === "flooded" && w.block({ ...anchor, z: -14 }) !== "water") ||
-      start.health !== (margin ? 20 : 13) ||
-      start.food !== (starving ? 0 : margin ? 14 : 16) ||
+      ((stage === "flooded" || replacement) &&
+        w.block({ ...anchor, z: -14 }) !== "water") ||
+      start.health !== (margin || replacement ? 20 : 13) ||
+      start.food !== (starving ? 0 : margin || replacement ? 14 : 16) ||
       (margin && sight.self.foodSaturation !== 0) ||
       (start.stock.wheat ?? 0) !== (deficit || stage === "unripe" ? 0 : 2) ||
       w.cropAge(crop) !==
-        (washout || trampled ? null : delayed || deficit ? 6 : 7) ||
+        (washout || trampled || replacement
+          ? null
+          : delayed || deficit
+            ? 6
+            : 7) ||
       w.foodCrops().length !==
-        (screened ? 2 : margin || (deficit && !trampled) ? 1 : 0)
+        (replacement
+          ? 3
+          : screened
+            ? 2
+            : margin || (deficit && !trampled)
+              ? 1
+              : 0)
     )
       throw new SmokeError("WORLD_FIXTURE_FAILED");
     const first = room.provision(sight, () => false, "preview");
@@ -472,11 +510,12 @@ export async function fieldClimbTrial(
             "#seeds",
             "fixture",
           );
-          if (remaining === (trampled ? 1 : 2)) {
+          if (remaining === (replacement ? 3 : trampled ? 1 : 2)) {
             await r.command(
               "execute store success score #sown fixture if block 15 208 -13 wheat[age=0] if block 16 208 -13 wheat[age=0] if block 17 208 -13 wheat[age=" +
-                (trampled ? "0" : "6") +
-                "]",
+                (trampled || replacement ? "0" : "6") +
+                "]" +
+                (replacement ? " if block 16 208 -14 wheat[age=0]" : ""),
             );
             if ((await readScore(r, "#sown", "fixture")) !== 1) return false;
             await r.command("fill 15 208 -13 17 208 -13 wheat[age=7]");
@@ -537,7 +576,8 @@ export async function fieldClimbTrial(
             return false;
           if (deficit) {
             await r.command(
-              "execute store success score #sown fixture if block 15 208 -13 wheat[age=0] if block 16 208 -13 wheat[age=0] if block 17 208 -13 wheat[age=0]",
+              "execute store success score #sown fixture if block 15 208 -13 wheat[age=0] if block 16 208 -13 wheat[age=0] if block 17 208 -13 wheat[age=0]" +
+                (replacement ? " if block 16 208 -14 wheat[age=0]" : ""),
             );
             return ripened && (await readScore(r, "#sown", "fixture")) === 1;
           }

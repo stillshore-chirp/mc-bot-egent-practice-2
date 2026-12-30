@@ -350,7 +350,7 @@ export class Garden {
       return;
     const anchor = w.block(plan.anchor);
     // A washout can take the marker as well as the planned row. In
-    // that case only reuse surviving farmland in the original patch.
+    // that case look for surviving farmland in the original patch.
     // A stale marker alone cannot justify tilling a new bank.
     const washedOut = anchor === "water" || anchor === "air";
     if (!washedOut && !isSoil(anchor)) return;
@@ -363,7 +363,6 @@ export class Garden {
         const soil = w.block(p);
         if (soil === "farmland") plots.push(p);
         else if (
-          !washedOut &&
           (soil === "grass_block" || soil === "dirt") &&
           !s.repairs.some(
             (r) => r.dimension === c.dimension && distance(r.position, p) < 4,
@@ -371,8 +370,8 @@ export class Garden {
         )
           bank.push(p);
       }
-    // Only break new ground for a shortfall in the first loaf. Include
-    // surviving crops outside the old plan and check again after each seed.
+    // Count the surviving row again after each seed, including after
+    // a reload. Never shift the anchor to the newest plant.
     const growing = plots.filter(
       (p) =>
         w.block(offset(p)) === "wheat" &&
@@ -380,12 +379,24 @@ export class Garden {
         !unsafe(offset(p)) &&
         !reservedSite(s, c.dimension, p) &&
         !reservedSite(s, c.dimension, offset(p)),
-    ).length;
-    if (growing + (free.wheat ?? 0) < 3)
+    );
+    const supply = growing.length + (free.wheat ?? 0);
+    // A first loaf can justify working a new bank at a known soil
+    // marker. For frequent trips, replace lost capacity only beside
+    // an observed row. Unknown blocks do not establish a washout.
+    const replace =
+      s.expedition?.frequent &&
+      growing.length >= 3 &&
+      supply < plan.plots.length &&
+      plan.plots.every((p) => {
+        const block = w.block(p);
+        return block === "water" || block === "air";
+      });
+    if (replace || (!washedOut && supply < 3))
       plots.push(
-        ...bank.sort(
-          (a, b) => distance(a, c.position) - distance(b, c.position),
-        ),
+        ...bank
+          .filter((p) => !replace || growing.some((q) => distance(p, q) === 1))
+          .sort((a, b) => distance(a, c.position) - distance(b, c.position)),
       );
     return this.next(s, w, c, v, free, unsafe, eligible, true, {
       ...plan,
