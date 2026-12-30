@@ -365,6 +365,130 @@ export async function blastPocketTrial(
   checkpoint("pocket-recovered");
 }
 
+// Two seams on opposite sides of a blind bend. Let the runtime choose
+// both escape legs and resume mining, without moving it between decisions.
+export async function blastBendTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+  owner: string,
+  create: Create,
+) {
+  const store = CompanionStore.open(":memory:", { ownerUsername: owner });
+  const runtime = create(body, owner, store, makeRoom(client, store));
+  const enemy = "@e[tag=bend_pursuit,limit=1]";
+  const seam = { x: 7, y: 209, z: 5 };
+  try {
+    for (const cmd of [
+      "clear " + bot,
+      "give " + bot + " stone_pickaxe",
+      "give " + bot + " bread 8",
+      "give " + bot + " torch 24",
+      "fill -1 207 -2 16 211 8 stone",
+      "fill 0 208 0 0 210 7 air",
+      "fill 1 208 0 3 210 0 air",
+      "fill 3 208 1 3 210 4 air",
+      "fill 4 208 4 8 210 4 air",
+      "setblock 0 209 -1 iron_ore",
+      "setblock 7 209 5 iron_ore",
+      "tp " + bot + " 0.5 208 0.5 0 0",
+      'summon creeper 0.5 208 6.5 {NoAI:1b,PersistenceRequired:1b,Tags:["bend_pursuit"]}',
+    ])
+      await r.command(cmd);
+    await delay(600);
+    const start = await body.observe();
+    const mob = visibleThreats(start, owner).find((m) => m.name === "creeper");
+    if (
+      !mob ||
+      Math.abs(mob.distance - 6) > 0.3 ||
+      client.survey.block(seam) !== "iron_ore"
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    // Keep the pursuer behind the corner until the next decision.
+    await expectRconSuccess(r, "effect give " + enemy + " slowness 20 3 true");
+    await expectRconSuccess(r, "data merge entity " + enemy + " {NoAI:0b}");
+    let closing = false;
+    for (let i = 0; i < 50; i++) {
+      await delay(50);
+      const approach = (await readServerPosition(r, enemy)).z;
+      if (approach < 6.1 && approach > 5.5) {
+        closing = true;
+        break;
+      }
+    }
+    if (!closing) throw new SmokeError("WORLD_FIXTURE_FAILED");
+    checkpoint("bend-closing");
+    const from = new Date().toISOString();
+    await runtime.start();
+    let hidden = false;
+    let advanced = false;
+    for (let i = 0; i < 90; i++) {
+      await delay(80);
+      const v = await body.observe();
+      const p = v.self.position;
+      if ((v.self.health ?? 0) <= 0) break;
+      if (!hidden && p.x >= 3 && p.z < 1 && !visibleThreats(v, owner).length) {
+        hidden = true;
+        checkpoint("bend-hidden");
+      }
+      if (hidden && p.z >= 4 && p.x > 5 && !advanced) {
+        advanced = true;
+        checkpoint("bend-clear");
+      }
+      if (client.survey.block(seam) === "air") break;
+    }
+    const ops = store.readOutcomeHistory({
+      from,
+      to: new Date().toISOString(),
+      limit: 30,
+    }).records;
+    const moves = ops.flatMap((o) =>
+      o.operation.kind === "move_to" ? [o.operation.position] : [],
+    );
+    checkpoint(
+      "bend-moves-" +
+        moves
+          .slice(0, 5)
+          .map((p) => [Math.floor(p.x), Math.floor(p.z)].join("x"))
+          .join("-"),
+    );
+    const p = await readServerPosition(r, bot);
+    const m = await readServerPosition(r, enemy);
+    const gap = Math.hypot(p.x - m.x, p.z - m.z);
+    const advance = Math.hypot(m.x - 0.5, m.z - 6.5);
+    checkpoint(
+      [
+        "bend-gap",
+        Math.floor(gap * 10),
+        "advance",
+        Math.floor(advance * 10),
+        "original",
+        client.survey.block({ x: 0, y: 209, z: -1 }) === "air"
+          ? "dug"
+          : "intact",
+      ].join("-"),
+    );
+    if (
+      !hidden ||
+      !advanced ||
+      moves[0]?.x !== 3.5 ||
+      (moves[1]?.z ?? 0) < 4 ||
+      client.survey.block({ x: 0, y: 209, z: -1 }) !== "iron_ore" ||
+      client.survey.block(seam) !== "air" ||
+      gap < 5 ||
+      advance < 1 ||
+      (await body.observe()).self.health !== start.self.health
+    )
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    checkpoint("bend-mined");
+    return true;
+  } finally {
+    await runtime.shutdown();
+    store.close();
+  }
+}
+
 export async function blastCoverTrial(
   client: MineflayerClient,
   body: PlayerBody,

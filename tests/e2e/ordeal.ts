@@ -54,6 +54,7 @@ import {
   blastAlleyTrial,
   blastCoverTrial,
   blastPocketTrial,
+  blastBendTrial,
   burialTrial,
   stackedBurialTrial,
 } from "./ordeal-hazards.js";
@@ -660,6 +661,7 @@ export async function verifyOrdeal(
       "blast-crossing": () =>
         blastAlleyTrial(client, body, r, bot, owner, true),
       "blast-alley": () => blastAlleyTrial(client, body, r, bot, owner),
+      "blast-bend": () => blastBendTrial(client, body, r, bot, owner, create),
       "blast-pocket": () => blastPocketTrial(body, r, bot, owner),
       "armored-fixed": () =>
         pursuitReturnTrial(client, body, r, bot, owner, create, "circuit"),

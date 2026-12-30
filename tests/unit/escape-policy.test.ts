@@ -32,3 +32,83 @@ it("continues blast avoidance through sixteen blocks, and drops pursuit on the n
   expect(chased(4)).toBe(false);
   expect(policy.avoidingBlast(200)).toBe(false);
 });
+
+function blindBend(track: (() => boolean) | undefined, position = 3.5) {
+  const policy = new EscapePolicy();
+  const start = makeObservation();
+  Object.assign(start.self.position, { x: 0.5, z: 0.5 });
+  policy.begin(100, false);
+  policy.blastTurn(start, 100, track);
+  policy.recordStep(start, 100);
+  const v = makeObservation();
+  Object.assign(v.self.position, { x: position, z: 0.5 });
+  const context = {
+    v,
+    mobs: [],
+    room: undefined,
+    now: 400,
+    hurt: false,
+    freshLife: false,
+    chase: false,
+    lava: undefined,
+    travelThreat: undefined,
+    permitted: () => true,
+    map: {
+      cell: ({ y }: { y: number }) => (y === 63 ? "stone" : "air"),
+      targets: () => [],
+    },
+  };
+  const next = () => {
+    const danger = policy.assess(
+      context,
+      { knownFoodInventory: () => [], isRoutineFood: () => false },
+      false,
+      () => undefined,
+    );
+    return danger && policy.route(context, danger).exit();
+  };
+  return { policy, context, next };
+}
+
+it("clears a blind corner once using the last footing away from home", () => {
+  const { next } = blindBend(() => true);
+  const exit = next();
+  expect(exit?.sprint).toBe(true);
+  expect(exit?.op).toMatchObject({
+    kind: "move_to",
+    position: { x: 10.5, z: 0.5 },
+  });
+  expect(next()).toBeUndefined();
+});
+
+it("does not cross a forbidden cell to continue an unseen pursuit", () => {
+  const { context, next } = blindBend(() => true);
+  context.permitted = () => false;
+  expect(next()?.op).toBeUndefined();
+  expect(next()).toBeUndefined();
+});
+
+it("requires fresh contact, displacement and a fit runner in the same life and dimension", () => {
+  expect(blindBend(undefined).next()).toBeUndefined();
+  expect(blindBend(() => false).next()).toBeUndefined();
+  expect(blindBend(() => true, 0.6).next()).toBeUndefined();
+  const expired = blindBend(() => true);
+  expired.context.now = 6600;
+  expect(expired.next()).toBeUndefined();
+  const dead = blindBend(() => true);
+  dead.policy.newLife(300);
+  expect(dead.next()).toBeUndefined();
+  for (const change of [
+    { food: 6 },
+    { inWater: true },
+    { onFire: true },
+    { suffocating: true },
+  ]) {
+    const { context, next } = blindBend(() => true);
+    Object.assign(context.v.self, change);
+    expect(next()).toBeUndefined();
+  }
+  const away = blindBend(() => true);
+  Object.assign(away.context.v, { dimension: "the_nether" });
+  expect(away.next()).toBeUndefined();
+});
