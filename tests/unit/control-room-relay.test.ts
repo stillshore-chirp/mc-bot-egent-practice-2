@@ -1,3 +1,5 @@
+import { recordWork } from "../../src/control/provision-policy.js";
+import { move } from "../../src/control/planning.js";
 import {
   address,
   initial as initialExperience,
@@ -959,6 +961,11 @@ it.each([
   "hungry",
   "move_to",
   "dig",
+  "via failed",
+  "via short",
+  "via gap",
+  "via locked",
+  "via direct",
   "first shortage",
   "empty relay",
   "torch supply",
@@ -1114,6 +1121,16 @@ it.each([
           );
       }
     }
+    if (mode.startsWith("via")) {
+      s.experience.galleries = [];
+      blocks.set(key({ ...work, y: work.y - 1 }), "stone");
+      const direct = move(work, "", 0.45).op;
+      if (!direct) throw Error();
+      if (mode !== "via direct")
+        for (const t of [now - 2000, now - 1000])
+          recordWork(s, world, world.context(), direct, false, t);
+      if (mode === "via locked") s.locks.push("move_to");
+    }
     store.writeRoom(s);
     const pick = { name: "stone_pickaxe", count: 1, durability: 90, slot: 9 };
     const held = {
@@ -1147,6 +1164,9 @@ it.each([
           if (y >= 25) return y === 25 ? "stone" : world.block(p);
           if (y === 15) return "stone";
           if (y >= 16 && y <= 18) {
+            if (mode === "via short" && x < 5) return "cobblestone";
+            if (mode === "via gap" && x === 7) return "water";
+            if (mode === "via short" && !z && x === 7) return "cave_air";
             if (mode === "cut off" && z === 3 && x === end.x) return "water";
             if (z === end.z && x === end.x + 1) return "stone";
             // Five steps west to the bend, then six south to the hidden face.
@@ -1165,6 +1185,18 @@ it.each([
       agent,
     );
     const next = room.provision(held, () => false);
+    if (mode.startsWith("via")) {
+      if (mode === "via locked" || mode === "via gap")
+        expect(next?.op?.kind).not.toBe("move_to");
+      else if (mode === "via direct") expect(next?.survey).toEqual(work);
+      else
+        expect(next).toMatchObject({
+          via: true,
+          survey: { x: mode === "via short" ? 5 : 0, y: 16, z: 0 },
+          op: { kind: "move_to", range: 0.45 },
+        });
+      return;
+    }
     const direct = {
       kind: "move_to",
       position: { x: end.x + 0.5, y: end.y, z: end.z + 0.5 },

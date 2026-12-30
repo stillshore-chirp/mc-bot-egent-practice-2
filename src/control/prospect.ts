@@ -1085,7 +1085,7 @@ export class Prospect {
     reject: (p: Point) => boolean,
     available?: (step: Walk) => boolean,
     checks?: DecisionChecks,
-    purpose: "survey" | "smelt" = "smelt",
+    purpose: "survey" | "smelt" | "relay" = "smelt",
   ): Walk | undefined {
     if (reject(home)) return;
     const from = c.position;
@@ -1099,14 +1099,14 @@ export class Prospect {
     const primary = via
       ? leg(
           via,
-          purpose === "survey"
+          purpose !== "smelt"
             ? "資材探索の帰路・階段を上る"
             : "製錬の帰路・照明をたどって階段を上る",
           1.5,
         )
       : leg(
           home,
-          purpose === "survey"
+          purpose !== "smelt"
             ? "資材の探索を終え拠点に戻る"
             : "製錬の帰路・拠点への経路を探索",
           2.8,
@@ -1122,6 +1122,9 @@ export class Prospect {
     }
     // The stair may only come into view after crossing a level gallery.
     // A waypoint must make net progress even with the arrival tolerance.
+    // At a relay the last cell can expose a workface behind a corner.
+    // Spend the smaller arrival tolerance on shorter connected legs.
+    const relay = purpose === "relay";
     const left = distance(from, home);
     const candidates: Point[] = [];
     surfaceRoutes(
@@ -1132,7 +1135,7 @@ export class Prospect {
       (p) => {
         if (
           p.y >= Math.floor(from.y) &&
-          distance(p, home) <= left - 4 &&
+          distance(p, home) <= left - (relay ? 3 : 4) &&
           distance(p, primary.survey) >= 3 &&
           !w.block(p)?.endsWith("_door")
         )
@@ -1143,7 +1146,11 @@ export class Prospect {
     for (const p of candidates.sort(
       (a, b) => distance(a, home) - distance(b, home),
     )) {
-      const step = leg(p, "帰路の未到達区間を避けて坑道の中継点へ", 1);
+      const step = leg(
+        p,
+        "帰路の未到達区間を避けて坑道の中継点へ",
+        relay ? 0.45 : 1,
+      );
       if (available(step)) {
         checks?.add("帰路", "再試行待ちの間に開通済みの区間を進む");
         return step;
@@ -1942,7 +1949,7 @@ export function surfaceRoutes(
     const b = w.block(p);
     return (
       !!b &&
-      (/^(?:air|fire|soul_fire|sweet_berry_bush|wither_rose|short_grass|fern|torch|wall_torch|[a-z_]+_pressure_plate)$/u.test(
+      (/^(?:air|cave_air|fire|soul_fire|sweet_berry_bush|wither_rose|short_grass|fern|torch|wall_torch|[a-z_]+_pressure_plate)$/u.test(
         b,
       ) ||
         b.endsWith("_fence_gate") ||

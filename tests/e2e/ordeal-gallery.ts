@@ -1,3 +1,5 @@
+import { recordWork } from "../../src/control/provision-policy.js";
+import { move } from "../../src/control/planning.js";
 import { randomUUID } from "node:crypto";
 import {
   initial,
@@ -987,15 +989,18 @@ export async function galleryTransferTrial(
   body: PlayerBody,
   r: LocalRcon,
   bot: string,
-  mode: boolean | "empty" = false,
+  mode: boolean | "empty" | "via" = false,
 ) {
-  const reentry = !!mode;
+  const via = mode === "via";
+  const reentry = !!mode && !via;
   const empty = mode === "empty";
-  const trial = empty
-    ? "gallery-empty-relay"
-    : reentry
-      ? "gallery-reentry"
-      : "gallery-transfer";
+  const trial = via
+    ? "relay-waypoint"
+    : empty
+      ? "gallery-empty-relay"
+      : reentry
+        ? "gallery-reentry"
+        : "gallery-transfer";
   const visited = { x: 1, y: 16, z: -18 };
   const neighbor = { ...visited, x: 2 };
   const middle = { ...visited, z: -14 };
@@ -1005,8 +1010,8 @@ export async function galleryTransferTrial(
   const work = { ...home, y: 26 };
   const chest = { ...work, z: -19 };
   const start = { x: 11, y: 16, z: -18 };
-  const end = { x: 6, y: 16, z: -12 };
-  const face = { ...end, x: 7, y: 17 };
+  const end = via ? { ...start, x: 0 } : { x: 6, y: 16, z: -12 };
+  const face = via ? { ...end, z: -17, y: 17 } : { ...end, x: 7, y: 17 };
   const visible = () => w.visibleFloor({ ...face, y: 18 });
   const at = async () => cell(await readServerPosition(r, bot));
   try {
@@ -1038,7 +1043,9 @@ export async function galleryTransferTrial(
             "setblock 6 16 -18 torch",
             "setblock 6 16 -15 torch",
           ]),
-      "fill 7 16 -12 8 18 -12 stone",
+      ...(via
+        ? ["fill 0 16 -17 0 18 -16 stone", "setblock 0 17 -19 sea_lantern"]
+        : ["fill 7 16 -12 8 18 -12 stone"]),
       "fill -1 25 -19 1 25 -17 stone",
       "fill -1 26 -19 1 28 -17 air",
       "setblock 0 26 -19 chest",
@@ -1101,6 +1108,26 @@ export async function galleryTransferTrial(
         { y: 16, line: end.z, alongX: true, low: -10, high: end.x },
       ];
     }
+    const misses = roomSchema.parse({});
+    if (via) {
+      experience.galleries = [];
+      // Record misses against the fully loaded destination. Changes to any
+      // adjacent block legitimately make a blocked target eligible again.
+      if (
+        w.block(work) !== "air" ||
+        w.block(chest) !== "chest" ||
+        w.block({ ...work, z: -17 }) !== "crafting_table" ||
+        w.block({ ...work, x: -1 }) !== "torch" ||
+        w.block({ ...work, y: 25 }) !== "stone" ||
+        w.block({ ...work, y: 27 }) !== "air" ||
+        w.block({ ...work, x: 1 }) !== "air"
+      )
+        throw new SmokeError("WORLD_FIXTURE_FAILED");
+      const direct = move(work, "", 0.45).op;
+      if (!direct) throw new SmokeError("WORLD_FIXTURE_FAILED");
+      for (const t of [now - 3000, now - 2000])
+        recordWork(misses, w, c, direct, false, t);
+    }
     if (mode === true) {
       // Seed only the previous dry landing. The next descent runs live.
       record(
@@ -1137,6 +1164,7 @@ export async function galleryTransferTrial(
     store.writeRoom(
       roomSchema.parse({
         landmarks: { home },
+        workMisses: misses.workMisses,
         experience,
         prospect: empty ? [work] : reentry ? [visited, work] : [start],
         relay: {
@@ -1201,6 +1229,15 @@ export async function galleryTransferTrial(
         checkpoint(`${trial}-return-to-relay`);
         return false;
       }
+      if (via && "position" in op) {
+        checkpoint("waypoint-" + key(cell(op.position)).replaceAll(",", "_"));
+      }
+      if (
+        via &&
+        stage === "walk" &&
+        (!step.survey || !step.via || step.relayEntry)
+      )
+        return false;
       const goal =
         stage === "depart" ? visited : stage === "middle" ? middle : end;
       if (
@@ -1278,7 +1315,9 @@ export async function galleryTransferTrial(
       }
     }
     await r.command(
-      `execute store success score #transfer fixture run execute if block 7 17 -12 air if block 7 16 -12 stone if block 6 15 -12 stone if items entity ${bot} weapon.mainhand stone_pickaxe[damage=1]`,
+      via
+        ? `execute store success score #transfer fixture run execute if block 0 17 -17 air if block 0 16 -17 stone if block 0 15 -18 stone if items entity ${bot} weapon.mainhand stone_pickaxe[damage=1]`
+        : `execute store success score #transfer fixture run execute if block 7 17 -12 air if block 7 16 -12 stone if block 6 15 -12 stone if items entity ${bot} weapon.mainhand stone_pickaxe[damage=1]`,
     );
     if (
       (await readScore(r, "#transfer", "fixture")) !== 1 ||

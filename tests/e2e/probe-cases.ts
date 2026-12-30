@@ -44,6 +44,7 @@ export const cases = [
   "ore-screen",
   "ore-corner",
   "reserve-face",
+  "relay-waypoint",
   "gallery-transfer",
   "gallery-reentry",
   "gallery-empty-relay",

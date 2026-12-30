@@ -438,6 +438,7 @@ export async function verifyOrdeal(
         return true;
       },
       gallery: () => galleryTrial(client, body, r, bot),
+      "relay-waypoint": () => galleryTransferTrial(client, body, r, bot, "via"),
       "gallery-transfer": () => galleryTransferTrial(client, body, r, bot),
       "gallery-reentry": () => galleryTransferTrial(client, body, r, bot, true),
       "gallery-empty-relay": () =>
