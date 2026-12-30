@@ -71,6 +71,7 @@ export const cases = [
   "plank-bank",
   "rock-kiln",
   "local-charcoal",
+  "relay-charcoal",
   "surface-bank",
   "reserved-kiln",
   "late-kiln",

@@ -395,7 +395,7 @@ export function recipeSearch(
 }
 
 export function essentialSupplies(
-  { w, eligible, choose, s, restricted, c, zones }: SupplyContext,
+  { w, eligible, choose, s, restricted, c, zones, front }: SupplyContext,
   {
     needs,
     total,
@@ -488,22 +488,33 @@ export function essentialSupplies(
             fuel: planks,
             units: Math.ceil(count / 1.5),
           };
-          const site = w
-            .ironSites?.()
-            .find(
-              (p) =>
-                w.block(p) === "furnace" &&
-                !restricted(p) &&
-                !reservedByJob(s, c.dimension, p, "kiln") &&
-                eligible(heat(c, p, input)),
-            );
+          const usable = (p: Point) =>
+            w.block(p) === "furnace" &&
+            !restricted(p) &&
+            !reservedByJob(s, c.dimension, p, "kiln") &&
+            eligible(heat(c, p, input));
+          const site = w.ironSites?.().find(usable);
           const fire = site
             ? heat(c, site, input)
             : free.furnace
-              ? placeStation(c, w, zones, "furnace")
+              ? placeStation(c, w, zones, "furnace", eligible)
               : materials("furnace", 1);
           if (eligible(fire)) return choose(fire, "照明を補充", "木炭の準備");
-          missingFurnace = !site && !free.furnace;
+          // A carried furnace may have no usable site. A confirmed relay
+          // can be outside the local scan even while its chunk is loaded.
+          const kiln = front?.furnace;
+          if (kiln && usable(kiln))
+            return choose(
+              heat(c, kiln, input),
+              "照明を補充",
+              "前線で木炭を焼く",
+            );
+          missingFurnace =
+            !site &&
+            (!free.furnace ||
+              (!!kiln &&
+                w.block(kiln) == null &&
+                !reservedByJob(s, c.dimension, kiln, "kiln")));
         }
       }
     } else {

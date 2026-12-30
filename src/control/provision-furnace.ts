@@ -321,7 +321,7 @@ export function deliverOre(
       }
       if (!kilns.length) {
         const next = free.furnace
-          ? placeStation(c, w, zones, "furnace")
+          ? placeStation(c, w, zones, "furnace", eligible)
           : materials("furnace", 1);
         if (eligible(next)) return iron(next, "製錬の設備");
       }

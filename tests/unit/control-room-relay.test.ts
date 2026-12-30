@@ -505,6 +505,124 @@ it.each([
   });
 });
 
+it.each([
+  "local",
+  "alternate",
+  "relay",
+  "unloaded",
+  "place",
+  "gone",
+  "move_to",
+  "open_window",
+  "reserved",
+] as const)(
+  "resumes charcoal work when a portable furnace cannot be installed (%s)",
+  (mode) => {
+    const { store, state, blocks, agent, w } = relayWorkshop();
+    const site = state.relay;
+    if (!site?.furnace) throw Error("missing kiln");
+    const kiln = site.furnace;
+    const position = { x: 67.5, y: 82, z: 0.5 };
+    state.landmarks = { home: { x: 0, y: 80, z: 60 } };
+    const failed = { x: 66, y: 82, z: -1 };
+    const alternate = { x: 66, y: 82, z: 1 };
+    const stock = {
+      spruce_log: 2,
+      spruce_planks: 4,
+      stick: 3,
+      iron_pickaxe: 1,
+      stone_sword: 1,
+      stone_axe: 1,
+      stone_hoe: 1,
+      stone_shovel: 1,
+      cooked_beef: 12,
+      torch: 3,
+      raw_iron: 21,
+      furnace: 1,
+      cobblestone: 12,
+    };
+    const survey = new Survey(
+      () => ({ registry: minecraftData("1.21.11") }) as unknown as Bot,
+      "test",
+    );
+    blocks.delete(key(target));
+    const bench = { x: 67, y: 82, z: -1 };
+    blocks.set(key(bench), "crafting_table");
+    const world = {
+      ...w,
+      block: (p: Point) =>
+        mode === "unloaded" && key(p) === key(kiln) ? null : w.block(p),
+      craftingTables: () => [bench],
+      baseChests: () => [],
+      context: () => ({ ...w.context(), position, stock }),
+      ironSites: () => [],
+      recipe: survey.recipe.bind(survey),
+    };
+    for (let x = 0; x <= 70; x++)
+      for (let z = -2; z <= 2; z++)
+        blocks.set(key({ x, y: 81, z }), "stone_bricks");
+    blocks.set(key({ ...failed, y: 81 }), "stone");
+    if (mode === "alternate") blocks.set(key({ ...alternate, y: 81 }), "stone");
+    if (mode === "gone") blocks.delete(key(kiln));
+    if (mode === "reserved")
+      state.zones.push({
+        id: 1,
+        kind: "protect",
+        dimension: "overworld",
+        a: kiln,
+        b: kiln,
+      });
+    if (mode === "move_to" || mode === "open_window" || mode === "place")
+      state.locks.push(mode);
+    const now = Date.now();
+    state.repairs = [
+      {
+        dimension: "overworld",
+        position: { x: -2, y: 72, z: 2 },
+        item: "cobblestone",
+        evidence: "blast",
+        at: now - 30000,
+      },
+    ];
+    if (mode !== "local" && mode !== "place")
+      for (const t of [now - 2000, now - 1000])
+        recordWork(
+          state,
+          world,
+          world.context(),
+          { kind: "place", position: failed, item: "furnace", face: "up" },
+          false,
+          t,
+        );
+    store.writeRoom(state);
+    expect(residence(state, world, world.context())).toBeDefined();
+    const room = new ControlRoom(store, world, agent);
+    const action = room.provision(view, () => false);
+    if (mode === "alternate" || mode === "local")
+      expect(action?.op).toMatchObject({
+        kind: "place",
+        position: mode === "local" ? failed : alternate,
+        item: "furnace",
+      });
+    else if (mode === "unloaded") {
+      expect(action?.op).toMatchObject({
+        kind: "move_to",
+        position: { x: 0.5, y: 70, z: 0.5 },
+      });
+      expect(action).not.toHaveProperty("input");
+    } else if (mode === "relay" || mode === "place")
+      expect(action).toMatchObject({
+        op: { kind: "move_to" },
+        furnace: kiln,
+        input: { ore: "spruce_log", count: 2 },
+      });
+    else {
+      expect(action ?? {}).not.toMatchObject({ furnace: kiln });
+      expect(action?.op?.kind).not.toBe("place");
+    }
+    expect(roomSchema.parse(store.readRoom()).repairs).toEqual(state.repairs);
+  },
+);
 it("rechecks a fresh ore tread as a descent after switching back to a pick", async () => {
   const { store, state, blocks, agent, stock, w, v } = relayWorkshop();
   const e = state.experience;
