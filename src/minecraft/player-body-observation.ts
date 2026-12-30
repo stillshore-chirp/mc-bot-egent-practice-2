@@ -771,6 +771,39 @@ export function visibleDigContact(
   return undefined;
 }
 
+// A clear ray to a different floor is not a walkable approach. For an
+// uphill or downhill contact, verify a straight flight, including landings
+// and clearance above the lower side of each step, in the loaded blocks.
+function connectedFlight(bot: Bot, target: Vec3) {
+  const start = bot.entity.position.floored();
+  const end = target.floored();
+  const dx = end.x - start.x,
+    dz = end.z - start.z;
+  const steps = Math.abs(dx) + Math.abs(dz);
+  if ((dx && dz) || !steps || Math.abs(end.y - start.y) > steps) return false;
+  const direction = Math.sign(end.y - start.y);
+  const box = (p: Vec3) => bot.blockAt(p, false)?.boundingBox;
+  let feet = start;
+  for (let i = 0; i < steps; i++) {
+    let next = feet.offset(Math.sign(dx), 0, Math.sign(dz));
+    if (direction > 0 && box(next) === "block") {
+      if (box(feet.offset(0, 2, 0)) !== "empty") return false;
+      next = next.offset(0, 1, 0);
+    } else if (direction < 0 && box(next.offset(0, -1, 0)) === "empty") {
+      if (box(next.offset(0, 1, 0)) !== "empty") return false;
+      next = next.offset(0, -1, 0);
+    }
+    if (
+      box(next.offset(0, -1, 0)) !== "block" ||
+      box(next) !== "empty" ||
+      box(next.offset(0, 1, 0)) !== "empty"
+    )
+      return false;
+    feet = next;
+  }
+  return feet.y === end.y;
+}
+
 // Travel needs a much shorter sampling interval than a general observation.
 // Use the actual direction through bends. Exclude contacts behind solid cover
 // with the same line-of-sight check as nearbyHostiles.
@@ -789,9 +822,11 @@ export function travelThreat(
     const x = entity.position.x - p.x,
       z = entity.position.z - p.z;
     const squared = x * x + z * z;
+    const dy = entity.position.y - p.y;
+    const differentLevel = Math.abs(dy) > 2;
     if (
       squared > 81 ||
-      Math.abs(entity.position.y - p.y) > 2 ||
+      (differentLevel && squared + dy * dy > 100) ||
       entity.id === bot.entity.id ||
       entity.username !== undefined ||
       entity.type === "player" ||
@@ -804,14 +839,15 @@ export function travelThreat(
     const name = entityName(entity);
     const close = name === "creeper" ? 5.5 : 3.5;
     if (
-      squared > close * close &&
+      (differentLevel || squared > close * close) &&
       (along <= 0 || Math.abs(x * dz - z * dx) > 3.5 * length)
     )
       continue;
     if (
       (!accept || accept(entity.id, name, Math.sqrt(squared))) &&
       isHostileEntity(name, entity.type, bot.registry, entity.metadata) &&
-      unoccludedToEntity(bot, entity)
+      unoccludedToEntity(bot, entity) &&
+      (!differentLevel || connectedFlight(bot, entity.position))
     )
       return entity.id;
   }
