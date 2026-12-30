@@ -542,6 +542,7 @@ export async function mealReturnTrial(
   source:
     | "bread"
     | "berries"
+    | "pantry"
     | "reserve"
     | "recovering"
     | "choice"
@@ -551,15 +552,39 @@ export async function mealReturnTrial(
   const wild = source !== "bread",
     work = source === "work",
     recovering = source === "recovering",
-    reserve = source === "reserve" || recovering,
+    pantry = source === "pantry",
+    reserve = source === "reserve" || recovering || pantry,
     second = source === "second",
-    held = reserve || source === "choice" || second;
+    emergency = reserve || source === "choice" || second;
   const store = CompanionStore.open(":memory:", { ownerUsername: owner });
   const home = { x: wild ? 10 : 16, y: 208, z: -16 },
-    anchor = { x: 18, y: 207, z: -16 };
+    anchor = { x: 18, y: pantry ? 224 : 207, z: -16 };
   store.writeRoom(
     roomSchema.parse({
-      landmarks: { home },
+      landmarks: { home: pantry ? { ...home, y: 225 } : home },
+      relay: pantry
+        ? {
+            dimension: client.survey.context().dimension,
+            work: home,
+            entry: { ...home, x: 9 },
+            chest: { ...home, z: -15 },
+            crafting_table: { ...home, z: -17 },
+            furnace: { ...home, x: 11, z: -15 },
+            placed: ["crafting_table", "chest"],
+            visits: 1,
+          }
+        : undefined,
+      storageMemory: pantry
+        ? [
+            {
+              position: { ...home, z: -15 },
+              dimension: client.survey.context().dimension,
+              stock: { rotten_flesh: 23 },
+              space: {},
+              at: Date.now(),
+            },
+          ]
+        : [],
       repairs: work
         ? [
             {
@@ -571,13 +596,14 @@ export async function mealReturnTrial(
             },
           ]
         : [],
-      garden: wild
-        ? undefined
-        : {
-            dimension: client.survey.context().dimension,
-            anchor,
-            plots: [0, 1, 2, 3].map((z) => ({ ...anchor, z: anchor.z + z })),
-          },
+      garden:
+        wild && !pantry
+          ? undefined
+          : {
+              dimension: client.survey.context().dimension,
+              anchor,
+              plots: [0, 1, 2, 3].map((z) => ({ ...anchor, z: anchor.z + z })),
+            },
     }),
   );
   const room = makeRoom(client, store);
@@ -587,9 +613,11 @@ export async function mealReturnTrial(
       "fill -18 207 -20 22 207 -12 cobblestone",
       ...(wild
         ? [
-            second
-              ? "setblock 0 208 -16 crafting_table"
-              : "setblock 1 208 -16 crafting_table",
+            pantry
+              ? "setblock 10 208 -17 crafting_table"
+              : second
+                ? "setblock 0 208 -16 crafting_table"
+                : "setblock 1 208 -16 crafting_table",
             ...(work
               ? [
                   "setblock -6 207 -16 air",
@@ -613,8 +641,20 @@ export async function mealReturnTrial(
         (work ? " -2.5 208 -15.5 -90 10" : " 10.5 208 -15.5 -90 10"),
       "clear " + bot,
       ...(work ? ["give " + bot + " dirt 1"] : []),
-      ...(held ? ["give " + bot + " rotten_flesh 6"] : []),
-      ...(wild
+      ...(pantry
+        ? [
+            "setblock 10 208 -15 chest",
+            "setblock 11 208 -15 furnace",
+            "item replace block 10 208 -15 container.0 with rotten_flesh 23",
+            "give " + bot + " spruce_planks 6",
+            "give " + bot + " stick 5",
+            "give " + bot + " cobblestone 64",
+            "give " + bot + " torch 8",
+          ]
+        : emergency
+          ? ["give " + bot + " rotten_flesh 6"]
+          : []),
+      ...(wild && !pantry
         ? [
             "give " + bot + " iron_ingot 3",
             "give " + bot + " stick 2",
@@ -627,7 +667,7 @@ export async function mealReturnTrial(
     await r.command(
       "effect give " +
         bot +
-        (held
+        (emergency
           ? " minecraft:hunger 2 205 true"
           : " minecraft:hunger 2 180 true"),
     );
@@ -637,7 +677,7 @@ export async function mealReturnTrial(
         bot +
         (recovering
           ? " 11 minecraft:generic"
-          : held
+          : emergency
             ? " 16 minecraft:generic"
             : " 13 minecraft:generic"),
     );
@@ -654,10 +694,11 @@ export async function mealReturnTrial(
     if (
       (start.self.health ?? 20) >= 12 ||
       (start.self.food ?? 20) >= 18 ||
-      (held &&
+      (emergency &&
         (start.self.food !== 15 ||
           start.self.health !== (recovering ? 9 : 4) ||
-          client.survey.context().stock.rotten_flesh !== 6)) ||
+          (client.survey.context().stock.rotten_flesh ?? 0) !==
+            (pantry ? 0 : 6))) ||
       (wild
         ? client.survey.ripeBerries().length > 0 === (reserve || work)
         : !start.perception.nearbyDroppedItems?.entities.some(
@@ -674,7 +715,17 @@ export async function mealReturnTrial(
         return false;
       checkpoint("recover-home-wounded");
     }
-    if (!reserve) {
+    if (pantry) {
+      const first = room.provision(start, () => false, "preview");
+      checkpoint("recover-pantry-" + (first?.op?.kind ?? "none"));
+      if (
+        first?.op?.kind !== "open_window" ||
+        !("take" in first) ||
+        first.take.item !== "rotten_flesh" ||
+        first.take.count !== 1
+      )
+        throw new SmokeError("JOURNEY_INCOMPLETE");
+    } else if (!reserve) {
       const first = room.provision(
         work ? await body.observe() : start,
         () => false,
@@ -708,8 +759,22 @@ export async function mealReturnTrial(
         to: new Date().toISOString(),
         limit: 60,
       }).records;
-      if (held && c.health <= 0) return false;
-      if (held && c.health < priorHealth) {
+      if (pantry && i % 32 === 0)
+        checkpoint(
+          "pantry-" +
+            String(Math.floor(c.health)) +
+            "-" +
+            String(c.food) +
+            "-x" +
+            String(Math.floor(c.position.x)) +
+            "-" +
+            ops
+              .slice(-6)
+              .map((o) => o.operation.kind)
+              .join("-"),
+        );
+      if (emergency && c.health <= 0) return false;
+      if (emergency && c.health < priorHealth) {
         if (++injuries > 1) return false;
         if (
           second &&
@@ -742,6 +807,25 @@ export async function mealReturnTrial(
                 e.operation.direction === "window_to_inventory" &&
                 e.status === "successful",
             )) ||
+          (pantry &&
+            (!ops.some(
+              (e) =>
+                e.operation.kind === "window_transfer" &&
+                e.operation.item === "rotten_flesh" &&
+                e.operation.count === 1 &&
+                e.operation.direction === "window_to_inventory" &&
+                e.status === "successful",
+            ) ||
+              ops
+                .slice(
+                  0,
+                  ops.findIndex(
+                    (e) =>
+                      e.operation.kind === "consume" &&
+                      e.status === "successful",
+                  ),
+                )
+                .some((e) => e.operation.kind === "craft"))) ||
           (!reserve &&
             !work &&
             !ops.some(
@@ -780,7 +864,9 @@ export async function mealReturnTrial(
       // Regeneration may cross the starting health after leaving the table.
       if (
         wild &&
-        c.position.x < 4 &&
+        (pantry
+          ? Math.hypot(c.position.x - 10.5, c.position.z + 16.5) < 4
+          : c.position.x < 4) &&
         ops.some(
           (e) => e.operation.kind === "craft" && e.status === "successful",
         )
@@ -815,7 +901,7 @@ export async function mealReturnTrial(
               String(hp),
           );
         }
-        if (held) {
+        if (emergency) {
           await r.command(
             "execute store result score #remaining fixture run clear " +
               bot +
@@ -824,8 +910,11 @@ export async function mealReturnTrial(
           const left = await readScore(r, "#remaining", "fixture");
           checkpoint("recover-reserve-left-" + String(left));
           if (
-            (left !== 6 && !(left === 5 && (reserve || hurtBeforeReserve))) ||
-            (reserve && left !== 5) ||
+            (pantry
+              ? left !== 0
+              : (left !== 6 &&
+                  !(left === 5 && (reserve || hurtBeforeReserve))) ||
+                (reserve && left !== 5)) ||
             (second &&
               (!ops.some(
                 (e) => e.operation.kind === "use" && e.status === "successful",

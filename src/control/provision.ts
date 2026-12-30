@@ -11,6 +11,7 @@ import { pickupSearch } from "./provision-pickup.js";
 import {
   wheatSearch,
   berrySearch,
+  storedMeal,
   nearbyFood,
   recoveryCrops,
   firstFieldSearch,
@@ -1618,7 +1619,7 @@ export class Provisioner {
     }
     if (needMeal && !breakingOff && !s.locks.includes("open_window")) {
       stores.refresh(s, w, c, restricted);
-      const meal = stores.fetch(c, food, 4);
+      const meal = storedMeal(context, "ordinary") ?? stores.fetch(c, food, 4);
       if (eligible(meal))
         return choose(meal, "食料の補充", "回復用の食事を確保");
     }
@@ -1673,7 +1674,24 @@ export class Provisioner {
       forage && needMeal && s.garden?.dimension === c.dimension
         ? s.garden.anchor
         : undefined;
+    // Exhaust nearby harvests before opening a reserve. Do not climb
+    // out of the mine for an unobserved field with a meal in reach.
+    const canTakeReserve =
+      needMeal &&
+      !breakingOff &&
+      !threatened &&
+      !c.stock.rotten_flesh &&
+      !v.self.inLava &&
+      !v.self.onFire &&
+      !v.self.suffocating &&
+      (v.self.oxygen ?? 20) > 5 &&
+      !s.locks.includes("equip") &&
+      !s.locks.includes("use");
+    const reserveMeal = canTakeReserve
+      ? storedMeal(context, "reserve")
+      : undefined;
     const recoveryCropsAction = recoveryCrops(context, {
+      mealInReach: !!reserveMeal || checkEmergencyMeal,
       recoveryField,
       needMeal,
       breakingOff,
@@ -1694,6 +1712,8 @@ export class Provisioner {
       checks.add("食料", "重傷のため移動前に手持ちの非常食を再評価");
       return;
     }
+    if (reserveMeal)
+      return choose(reserveMeal, "食料の補充", "非常食を1個確保");
     const firstField = firstFieldSearch(context, {
       growing,
       miningJob,
@@ -3821,13 +3841,38 @@ export class Provisioner {
       },
       fieldCheck,
     });
-    if (fieldRouteAction) return fieldRouteAction;
+    if (fieldRouteAction && fieldRouteAction !== "immature")
+      return fieldRouteAction;
+    const checkedField = fieldCheck > now || fieldRouteAction === "immature";
+    if (
+      checkedField &&
+      needMeal &&
+      forage &&
+      front &&
+      c.position.y > front.work.y + 5 &&
+      !breakingOff &&
+      !threatened
+    ) {
+      const returnMeal =
+        storedMeal(context, "ordinary", "return") ??
+        (canTakeReserve ? storedMeal(context, "reserve", "return") : undefined);
+      if (returnMeal)
+        return choose(
+          returnMeal,
+          "食料の補充",
+          "収穫できなかったため前線の食料を使う",
+        );
+    }
     if (forage) {
       const back = chooseRetreat();
       if (back) return back;
     }
     if (afterMealSearch && workEligible(afterMealSearch))
       return choose(afterMealSearch, "不足品の在庫確認");
+    // A checked field can leave us without a meal. Do not start making
+    // spare tools or resume mining while the next food check is pending.
+    if (needMeal && forage && !breakingOff && !threatened && checkedField)
+      return pause(fieldWait ?? "体力回復に必要な食料を再確認");
     // Only after the ordinary tasks have yielded. A stock of one can
     // unblock placement without covering the other layers of a column.
     if (

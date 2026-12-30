@@ -1,3 +1,4 @@
+import { recoveryHealth } from "../minecraft/food.js";
 import { canReceive } from "../minecraft/pickup-space.js";
 import type { BodyItemStack } from "../minecraft/player-body-observation.js";
 import { key, type Point } from "../minecraft/survey.js";
@@ -143,6 +144,63 @@ export function berrySearch(
   return gatherBerries;
 }
 
+// Camp stock is separate from ordinary storage. Only use remembered
+// supplies. A fruitless field visit can justify returning to the relay.
+export function storedMeal(
+  { s, w, c, v, stores, restricted, eligible, front }: SupplyContext,
+  kind: "ordinary" | "reserve",
+  reach: "nearby" | "return" = "nearby",
+): Action | undefined {
+  const reserve = kind === "reserve",
+    returning = reach === "return";
+  if (s.locks.includes("open_window")) return;
+  // The player can leave irrigation water for a known meal. Recheck
+  // footing at the box before fetching the emergency portion.
+  if (reserve && v.self.inWater && !returning) return;
+  const items = reserve ? ["rotten_flesh"] : food;
+  const count = reserve ? 1 : 4;
+  for (const site of returning ? [front] : [s.relay, s.forest]) {
+    if (
+      site?.dimension !== c.dimension ||
+      w.block(site.chest) !== "chest" ||
+      restricted(site.chest)
+    )
+      continue;
+    const stock = stores.cacheAt(site.chest, c.dimension);
+    for (const item of items) {
+      if (!stock?.[item] || !canReceive(v.self.inventory, item)) continue;
+      const take = stores.takeAtCamp(s, w, c, site.chest, item, count);
+      if (!take) continue;
+      // A radius around the box can finish on the roof above a stack.
+      // Approach the landing we used to access this relay instead.
+      if (
+        site === front &&
+        (returning ||
+          (take.op?.kind === "open_window" &&
+            Math.abs(Math.floor(c.position.y) - front.work.y) > 1))
+      ) {
+        const { op, phase } = move(
+          front.work,
+          "前線の食料を受け取れる作業位置に戻る",
+          0.45,
+        );
+        if (op?.kind !== "move_to") continue;
+        const approach = { ...take, op, phase };
+        if (eligible(approach)) return approach;
+      } else if (
+        !returning &&
+        take.op?.kind === "open_window" &&
+        eligible(take)
+      )
+        return take;
+    }
+  }
+  if (!returning && reserve && canReceive(v.self.inventory, "rotten_flesh")) {
+    const take = stores.fetch(c, items, count);
+    if (take?.op?.kind === "open_window" && eligible(take)) return take;
+  }
+}
+
 export function nearbyFood(
   { threatened, front, s, c, risk, v, eligible, choose }: SupplyContext,
   {
@@ -198,6 +256,7 @@ export function recoveryCrops(
   }: SupplyContext,
   {
     recoveryField,
+    mealInReach,
     needMeal,
     breakingOff,
     growing,
@@ -211,6 +270,7 @@ export function recoveryCrops(
     fieldCheck,
   }: {
     recoveryField: Point | undefined;
+    mealInReach: boolean;
     needMeal: boolean;
     breakingOff: ReturnType<typeof leavingContestedLoss>;
     growing: RoomState["jobs"];
@@ -296,6 +356,7 @@ export function recoveryCrops(
       // navigation find the ascent to the actual field, not its projection.
       if (
         recoveryField &&
+        !mealInReach &&
         now >= fieldCheck &&
         recoveryField.y - c.position.y >= 8 &&
         !restricted(recoveryField)
@@ -569,7 +630,7 @@ export function fieldRoute(
     deferField: (reason: string) => void;
     fieldCheck: number;
   },
-): Action | undefined {
+): Action | "immature" | undefined {
   if (
     (!packedForFood || seedDemand || recoverSeed) &&
     (hungry || provisionMeals || seedDemand || recoverSeed) &&
@@ -636,10 +697,19 @@ export function fieldRoute(
           (total("bone") ? materials("bone_meal", 1) : undefined));
       if (eligible(boost)) return choose(boost, "食料の補充", "小麦を育てる");
     }
+    if (plot) return "immature";
     // Remember a plot the companion actually tended. Its current yield
     // and maturity can only be used after observing the plant on site.
     if (
       !plots.length &&
+      // A low pantry is a stock target. Let the meal restore health
+      // at the workshop before another blind trip to the surface.
+      !(
+        front &&
+        c.health < recoveryHealth &&
+        c.food >= 18 &&
+        range(c.position, front.work) <= 8
+      ) &&
       // Leaving sight of the field is expected on the way back to a
       // crafting table. Count only unreserved ingredients in the bag.
       !(forage && ((free.wheat ?? 0) >= 3 || free.hay_block)) &&
