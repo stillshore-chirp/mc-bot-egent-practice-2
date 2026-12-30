@@ -145,15 +145,18 @@ export function berrySearch(
 }
 
 // Camp stock is separate from ordinary storage. Only use remembered
-// supplies that can be withdrawn here, never start a trip for a reserve.
-export function localMeal(
-  { s, w, c, v, stores, restricted, eligible }: SupplyContext,
-  reserve: boolean,
+// supplies. A fruitless field visit can justify returning to the relay.
+export function storedMeal(
+  { s, w, c, v, stores, restricted, eligible, front }: SupplyContext,
+  kind: "ordinary" | "reserve",
+  reach: "nearby" | "return" = "nearby",
 ): Action | undefined {
+  const reserve = kind === "reserve",
+    returning = reach === "return";
   if (s.locks.includes("open_window")) return;
   const items = reserve ? ["rotten_flesh"] : food;
   const count = reserve ? 1 : 4;
-  for (const site of [s.relay, s.forest]) {
+  for (const site of returning ? [front] : [s.relay, s.forest]) {
     if (
       site?.dimension !== c.dimension ||
       w.block(site.chest) !== "chest" ||
@@ -164,10 +167,11 @@ export function localMeal(
     for (const item of items) {
       if (!stock?.[item] || !canReceive(v.self.inventory, item)) continue;
       const take = stores.takeAtCamp(s, w, c, site.chest, item, count);
-      if (take?.op?.kind === "open_window" && eligible(take)) return take;
+      if ((returning || take?.op?.kind === "open_window") && eligible(take))
+        return take;
     }
   }
-  if (reserve && canReceive(v.self.inventory, "rotten_flesh")) {
+  if (!returning && reserve && canReceive(v.self.inventory, "rotten_flesh")) {
     const take = stores.fetch(c, items, count);
     if (take?.op?.kind === "open_window" && eligible(take)) return take;
   }

@@ -149,6 +149,8 @@ it.each([
   "reserve",
   "underground",
   "fed",
+  "return",
+  "empty at surface",
   "bread",
   "ripe",
   "locked",
@@ -162,6 +164,7 @@ it.each([
   (mode) => {
     const { store, world, blocks, agent, state } = setup();
     const below = mode === "underground" || mode === "fed";
+    const above = mode === "return" || mode === "empty at surface";
     const s = state(),
       chest = { ...origin, z: mode === "remote" ? 15 : -1 },
       crop = { ...origin, z: 2, y: below ? 96 : 70 },
@@ -185,7 +188,8 @@ it.each([
     };
     const pantry: Record<string, number> = { rotten_flesh: 23 };
     if (mode === "bread") pantry.bread = 2;
-    if (mode === "no reserve") delete pantry.rotten_flesh;
+    if (mode === "no reserve" || mode === "empty at surface")
+      delete pantry.rotten_flesh;
     s.storageMemory = [
       {
         position: chest,
@@ -195,6 +199,13 @@ it.each([
         at: Date.now(),
       },
     ];
+    if (above && s.relay) {
+      s.relay.work = { ...origin, y: 34 };
+      s.relay.entry = { ...origin, x: -1, y: 34 };
+      chest.y = 34;
+      s.relay.crafting_table = { ...origin, z: 1, y: 34 };
+      blocks.set(key(s.relay.crafting_table), "crafting_table");
+    }
     store.writeRoom(s);
     blocks.set(key(chest), "chest");
     blocks.set(key(target), "crafting_table");
@@ -235,7 +246,12 @@ it.each([
       undefined,
       mode === "unchanged",
     );
-    if (mode === "fed") expect(action?.op?.kind).toBe("craft");
+    if (mode === "return")
+      expect(action).toMatchObject({
+        op: { kind: "move_to", position: { y: 34 } },
+        take: { item: "rotten_flesh", count: 1 },
+      });
+    else if (mode === "fed") expect(action?.op?.kind).toBe("craft");
     else if (mode === "bread")
       expect(action).toMatchObject({ take: { item: "bread" } });
     else if (mode === "ripe")
