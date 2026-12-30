@@ -1101,6 +1101,107 @@ it("reacquires a distant garden in legs without a home or a claim about crop mat
   expect(plan(0)?.visitField).toBeUndefined();
 });
 
+it.each(["bone", "bone_meal"])(
+  "rechecks a visited field once after acquiring usable %s",
+  async (item) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    const { store, world, agent, state, operator } = setup();
+    const s = state(),
+      anchor = { x: 16, y: 69, z: 0 };
+    s.landmarks = { home: origin };
+    s.garden = {
+      dimension: "overworld",
+      anchor,
+      plots: [0, 1, 2, 3].map((z) => ({ ...anchor, z })),
+    };
+    s.repairs.push({
+      dimension: "overworld",
+      position: { x: 2, y: 74, z: 1 },
+      item: "cobblestone",
+      evidence: "blast",
+      at: Date.now(),
+    });
+    store.writeRoom(s);
+    let x = 0;
+    const stock: Record<string, number> = { wheat: 2 };
+    const room = new ControlRoom(
+      store,
+      {
+        ...world,
+        context: () => ({
+          ...world.context(),
+          position: { ...origin, x },
+          food: 13,
+          health: 16,
+          stock,
+        }),
+        block: (p: Point) => (p.y === 69 ? "grass_block" : "air"),
+        foodCrops: () => [],
+        safeApproach: () => true,
+        recipe: (name) =>
+          name === "bone_meal"
+            ? {
+                input: { bone: 1 },
+                count: 3,
+                missing: stock.bone ? 0 : 1,
+                table: false,
+              }
+            : undefined,
+      },
+      agent,
+    );
+    const plan = () => room.provision(view, () => false);
+    const visit = async () => {
+      const action = plan();
+      expect(action?.visitField).toBe(true);
+      if (!action) throw Error();
+      await room.supply(
+        action,
+        async () => {
+          x = 15;
+          return view;
+        },
+        () => true,
+      );
+      x = 0;
+    };
+    await visit();
+    expect(plan()?.visitField).not.toBe(true);
+    stock[item] = 1;
+    const restrict = (locks: string[]) =>
+      room.command(
+        {
+          command: { op: "mode", mode: "auto", locks },
+          request: crypto.randomUUID(),
+          dimension: "overworld",
+        },
+        operator,
+      );
+    for (const lock of [
+      "use",
+      "equip",
+      "dig",
+      "place",
+      "move_to",
+      ...(item === "bone" ? ["craft"] : []),
+    ]) {
+      await restrict([lock]);
+      vi.advanceTimersByTime(6000);
+      expect(room.provisionDue).toBe(true);
+      expect(plan()?.visitField).not.toBe(true);
+    }
+    await restrict([]);
+    vi.advanceTimersByTime(6000);
+    expect(room.provision(view, () => false, "preview")?.visitField).toBe(true);
+    await visit();
+    expect(plan()?.visitField).not.toBe(true);
+    expect(state().repairs).toHaveLength(1);
+  },
+);
+
 it.each([false, true])(
   "starts the field visit interval only on arrival (reported success: %s)",
   async (reported) => {
