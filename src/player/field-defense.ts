@@ -368,6 +368,7 @@ export function escapeRoute(
   underFire = false,
   previous?: { x: number; z: number },
   trail: readonly { x: number; y: number; z: number }[] = [],
+  following = false,
 ): PlayerOperation | undefined {
   if (!hazards.length) return;
   const p = view.self.position;
@@ -419,11 +420,12 @@ export function escapeRoute(
   const shooters = contacts.filter((m) => ranged.has(m.name));
   // A pursuer can cover about four blocks during a seven-step leg.
   // Budget that distance before turning home across a blast threat or
-  // multiple advancing melee contacts. Keep the ordinary exits available.
+  // advancing melee contacts. Keep the ordinary exits available.
   const blastPursuit = !!home && contacts.some((m) => m.name === "creeper");
   const allowForAdvance =
     !!home &&
     (blastPursuit ||
+      following ||
       (!shooters.length &&
         view.perception.nearbyHostiles?.source ===
           "client_received_unoccluded_nearby_hostiles" &&

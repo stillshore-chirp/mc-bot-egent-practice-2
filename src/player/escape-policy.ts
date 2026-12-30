@@ -86,7 +86,11 @@ export class EscapePolicy {
   #recentBlast: (() => boolean) | undefined;
   #recentMelee: (() => boolean) | undefined;
   #lastRetreat:
-    (PlayerBodyObservation["self"]["position"] & { at: number }) | undefined;
+    | (PlayerBodyObservation["self"]["position"] & {
+        at: number;
+        contact?: Pick<BodyVisibleEntity, "id" | "distance">;
+      })
+    | undefined;
   #retreatTrail: {
     x: number;
     y: number;
@@ -517,6 +521,25 @@ export class EscapePolicy {
 
     // Search only if the immediate counterattack was declined or failed.
     const exit = () => {
+      // The first sprint can put a closing attacker outside melee range.
+      // Keep pace on the turn only if the same attacker advanced on the
+      // previous leg. Never use a hidden contact to steer.
+      const following =
+        chase &&
+        !s.inWater &&
+        !lava &&
+        last?.dimension === v.dimension &&
+        last.at === this.#retreatTrail.at(-1)?.at &&
+        now - last.at < escapeDuration &&
+        !!last.contact &&
+        near?.id === last.contact.id &&
+        near.distance <= 10 &&
+        Math.hypot(
+          near.position.x - last.x,
+          near.position.y - last.y,
+          near.position.z - last.z,
+        ) <
+          last.contact.distance - 0.5;
       let clearance: number | undefined;
       let op: PlayerOperation | undefined = v.window
         ? { kind: "window_close" }
@@ -553,6 +576,7 @@ export class EscapePolicy {
                             now - t.at < escapeDuration,
                         )
                     : [],
+                following,
               );
       // A switchback can run parallel to the upper approach. Distances
       // from the older origin then shrink on every useful lower step.
@@ -603,6 +627,7 @@ export class EscapePolicy {
         op?.kind === "move_to" &&
         !!(
           breakArc ||
+          following ||
           danger.widenGap ||
           bend !== undefined ||
           !!creeper ||
@@ -651,9 +676,16 @@ export class EscapePolicy {
     v: PlayerBodyObservation,
     stillClose: (() => boolean) | undefined,
     now: number,
+    pursuer?: BodyVisibleEntity,
   ) {
     const s = v.self;
-    this.#lastRetreat = { ...s.position, at: now };
+    this.#lastRetreat = {
+      ...s.position,
+      at: now,
+      ...(pursuer
+        ? { contact: { id: pursuer.id, distance: pursuer.distance } }
+        : {}),
+    };
     this.#recentMelee = stillClose;
   }
 }
