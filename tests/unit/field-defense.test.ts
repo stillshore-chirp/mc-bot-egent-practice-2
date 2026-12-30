@@ -679,6 +679,83 @@ describe("escape direction under sustained pursuit", () => {
   );
 
   it.each([-1, 1])(
+    "escapes down a clear two-block drop instead of centring under pursuit (%i)",
+    (side) => {
+      const mob = enemy("creeper", 5.52, {
+        position: { x: -5.5, y: 70, z: 0.5, dimension: "overworld" },
+      });
+      const v = view([mob]);
+      const edge = {
+        ...v,
+        self: { ...v.self, position: { ...v.self.position, x: 0.02 } },
+      };
+      const run = (
+        support: string | null = "stone",
+        block?: number,
+        forbidden?: number,
+        flatExit = false,
+        start = edge,
+      ) => {
+        const map: Worksite = {
+          ...floor,
+          cell: ({ y, z }) => {
+            if (!z || (flatExit && z * side < 0))
+              return y === 69 ? "stone" : "air";
+            if (z === side && y === block) return "stone";
+            if (y === 67) return support;
+            return y === 66 ? "stone" : "air";
+          },
+        };
+        const op = escapeRoute(
+          start,
+          map,
+          [mob.position],
+          (p) =>
+            p.x <= 0 &&
+            p.x >= -2 &&
+            (!p.z ||
+              (flatExit && p.x === 0 && p.z * side < 0 && p.z * side >= -2) ||
+              (p.x === 0 &&
+                p.z * side > 0 &&
+                p.z * side <= 3 &&
+                !(p.z === side && p.y === forbidden))),
+          [],
+          undefined,
+          undefined,
+          undefined,
+          false,
+          false,
+          undefined,
+          [{ x: 0.5, y: 68, z: 0.5 + side * 3 }],
+        );
+        return op?.kind === "move_to" ? op.position : undefined;
+      };
+      expect(run()).toMatchObject({ x: 0.5, y: 68, z: 0.5 + side * 3 });
+      for (const support of [
+        null,
+        "air",
+        "lava",
+        "magma_block",
+        "farmland",
+        "water",
+      ])
+        expect(run(support)?.y).not.toBe(68);
+      for (const y of [70, 71]) {
+        expect(run("stone", y)?.y).not.toBe(68);
+        expect(run("stone", undefined, y)?.y).not.toBe(68);
+      }
+      expect(run("stone", undefined, 68)?.y).not.toBe(68);
+      expect(run("stone", undefined, undefined, true)).toMatchObject({
+        y: 70,
+        z: 0.5 - side * 2,
+      });
+      // Once centred there is no improving ordinary step at all.
+      expect(run("stone", undefined, undefined, false, v)?.y).toBe(68);
+      expect(run(null, undefined, undefined, false, v)).toBeUndefined();
+    },
+  );
+
+  it.each([-1, 1])(
     "avoids a longer retreat toward a creeper when another lane opens (%i)",
     (side) => {
       const zombie = enemy("zombie", 3, {

@@ -222,6 +222,7 @@ export const cases = [
   "witch-return",
   "stair-contact",
   "blast-alley",
+  "blast-lower",
   "golem-sweep",
   "blast-crossing",
   "blast-elbow",

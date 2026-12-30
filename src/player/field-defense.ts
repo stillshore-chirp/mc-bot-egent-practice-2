@@ -353,7 +353,8 @@ function floorScreen(
 
 // Search a small, loaded neighbourhood. A bed against a wall often requires
 // a lateral step or a turn before separation improves. Never extrapolate
-// from a missing floor, or accept a drop larger than one block.
+// from a missing floor. Keep a verified two-block descent in reserve
+// if a blast threat would otherwise pin us to the same block.
 export function escapeRoute(
   view: View,
   map: Worksite,
@@ -379,6 +380,7 @@ export function escapeRoute(
       risk: 0,
       closest: Infinity,
       blastSafe: true,
+      descended: false,
     },
   ];
   const separation = (x: number, z: number) =>
@@ -508,6 +510,8 @@ export function escapeRoute(
   let potionScore = -Infinity;
   let clearExit: PlayerOperation | undefined;
   let clearScore = -Infinity;
+  let lowerExit: PlayerOperation | undefined;
+  let lowerScore = -Infinity;
   // A succession of locally optimal exits can lead ever farther into the
   // wilderness. Keep the original exit as a fallback even during a chase.
   // Only an observed shooter already present in the caller's threat set
@@ -548,7 +552,9 @@ export function escapeRoute(
     ] as const) {
       const x = n.x + dx,
         z = n.z + dz;
-      for (const y of [n.y, n.y + 1, n.y - 1]) {
+      const levels = [n.y, n.y + 1, n.y - 1];
+      if (blasts.length && !n.descended) levels.push(n.y - 2);
+      for (const y of levels) {
         const cell = (h: number) => map.cell({ x, y: h, z });
         const foot = cell(y);
         const head = cell(y + 1);
@@ -576,6 +582,21 @@ export function escapeRoute(
           )
         )
           continue;
+        const drop = n.y - y === 2;
+        // NavigationMovements can descend two blocks onto a full floor.
+        // Check clearance and permission throughout the descent.
+        if (
+          drop &&
+          (base === "magma_block" ||
+            base === "dirt_path" ||
+            base === "farmland" ||
+            !clear(foot) ||
+            !clear(head) ||
+            !clear(cell(n.y)) ||
+            !clear(cell(n.y + 1)) ||
+            ![y + 1, n.y, n.y + 1].every((h) => allowed({ x, y: h, z })))
+        )
+          continue;
         if (y > n.y && !air(map.cell({ x: n.x, y: y + 1, z: n.z }))) continue;
         if (y < n.y && !air(cell(n.y + 1))) continue;
         const gap = separation(x + 0.5, z + 0.5);
@@ -587,7 +608,10 @@ export function escapeRoute(
           blasts.every(
             (h) => Math.hypot(x + 0.5 - h.x, z + 0.5 - h.z) >= h.gap,
           );
+        const descended = n.descended || drop;
+        if (descended && (!blastSafe || closest < minimumGap)) continue;
         const id = [
+          descended,
           x,
           y,
           z,
@@ -604,7 +628,16 @@ export function escapeRoute(
           Math.abs(y - n.y) * 0.15;
         if ((seen.get(id) ?? Infinity) <= risk) break;
         seen.set(id, risk);
-        nodes.push({ x, y, z, risk, closest, blastSafe, steps: n.steps + 1 });
+        nodes.push({
+          x,
+          y,
+          z,
+          risk,
+          closest,
+          blastSafe,
+          descended,
+          steps: n.steps + 1,
+        });
         if (
           door ||
           mattress ||
@@ -647,6 +680,18 @@ export function escapeRoute(
           (repeats ? 4 : 0) -
           (reversal ? 4 : 0) -
           (retracing || backIntoPocket ? 1.5 : 0);
+        if (descended) {
+          if (
+            gap > start + 0.4 &&
+            Math.hypot(ux, uz) >= 1.5 &&
+            risk <= 0.6 &&
+            score > lowerScore
+          ) {
+            lowerScore = score;
+            lowerExit = exit(x, y, z);
+          }
+          break;
+        }
         if (
           crossing &&
           n.steps < 6 &&
@@ -814,11 +859,18 @@ export function escapeRoute(
   // A small gain toward home can win over every real exit and
   // repeatedly send the player straight back under the same bow.
   // A distant endpoint can also hide an approach to a creeper.
+  if (!preferred && lowerExit && !shelter) {
+    preserveClearance?.(minimumGap);
+    return lowerExit;
+  }
   if (preferred?.step.kind === "move_to") {
     const target = preferred.step.position;
     const short =
       Math.hypot(target.x - p.x, target.z - p.z) < (avoidShortHop ? 1.5 : 1);
-    const alternative = (rangedOnly ? shelter : potionCover) ?? clearExit;
+    const alternative =
+      (rangedOnly ? shelter : potionCover) ??
+      clearExit ??
+      (short ? lowerExit : undefined);
     if (alternative && (!preferred.blastSafe || short)) {
       preserveClearance?.(minimumGap);
       return alternative;
