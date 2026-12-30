@@ -22,6 +22,8 @@ function fixture() {
 }
 
 it.each([
+  [0, 1, "check-reserve", true],
+  [6, 11, "check-reserve", true],
   [6, 12, "provision", true],
   [7, 12, "provision", false],
   [7, 11, "check-reserve", true],
@@ -101,17 +103,20 @@ it.each(["recovered", "hurt", "danger", "hungry", "timeout", "failed"])(
 );
 
 it.each([
-  ["zombie", 9.87, "check-reserve"],
-  ["zombie", 4.5, "provision"],
-  ["creeper", 8, "provision"],
-  ["skeleton", 10, "provision"],
+  ["zombie", 9.87, "check-reserve", 13],
+  ["zombie", 4.5, "provision", 13],
+  ["creeper", 8, "provision", 13],
+  ["skeleton", 10, "provision", 13],
+  ["zombie", 9.87, "check-reserve", 0],
+  ["zombie", 4.5, "provision", 0],
+  ["skeleton", 10, "provision", 6],
 ] as const)(
-  "rechecks emergency food with %s at %s blocks",
-  (name, distance, priority) => {
+  "rechecks emergency food with %s at %s blocks (%s at food %s)",
+  (name, distance, priority, food) => {
     const { meals, inventory } = fixture();
     const v = makeObservation({
       health: 6,
-      food: 13,
+      food,
       inventory,
       nearbyHostiles: makeNearbyHostiles([
         { ...hostileEntity(4, distance), name },

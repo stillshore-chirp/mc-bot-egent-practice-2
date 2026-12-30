@@ -472,8 +472,8 @@ export class MealUpkeep {
     return true;
   }
 }
-// The existing starvation policy still applies at six or below. Above
-// that, use the reserve only when major wounds cannot heal on their own.
+// A serious wound needs the same handoff on both sides of the starvation
+// threshold. The ordinary starvation fallback also covers healthy players.
 function criticalFoodGap(v: PlayerBodyObservation) {
   const s = v.self;
   return (
@@ -481,7 +481,6 @@ function criticalFoodGap(v: PlayerBodyObservation) {
     s.health > 0 &&
     s.health < recoveryHealth &&
     s.food !== null &&
-    s.food > 6 &&
     s.food < 18 &&
     !s.inWater &&
     !s.inLava &&
