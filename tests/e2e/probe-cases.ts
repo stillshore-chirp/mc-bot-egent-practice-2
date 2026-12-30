@@ -19,6 +19,7 @@ export const cases = [
   "masonry",
   "paving-while-smelting",
   "paving-hidden",
+  "paving-diagonal",
   "stacked-kiln",
   "outcrop-turn",
   "tread-turn",

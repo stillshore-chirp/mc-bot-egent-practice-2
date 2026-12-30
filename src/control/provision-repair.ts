@@ -446,11 +446,16 @@ export function pavingSupply(
   const furnace = batch.position;
   // Reserve time for harvesting and the return. Bound both legs by the
   // furnace, not the last step, so consecutive searches cannot drift away.
+  // One second per block, after reserving time for the interaction.
+  // surfaceRoutes walks cardinal edges. A diagonal can be close enough
+  // in space and still need more steps than a straight walk.
+  const travel = (left - 12000) / 1000;
+  const outbound = (p: Point) => travel - range(p, furnace);
   const local = (p: Point) =>
     range(p, furnace) <= 20 &&
     !restricted(p) &&
     !risk(p) &&
-    12000 + 1000 * (range(c.position, p) + range(p, furnace)) < left;
+    range(c.position, p) < outbound(p);
   if (!local(c.position)) return;
   const stored = stores.stock();
   const total = (item: string) => (free[item] ?? 0) + (stored[item] ?? 0);
@@ -491,7 +496,7 @@ export function pavingSupply(
           w,
           c.position,
           (q) => restricted(q) || risk(q),
-          24,
+          Math.ceil(outbound(step.op.position)) - 1,
         )(cell(step.op.position)))
     )
       continue;
@@ -520,10 +525,7 @@ export function pavingSupply(
           w.block(p) === "stone" &&
           !protectedWall(s, c.dimension, p) &&
           !visible.some((q) => key(q) === key(p)) &&
-          12000 +
-            1000 *
-              (range(c.position, view) + range(view, p) + range(p, furnace)) <
-            left,
+          range(c.position, view) + range(view, p) < outbound(p),
       )
     )
       continue;

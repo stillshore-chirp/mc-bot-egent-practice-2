@@ -2015,6 +2015,59 @@ it.each([
   },
 );
 
+it.each(["time", "short", "cut off"])(
+  "budgets a diagonal quarry approach by the furnace deadline (%s)",
+  (mode) => {
+    vi.useFakeTimers();
+    const { c, stock, state, put, w } = fixture();
+    const furnace = offset(origin, 2, 0, 3);
+    const site = offset(origin, -4, -1, -10);
+    const face = offset(origin, 13, 0, 14);
+    put(furnace, "furnace");
+    put(face, "stone");
+    put(offset(face), "grass_block");
+    put(offset(site, 0, -1), "dirt");
+    for (let x = 0; x <= 15; x++)
+      for (let z = 0; z <= 16; z++) {
+        if (mode === "cut off" && z === 8) continue;
+        put(offset(origin, x, -1, z), "grass_block");
+      }
+    state.repairs.push({
+      position: site,
+      dimension: c.dimension,
+      item: "stone_bricks",
+      evidence: "blast",
+      at: Date.now() - 20000,
+    });
+    Object.assign(stock, {
+      stone_pickaxe: 1,
+      stone_sword: 1,
+      stick: 4,
+      bread: 8,
+      torch: 32,
+      cobblestone: 2,
+    });
+    state.smelting = {
+      position: furnace,
+      dimension: c.dimension,
+      ore: "raw_iron",
+      count: 6,
+      check: Date.now() + (mode === "short" ? 49000 : 58000),
+    };
+    const step = new Provisioner().next(
+      state,
+      { ...w, exposedStone: () => [face] },
+      c,
+      view,
+      new Stores(),
+      () => false,
+    );
+    if (mode === "time")
+      expect(step?.op).toMatchObject({ kind: "equip", item: "stone_pickaxe" });
+    else expect(step?.op).toBeUndefined();
+  },
+);
+
 it.each([
   "short",
   "due",

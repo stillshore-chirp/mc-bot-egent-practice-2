@@ -579,11 +579,19 @@ export async function pavingWhileSmeltingTrial(
   r: LocalRcon,
   bot: string,
   owner: string,
-  hidden = false,
+  layout: "direct" | "hidden" | "diagonal" = "direct",
 ) {
   const store = CompanionStore.open(":memory:", { ownerUsername: owner });
   const home = { x: 0, y: 208, z: 0 };
-  const furnace = { ...home, x: -2 };
+  const hidden = layout === "hidden";
+  const diagonal = layout === "diagonal";
+  const count = diagonal ? 6 : 4;
+  const furnace = diagonal ? { ...home, x: 2, z: 2 } : { ...home, x: -2 };
+  const at = [furnace.x, furnace.y, furnace.z].join(" ");
+  // At least 25 cardinal steps to a stand, but within the local radius.
+  const rock = diagonal ? { ...home, x: 13, z: 14 } : { ...home, x: 6 };
+  const face = [rock.x, rock.y, rock.z].join(" ");
+  const support = [rock.x, rock.y - 1, rock.z].join(" ");
   const target = { ...home, z: 3, y: 207 };
   const inventory = (item: string) =>
     readInventoryCount(r, bot, item, "#held", "fixture");
@@ -592,14 +600,14 @@ export async function pavingWhileSmeltingTrial(
     for (const cmd of [
       "time set 3000",
       "clear " + bot,
-      "fill -12 206 -12 12 206 12 dirt",
-      "fill -12 207 -12 12 207 12 grass_block",
-      "fill -12 208 -12 12 214 12 air",
-      "setblock -2 208 0 furnace",
+      "fill -12 206 -12 18 206 18 dirt",
+      "fill -12 207 -12 18 207 18 grass_block",
+      "fill -12 208 -12 18 214 18 air",
+      `setblock ${at} furnace`,
       "fill -2 207 3 2 207 3 stone_bricks",
       "setblock 0 207 3 air",
-      "fill 6 207 0 6 208 0 stone",
-      "setblock 6 209 0 grass_block",
+      `fill ${support} ${face} stone`,
+      `setblock ${rock.x} 209 ${rock.z} grass_block`,
       ...(hidden ? ["fill 2 208 0 2 209 0 oak_planks"] : []),
       "tp " + bot + (hidden ? " 0.5 208 -2.5 -90 0" : " 0.5 208 0.5 -90 0"),
       ...[
@@ -610,7 +618,7 @@ export async function pavingWhileSmeltingTrial(
         "iron_pickaxe",
         "birch_planks 8",
         "cobblestone 3",
-        "raw_iron 4",
+        "raw_iron " + String(count),
         "coal",
       ].map((i) => "give " + bot + " " + i),
     ])
@@ -634,7 +642,7 @@ export async function pavingWhileSmeltingTrial(
     const run = (step: Parameters<typeof executeRepairStep>[3]) =>
       executeRepairStep(room, body, "overworld", step, "paving");
     const visible = () =>
-      client.survey.exposedStone().some((p) => p.x === 6 && p.z === 0);
+      client.survey.exposedStone().some((p) => key(p) === key(rock));
     if (hidden) {
       if (!visible()) throw new SmokeError("WORLD_FIXTURE_FAILED");
       checkpoint("paving-view");
@@ -655,7 +663,7 @@ export async function pavingWhileSmeltingTrial(
     await run(
       heat(client.survey.context(), furnace, {
         ore: "raw_iron",
-        count: 4,
+        count,
         fuel: "coal",
         units: 1,
       }),
@@ -663,7 +671,7 @@ export async function pavingWhileSmeltingTrial(
     const receipt = state().smelting;
     if (
       receipt?.ore !== "raw_iron" ||
-      receipt.count !== 4 ||
+      receipt.count !== count ||
       visible() === hidden
     )
       throw new SmokeError("WORLD_FIXTURE_FAILED");
@@ -707,7 +715,7 @@ export async function pavingWhileSmeltingTrial(
         stone = true;
         checkpoint("paving-stone-before-due");
       }
-      if (!recovered && (await inventory("iron_ingot")) === 4) {
+      if (!recovered && (await inventory("iron_ingot")) === count) {
         const lag = Date.now() - receipt.check;
         checkpoint("paving-iron-lag-ms-" + String(lag));
         if (!stone || lag > 8000 || state().smelting)
@@ -731,11 +739,13 @@ export async function pavingWhileSmeltingTrial(
     )
       throw new SmokeError("SERVER_READBACK_MISMATCH");
     const road = await check("if block 0 207 3 stone_bricks");
-    const quarry = await check("if block 6 208 0 air if block 6 207 0 stone");
-    const empty = await check("unless data block -2 208 0 Items[0]");
+    const quarry = await check(
+      `if block ${face} air if block ${support} stone`,
+    );
+    const empty = await check(`unless data block ${at} Items[0]`);
     // The first load leaves burn time. Only our spare fuel may remain.
     const fuel = await check(
-      "if items block -2 208 0 container.1 minecraft:birch_planks unless items block -2 208 0 container.0 * unless items block -2 208 0 container.2 *",
+      `if items block ${at} container.1 minecraft:birch_planks unless items block ${at} container.0 * unless items block ${at} container.2 *`,
     );
     const left = await inventory("stone_bricks");
     checkpoint(
