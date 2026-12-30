@@ -562,3 +562,74 @@ it.each([
     expect(agent.consult).not.toHaveBeenCalled();
   },
 );
+
+it.each([
+  "outside",
+  "nearby",
+  "underground",
+  "day",
+  "occupied",
+  "locked",
+  "distant",
+] as const)(
+  "limits a surface night's detour with an underground relay (%s)",
+  (mode) => {
+    const { world, store, agent, blocks } = setup();
+    const work = { ...origin, y: 52 },
+      chest = { ...work, z: 1 },
+      table = { ...work, z: -1 };
+    blocks.set(key(chest), "chest");
+    blocks.set(key(table), "crafting_table");
+    store.writeRoom(
+      roomSchema.parse({
+        landmarks: { home: origin, bed: target },
+        locks: mode === "locked" ? ["use"] : [],
+        relay: {
+          dimension: "overworld",
+          work,
+          entry: { ...work, x: 4 },
+          chest,
+          crafting_table: table,
+          placed: ["chest", "crafting_table"],
+          visits: 1,
+        },
+      }),
+    );
+    const position =
+      mode === "underground"
+        ? work
+        : mode === "nearby"
+          ? { ...origin, x: 0.5, z: 0.5 }
+          : { ...origin, x: mode === "distant" ? -30 : -15, y: 68 };
+    const room = new ControlRoom(
+      store,
+      {
+        ...world,
+        context: () => ({
+          ...world.context(),
+          position,
+          tick: mode === "day" ? 4000 : 14200,
+        }),
+        beds: () => [
+          {
+            head: target,
+            foot: { ...target, z: 1 },
+            indoor: true,
+            unsafe: false,
+            occupied: mode === "occupied",
+          },
+        ],
+      },
+      agent,
+    );
+    const action = room.provision(view, () => false);
+    if (mode === "outside")
+      expect(action).toMatchObject({
+        bed: target,
+        op: { kind: "move_to", position: { x: 2.5, y: 70, z: 0.5 } },
+      });
+    else if (mode === "nearby")
+      expect(action?.op).toEqual({ kind: "sleep", position: target });
+    else expect(action && "bed" in action).toBeFalsy();
+  },
+);

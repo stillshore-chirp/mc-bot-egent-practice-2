@@ -614,6 +614,7 @@ export class Provisioner {
       !v.self.inWater &&
       s.mode === "auto" &&
       (result.bedding ||
+        "voluntaryRest" in result ||
         (storageStep(result) && !result.displayUse) ||
         "furnace" in result ||
         surveyStep(result))
@@ -1070,6 +1071,9 @@ export class Provisioner {
       const homeArea = (q: Point) =>
         q.y > front.work.y + 5 && range(q, distantBase) <= 24;
       if (!homeArea(p)) return true;
+      // Only sleepPlan tags this local approach. A bed used as a hint
+      // for finding a workshop must not start a trip home.
+      if ("voluntaryRest" in a) return true;
       // On the surface, departure through a verified exit and the first
       // marked descent can both be inside the home radius.
       if (homeArea(c.position)) {
@@ -1267,7 +1271,13 @@ export class Provisioner {
       remembered && !relayDisrupted(w, remembered) ? remembered : undefined;
     // Limit detours for voluntary sleep, independently of weather.
     const localBed = (p: Point) => {
-      if (front && p.y > front.work.y + 5) return false;
+      if (front) {
+        // Do not change floors just to sleep. Once a supply errand
+        // reaches the surface, use a bed on that level before going out.
+        const above = (y: number) => y > front.work.y + 5;
+        if (above(p.y) !== above(c.position.y)) return false;
+        if (above(p.y) && Math.abs(c.position.y - p.y) > 5) return false;
+      }
       const leg = range(c.position, p);
       if (leg > 24) return false;
       if (!distantBase || leg <= 4) return true;
@@ -1315,6 +1325,7 @@ export class Provisioner {
         const p = plan.op.position;
         const rest = {
           ...plan,
+          voluntaryRest: true as const,
           bed: { x: Math.floor(p.x), y: p.y, z: Math.floor(p.z) },
         };
         if (eligible(rest)) return choose(rest);

@@ -19,6 +19,7 @@ import type { Trip } from "./storage.js";
 // Candidate data is ephemeral. RoomState owns the persisted observations.
 export interface Rest extends Step {
   bed: Point;
+  voluntaryRest?: true;
   exitStep?: boolean;
 }
 export interface SupplyTrace {
