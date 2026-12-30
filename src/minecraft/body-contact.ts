@@ -214,6 +214,7 @@ type ContactHooks = Pick<
   | "checkAnimal"
   | "getBot"
   | "hasRepeatedDamageFrom"
+  | "isCurrentAction"
   | "lifeGeneration"
   | "safeObserve"
 >;
