@@ -223,7 +223,14 @@ export class EquipmentSearch {
       ? candidates
       : [...candidates].sort((a, b) => compare(a, b));
     for (const candidate of ordered) {
-      if (!explicit && room?.contestedPickup(observation, candidate.position))
+      if (
+        !explicit &&
+        room?.contestedPickup(
+          observation,
+          candidate.position,
+          candidate.droppedItem?.name,
+        )
+      )
         continue;
       const item = candidate.droppedItem;
       if (

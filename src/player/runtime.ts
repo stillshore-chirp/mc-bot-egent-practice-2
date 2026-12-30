@@ -3066,7 +3066,11 @@ export class CompanionRuntime {
               canReceive(observation.self.inventory, entity.droppedItem.name) &&
               Number.isFinite(entity.distance) &&
               entity.distance <= automaticPickupRange &&
-              !this.#room?.contestedPickup(observation, entity.position) &&
+              !this.#room?.contestedPickup(
+                observation,
+                entity.position,
+                entity.droppedItem.name,
+              ) &&
               (!this.#room ||
                 this.#room.quickPickup(
                   observation.self.position,
@@ -4135,7 +4139,11 @@ export class CompanionRuntime {
       current === undefined ||
       (!ownerAuthorized &&
         (!canReceive(observation.self.inventory, item.name) ||
-          this.#room?.contestedPickup(observation, current.position)))
+          this.#room?.contestedPickup(
+            observation,
+            current.position,
+            item.name,
+          )))
     )
       return { observation: null, confirmed: false };
     if (foodState === undefined) this.#automaticPickupSuppressed.set(key, true);

@@ -445,6 +445,7 @@ export async function woundedPickupTrial(
   body: PlayerBody,
   r: LocalRcon,
   bot: string,
+  expired = false,
 ) {
   const store = CompanionStore.open(":memory:");
   const dimension = client.survey.context().dimension;
@@ -470,7 +471,7 @@ export async function woundedPickupTrial(
           {
             dimension,
             site: { ...home, x: 10 },
-            at: Date.now() - 30000,
+            at: Date.now() - (expired ? 345000 : 30000),
             failed: false,
             carried: ["iron_sword", "bread"],
           },
@@ -486,10 +487,17 @@ export async function woundedPickupTrial(
       !sword ||
       !bread ||
       view.self.health !== 4 ||
-      !room.contestedPickup(view, sword.position) ||
+      room.atLoss(sword.position, dimension) === expired ||
       room.contestedPickup(view, bread.position)
     )
       throw new SmokeError("WORLD_FIXTURE_FAILED");
+    const deferred = room.contestedPickup(
+      view,
+      sword.position,
+      sword.droppedItem?.name,
+    );
+    checkpoint("pickup-notice-" + String(deferred));
+    if (!deferred) throw new SmokeError("SERVER_READBACK_MISMATCH");
     const step = room.provision(view, () => false);
     if (step?.op?.kind !== "collect_item" || step.op.entityId !== bread.id)
       throw new SmokeError("SERVER_READBACK_MISMATCH");
