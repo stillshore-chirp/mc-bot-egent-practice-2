@@ -447,6 +447,188 @@ export async function ceilingRepair(
   return passed;
 }
 
+// The flooded return leg runs west. Only water recovery controls the
+// escape. The work check starts after the server confirms a dry landing.
+export async function galleryAirTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+  lower = false,
+) {
+  const level = lower ? 210 : 208;
+  const threshold = lower ? 14 : 5;
+  const vital = async (field: "Air" | "Health") => {
+    await r.command(
+      `execute store result score #vital fixture run data get entity ${bot} ${field}`,
+    );
+    return readScore(r, "#vital", "fixture");
+  };
+  let lost = false;
+  const unharmed = () => !lost;
+  let dispatched: string | undefined;
+  const off = body.onEvent((event) => {
+    if (
+      event.type === "bot_death" ||
+      event.type === "bot_damaged" ||
+      event.type === "disconnected"
+    )
+      lost = true;
+    if (
+      event.type === "operation_dispatched" &&
+      event.operation === "move_to"
+    ) {
+      dispatched = event.operationId;
+      body.setWaterRecoveryEnabled?.(true);
+    }
+  });
+  try {
+    for (const cmd of [
+      "difficulty peaceful",
+      "fill -7 207 -16 7 213 -14 stone",
+      ...(lower
+        ? ["fill -5 210 -15 1 211 -15 water", "fill 1 208 -15 3 209 -15 water"]
+        : ["fill -5 208 -15 3 209 -15 water"]),
+      `setblock -5 ${level} -16 crafting_table`,
+      `setblock -5 ${level} -14 chest`,
+      `fill ${lower ? 3 : 2} 210 -15 5 212 -15 air`,
+      "setblock 6 211 -15 iron_ore",
+      "clear " + bot,
+      "item replace entity " + bot + " weapon.mainhand with stone_pickaxe",
+      `tp ${bot} 0.5 ${level} -14.5 90 0`,
+    ])
+      await r.command(cmd);
+    await delay(lower ? 3000 : 9000);
+    // Wait for real submersion. Enable recovery at dispatch so even an
+    // earlier emergency threshold cannot turn this into admission refusal.
+    let start = await body.observe();
+    for (let i = 0; i < 80 && (start.self.oxygen ?? 21) > threshold; i++) {
+      await delay(80);
+      start = await body.observe();
+    }
+    const air = await vital("Air");
+    checkpoint("gallery-air-start-" + String(air));
+    if (
+      !body.setWaterRecoveryEnabled ||
+      !start.self.inWater ||
+      start.self.oxygen !== threshold ||
+      air <= 0 ||
+      air > threshold * 15 ||
+      (await vital("Health")) !== 20 ||
+      key(cell(await readServerPosition(r, bot))) !== `0,${level},-15` ||
+      client.survey.block({ x: 0, y: level, z: -15 }) !== "water" ||
+      client.survey.block({ x: 0, y: level + 1, z: -15 }) !== "water" ||
+      client.survey.block({ x: 0, y: level + 2, z: -15 }) !== "stone"
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    const walk = await body.execute({
+      kind: "move_to",
+      position: { x: -4.5, y: level, z: -14.5 },
+      range: 0.5,
+    });
+    checkpoint("gallery-air-return-" + walk.status);
+    if (
+      dispatched !== walk.operationId ||
+      walk.status !== "interrupted" ||
+      !walk.sameLife ||
+      !body.recoveringBreath?.()
+    )
+      return false;
+    for (let i = 0; i < 120; i++) {
+      await delay(100);
+      const view = await body.observe();
+      if (i % 10 === 0) {
+        const p = await readServerPosition(r, bot);
+        checkpoint(
+          `gallery-air-swim-${Math.round(p.x * 10)}-${Math.round(p.y * 10)}-${String(view.self.oxygen)}`,
+        );
+      }
+      if (!unharmed() || view.self.health !== 20 || view.self.oxygen === 0) {
+        checkpoint("gallery-air-unrecovered-" + String(view.self.oxygen));
+        return false;
+      }
+      if (
+        view.self.inWater ||
+        view.self.oxygen !== 20 ||
+        body.recoveringBreath() ||
+        !client.survey.onGround()
+      )
+        continue;
+      const p = await readServerPosition(r, bot);
+      const restored = await vital("Air");
+      if (restored < 300) continue;
+      checkpoint(`gallery-air-bank-${Math.floor(p.x)}-${restored}`);
+      if (
+        p.x < 4 ||
+        Math.abs(p.y - 210) > 0.01 ||
+        restored !== 300 ||
+        (await vital("Health")) !== 20
+      )
+        return false;
+      // Aim at the ore only after breathing, position and footing are proven.
+      const look = await body.execute({
+        kind: "look",
+        target: { x: 6.5, y: 211.5, z: -14.5 },
+      });
+      if (look.status !== "successful") return false;
+      const cut = await body.execute({
+        kind: "dig",
+        position: { x: 6, y: 211, z: -15 },
+      });
+      checkpoint("gallery-air-mining-" + cut.status);
+      await r.command(
+        `execute store success score #gallery_air fixture run execute if block 6 211 -15 air if block 0 ${level + 2} -15 stone if block 1 ${level + 2} -15 stone if block 4 209 -15 stone if items entity ${bot} weapon.mainhand stone_pickaxe[damage=1]`,
+      );
+      if (
+        !unharmed() ||
+        cut.status !== "successful" ||
+        !cut.sameLife ||
+        (await readScore(r, "#gallery_air", "fixture")) !== 1 ||
+        (await vital("Health")) !== 20
+      )
+        return false;
+      if (lower) return true;
+      // Cross a one-deep channel on a normal pickup without disabling recovery.
+      await r.command("fill 0 209 -15 3 209 -15 stone");
+      await r.command("fill 0 210 -15 3 210 -15 water");
+      await r.command("fill 0 211 -15 3 212 -15 air");
+      await r.command(
+        'summon item 0.5 210 -14.5 {Item:{id:"minecraft:iron_ingot",count:1},Motion:[0.0d,0.0d,0.0d]}',
+      );
+      await delay(400);
+      const drop = (
+        await body.observe()
+      ).perception.nearbyDroppedItems?.entities.find(
+        (d) => d.droppedItem?.name === "iron_ingot",
+      );
+      if (!drop) throw new SmokeError("WORLD_FIXTURE_FAILED");
+      const pickup = await body.execute({
+        kind: "collect_item",
+        entityId: drop.id,
+      });
+      const end = await readServerPosition(r, bot);
+      checkpoint(`gallery-air-wade-${pickup.status}-${Math.floor(end.x)}`);
+      return (
+        unharmed() &&
+        pickup.status === "successful" &&
+        !!pickup.sameLife &&
+        end.x < 2 &&
+        !body.recoveringBreath() &&
+        (await readInventoryCount(r, bot, "iron_ingot", "#held", "fixture")) ===
+          1 &&
+        (await vital("Health")) === 20
+      );
+    }
+    return false;
+  } finally {
+    off();
+    body.setWaterRecoveryEnabled?.(false);
+    await r.command("tp " + bot + " 0.5 70 0.5");
+    await r.command("clear " + bot);
+    await r.command("fill -7 207 -16 7 213 -14 air");
+  }
+}
+
 export async function submergedRepair(
   client: MineflayerClient,
   body: PlayerBody,

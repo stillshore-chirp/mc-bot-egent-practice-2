@@ -6426,8 +6426,8 @@ describe("water recovery inputs", () => {
       onGround: false,
       yaw: 0,
     });
-    const cell = (x: number, y: number, name: string) =>
-      blocks.set(`${x},${y},0`, makeBlock(name, 1, new Vec3(x, y, 0)));
+    const cell = (x: number, y: number, name: string, z = 0) =>
+      blocks.set(`${x},${y},${z}`, makeBlock(name, 1, new Vec3(x, y, z)));
     cell(0, 64, "water");
     cell(1, 64, "water");
     cell(2, 64, "grass_block");
@@ -6444,6 +6444,102 @@ describe("water recovery inputs", () => {
     }
     return { bot, body, cell, tick, controls };
   }
+
+  function floodedTunnel() {
+    const swim = swimming();
+    const { cell } = swim;
+    // The fake world defaults to air. Enclose every side before carving.
+    for (let x = -1; x <= 3; x++)
+      for (let y = 62; y <= 67; y++)
+        for (let z = -1; z <= 1; z++) cell(x, y, "stone", z);
+    for (const x of [0, 1, 2]) cell(x, 64, "water");
+    for (const x of [0, 1]) cell(x, 65, "water");
+    cell(2, 65, "air");
+    return swim;
+  }
+
+  it("swims sideways under a stone ceiling at 14 oxygen and releases on disable", async () => {
+    const { body, controls, tick } = floodedTunnel();
+    body.setWaterRecoveryEnabled(true);
+    tick(15);
+    expect(body.recoveringBreath()).toBe(false);
+    expect(controls.get("right")).not.toBe(true);
+    tick(14);
+    expect(body.recoveringBreath()).toBe(true);
+    expect(controls.get("right")).toBe(true);
+    body.setWaterRecoveryEnabled(false);
+    tick(5);
+    expect(body.recoveringBreath()).toBe(false);
+    expect([...controls.values()].some(Boolean)).toBe(false);
+    await body.stop();
+  });
+
+  it.each(["wall", "unloaded", "magma", "shallow"] as const)(
+    "does not steer through a flooded tunnel with %s",
+    async (mode) => {
+      const { bot, body, controls, tick, cell } = floodedTunnel();
+      if (mode === "wall") cell(1, 65, "stone");
+      if (mode === "magma") cell(1, 63, "magma_block");
+      if (mode === "unloaded") {
+        const read = bot.blockAt.bind(bot);
+        bot.blockAt = (p) => (p.x === 1 ? null : read(p));
+      }
+      if (mode === "shallow") cell(0, 65, "air");
+      body.setWaterRecoveryEnabled(true);
+      for (const oxygen of mode === "shallow" ? [14] : [14, 5]) {
+        tick(oxygen);
+        for (const key of ["forward", "back", "left", "right"])
+          expect(controls.get(key)).not.toBe(true);
+      }
+      if (mode === "shallow") expect(body.recoveringBreath()).toBe(false);
+      await body.stop();
+    },
+  );
+
+  it("follows a bend under a low lip without pressing into its wall", async () => {
+    const { bot, body, controls, tick, cell } = floodedTunnel();
+    cell(1, 64, "stone");
+    for (let y = 62; y <= 65; y++) cell(0, y, "water", -1);
+    cell(1, 62, "water", -1);
+    cell(1, 63, "air", -1);
+    const block = bot.blockAt(new Vec3(0, 65, 0));
+    if (!block) throw new Error("missing tunnel head");
+    Object.assign(block, {
+      name: "glow_lichen",
+      isWaterlogged: true,
+      shapes: [],
+    });
+    body.setWaterRecoveryEnabled(true);
+    tick(14);
+    expect(controls.get("forward")).toBe(true);
+    bot.entity.position.z = -0.5;
+    for (const y of [64, 63, 62.7, 62]) {
+      bot.entity.position.y = y;
+      for (let i = 0; i < 5; i++) tick(11);
+      expect(controls.get("jump")).toBe(false);
+      expect(controls.get("right")).toBe(y === 62);
+    }
+    await body.stop();
+  });
+
+  it("releases jump to descend one block toward a lower air pocket", async () => {
+    const { bot, body, controls, tick, cell } = floodedTunnel();
+    cell(0, 63, "water");
+    cell(1, 63, "water");
+    cell(1, 64, "air");
+    cell(1, 65, "stone");
+    cell(2, 64, "stone");
+    cell(2, 65, "stone");
+    body.setWaterRecoveryEnabled(true);
+    tick(14);
+    expect(body.recoveringBreath()).toBe(true);
+    expect(controls.get("jump")).toBe(false);
+    bot.entity.position.y = 63;
+    for (let i = 0; i < 5; i++) tick(13);
+    expect(controls.get("right")).toBe(true);
+    expect(controls.get("jump")).toBe(false);
+    await body.stop();
+  });
 
   it("interrupts a moving input without crediting it for the recovery", async () => {
     const { bot, body, controls, tick } = swimming();
