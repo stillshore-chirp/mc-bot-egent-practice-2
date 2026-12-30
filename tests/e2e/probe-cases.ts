@@ -41,6 +41,7 @@ export const cases = [
   "surface-furnace",
   "return-batch",
   "iron-arrival",
+  "ore-approach",
   "ore-screen",
   "ore-corner",
   "reserve-face",

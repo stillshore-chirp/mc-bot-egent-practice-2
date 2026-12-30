@@ -799,6 +799,99 @@ it.each([
 );
 
 it.each([
+  "absent",
+  "remote",
+  "other dimension",
+  "local",
+  "protected",
+  "wrong tool",
+])(
+  "only gives a local repair priority over a visible diamond approach (%s)",
+  (mode) => {
+    const { store, world, agent, blocks } = setup();
+    const ore = { ...origin, x: 6 };
+    const position = {
+      ...origin,
+      z: mode === "local" || mode === "other dimension" ? 3 : 30,
+    };
+    const pick = mode === "wrong tool" ? "stone_pickaxe" : "iron_pickaxe";
+    const stock = { [pick]: 1, bread: 4, torch: 16, iron_sword: 1 };
+    blocks.set(key(ore), "diamond_ore");
+    blocks.set(key({ ...position, y: 69 }), "stone");
+    store.writeRoom(
+      roomSchema.parse({
+        landmarks: { home: origin },
+        repairs:
+          mode === "absent"
+            ? []
+            : [
+                {
+                  position,
+                  item: "stone",
+                  dimension:
+                    mode === "other dimension" ? "the_nether" : "overworld",
+                  at: Date.now() - 15000,
+                  evidence: "design",
+                },
+              ],
+        zones:
+          mode === "protected"
+            ? [
+                {
+                  id: 1,
+                  dimension: "overworld",
+                  kind: "protect",
+                  a: ore,
+                  b: ore,
+                },
+              ]
+            : [],
+      }),
+    );
+    const room = new ControlRoom(
+      store,
+      { ...world, context: () => ({ ...world.context(), stock }) },
+      agent,
+    );
+    const step = room.provision(
+      {
+        ...view,
+        self: {
+          ...view.self,
+          inventory: [{ name: pick, slot: 12, durability: 10 }],
+          equipment: { hand: { name: pick, durability: 10 } },
+        },
+        perception: {
+          ...view.perception,
+          blocks: [
+            {
+              name: "diamond_ore",
+              position: { ...ore, dimension: "overworld" },
+              distance: 6,
+            },
+          ],
+        },
+      } as unknown as PlayerBodyObservation,
+      () => false,
+    );
+    if (mode === "local" || mode === "protected" || mode === "wrong tool") {
+      expect(step?.oreSight).toBeUndefined();
+      if (mode === "local") expect(room.decisions[0]?.orePass).toBe("repair");
+      else
+        expect(room.decisions[0]?.ores.diamond_ore).toMatchObject(
+          mode === "protected" ? { protected: 1 } : { tool: 1 },
+        );
+      return;
+    }
+    expect(step).toMatchObject({
+      oreSight: "camera",
+      expectedBlock: "diamond_ore",
+      op: { kind: "move_to", position: { x: 6.5, y: 70, z: 0.5 } },
+    });
+  },
+);
+
+it.each([
   "occluded",
   "hot floor",
   "visible",
