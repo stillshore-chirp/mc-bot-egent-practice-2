@@ -5157,6 +5157,86 @@ describe("player body", () => {
     expect(killed.observedEffect).toEqual({ type: "entity_died", entityId: 2 });
   });
 
+  function swordNearGuard(weapon = "stone_sword", gap = 1.2) {
+    const fake = makeFakeBot();
+    const target = addFakeZombieEntity(fake);
+    registerFakeZombie(fake);
+    const golem = addFakeZombieEntity(fake, 3);
+    Object.assign(golem, {
+      name: "iron_golem",
+      position: target.position.offset(gap, 0, 0),
+    });
+    setInventorySlotItem(fake, 36, weapon, 1);
+    Object.assign(fake.bot, {
+      heldItem: fake.bot.inventory.slots[36],
+      getControlState: () => false,
+    });
+    fake.bot.entity.onGround = true;
+    return { fake, target };
+  }
+
+  it.each(["stop", "replaced", "blocked"])(
+    "cancels an unsafe swing during lift: %s",
+    async (reason) => {
+      const { fake, target } = swordNearGuard();
+      const controller = new AbortController();
+      const events = fake.bot as unknown as EventEmitter;
+      const action = new MineflayerPlayerBody(() => fake.bot).execute(
+        { kind: "attack", entityId: target.id },
+        controller.signal,
+      );
+      await vi.waitFor(() =>
+        expect(fake.bot.setControlState).toHaveBeenCalledWith("jump", true),
+      );
+      if (reason === "stop") controller.abort();
+      if (reason === "replaced") {
+        fake.bot.entity.onGround = false;
+        addFakeZombieEntity(fake, target.id);
+      }
+      events.emit("physicsTick");
+      const result = await action;
+      expect(result.status).not.toBe("successful");
+      expect(fake.bot.attack).not.toHaveBeenCalled();
+      expect(fake.bot.setControlState).toHaveBeenCalledWith("jump", false);
+    },
+  );
+
+  it.each([
+    ["stone_sword", 1.2, true],
+    ["stone_sword", 4, false],
+    ["stone_axe", 1.2, false],
+  ] as const)(
+    "keeps the melee target with %s and a golem %s blocks to the side",
+    async (weapon, gap, lift) => {
+      const { fake, target } = swordNearGuard(weapon, gap);
+      const events = fake.bot as unknown as EventEmitter;
+      vi.mocked(fake.bot.setControlState).mockImplementation(
+        (control, value) => {
+          if (control === "jump" && value) {
+            fake.bot.entity.onGround = false;
+            setTimeout(() => events.emit("physicsTick"), 0);
+          }
+        },
+      );
+      const hits: boolean[] = [];
+      vi.mocked(fake.bot.attack).mockImplementation((e) => {
+        hits.push(fake.bot.entity.onGround);
+        events.emit("entityHurt", e, fake.bot.entity);
+      });
+      const result = await new MineflayerPlayerBody(() => fake.bot).execute({
+        kind: "attack",
+        entityId: target.id,
+      });
+      expect(result.status).toBe("successful");
+      expect(hits).toEqual([!lift]);
+      expect(fake.bot.attack).toHaveBeenCalledWith(target);
+      if (lift)
+        expect(fake.bot.setControlState).toHaveBeenCalledWith("jump", false);
+      else
+        expect(fake.bot.setControlState).not.toHaveBeenCalledWith("jump", true);
+    },
+  );
+
   it("forces a body aim and waits for physicsTick before a normal attack", async () => {
     const fake = makeFakeBot();
     const target = addFakeZombieEntity(fake);

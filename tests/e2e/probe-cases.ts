@@ -192,6 +192,7 @@ export const cases = [
   "wounded-return",
   "distant-return",
   "blast-alley",
+  "golem-sweep",
   "blast-crossing",
   "blast-pocket",
   "blast-bend",

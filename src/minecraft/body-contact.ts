@@ -34,6 +34,25 @@ import {
 
 const attackRange = 3.2;
 
+// A grounded sword hit can also hurt an adjacent golem, even though
+// the target passed the individual conservation check. Include the width
+// of both bodies and a small allowance for movement on the aiming tick.
+function golemInSweep(bot: Bot, target: Entity) {
+  if (!bot.heldItem?.name.endsWith("_sword")) return false;
+  const p = target.position;
+  return Object.values(bot.entities).some(
+    (other) =>
+      other !== target &&
+      other.name === "iron_golem" &&
+      other.health !== 0 &&
+      Math.abs(other.position.x - p.x) <= 2.25 &&
+      Math.abs(other.position.z - p.z) <= 2.25 &&
+      other.position.y < p.y + target.height + 0.25 &&
+      other.position.y + other.height + 0.25 > p.y &&
+      other.position.distanceTo(bot.entity.position) <= 4,
+  );
+}
+
 function protectLineOfFire(bot: Bot) {
   const first = (bot as Partial<Bot>).entityAtCursor?.(48);
   if (first && animalInfo(bot, first))
@@ -363,6 +382,25 @@ export async function dispatchContact(
       );
       const attemptLifeGeneration = hooks.lifeGeneration();
       const attemptBotEntity = bot.entity;
+      if (
+        bot.entity.onGround &&
+        golemInSweep(bot, entity) &&
+        !bot.getControlState("jump")
+      ) {
+        throwIfAborted(signal);
+        bot.setControlState("jump", true);
+        try {
+          await waitForPhysicsTick(bot, signal);
+        } finally {
+          bot.setControlState("jump", false);
+        }
+        if (
+          !hooks.isCurrentAction(bot, signal, active) ||
+          hooks.lifeGeneration() !== attemptLifeGeneration ||
+          bot.entities[entity.id] !== entity
+        )
+          throw abortError(signal);
+      }
       await waitForAction(bot.lookAt(entityBodyAimPoint(entity), true), signal);
       await waitForPhysicsTick(bot, signal);
       throwIfAborted(signal);
@@ -396,6 +434,8 @@ export async function dispatchContact(
           if (reason) throw new Error("動物の保全 ・ " + reason);
         },
       );
+      if (bot.entity.onGround && golemInSweep(bot, target))
+        throw new Error("Golem inside sword sweep");
       bot.attack(target);
       await waitTicks(6, signal);
       return;
