@@ -1,6 +1,10 @@
 import { visibleWorkBlockCenter } from "../../src/minecraft/player-body-observation.js";
 import { pickupEdge } from "../../src/minecraft/player-body.js";
-import { quarryStands } from "../../src/control/quarry.js";
+import {
+  quarryStands,
+  quarryCorners,
+  recessedStone,
+} from "../../src/control/quarry.js";
 import pathfinder from "mineflayer-pathfinder";
 import { Vec3 } from "vec3";
 import { expect, it, vi } from "vitest";
@@ -237,6 +241,47 @@ it("rechecks a capped stone face from a dry stand instead of hugging the overhan
   expect(stands[0]).toEqual({ x: 10, y: 64, z: 8 });
   bot.entity.position = new Vec3(10.5, 64, 8.5);
   expect(survey.exposedStone()).toContainEqual({ x: 8, y: 64, z: 8 });
+});
+
+it("turns around a recessed seam before selecting the next visible stone", () => {
+  const bot = loadedWorld();
+  const set = (x: number, y: number, z: number, name: string) => {
+    const id = bot.registry.blocksByName[name]?.defaultState;
+    if (id === undefined) throw Error();
+    bot.world.setBlockStateId(new Vec3(x, y, z), id);
+  };
+  for (let x = 5; x <= 8; x++) {
+    for (let z = 9; z <= 10; z++) {
+      set(x, 63, z, "stone");
+      set(x, 65, z, "grass_block");
+    }
+  }
+  for (let x = 6; x <= 7; x++)
+    for (let z = 10; z <= 11; z++) {
+      set(x, 63, z, "stone");
+      set(x, 64, z, "stone");
+      set(x, 65, z, "grass_block");
+    }
+  const survey = new Survey(() => bot, "test");
+  const from = new Vec3(6.5, 64, 1.5);
+  bot.entity.position = from;
+  const front = { x: 6, y: 64, z: 10 };
+  const side = { x: 6, y: 64, z: 11 };
+  expect(survey.exposedStone()).toContainEqual(front);
+  expect(survey.exposedStone()).not.toContainEqual(side);
+  expect(recessedStone(survey, front)).toBe(true);
+  expect(quarryStands(survey, from, front, () => false)).toEqual([]);
+  const corners = () => quarryCorners(survey, front, from, (p) => p.x > 8);
+  expect(corners()).toEqual([{ x: 3, y: 64, z: 11 }]);
+  set(3, 63, 11, "water");
+  expect(corners()).toEqual([]);
+  set(3, 63, 11, "grass_block");
+  set(3, 65, 11, "dirt");
+  expect(corners()).toEqual([]);
+  set(3, 65, 11, "air");
+  bot.entity.position = new Vec3(3.5, 64, 11.5);
+  expect(survey.exposedStone()).toContainEqual(side);
+  expect(recessedStone(survey, side)).toBe(false);
 });
 
 it.each([

@@ -140,7 +140,7 @@ import {
   reopenApproach,
   workRetry,
 } from "./provision-policy.js";
-import { quarryStands } from "./quarry.js";
+import { quarryStands, recessedStone } from "./quarry.js";
 import {
   Garden,
   canCultivate,
@@ -3925,7 +3925,9 @@ export class Provisioner {
     const naturalStone = () =>
       (outcrop ??= w.exposedStone?.() ?? []).find(
         (p) =>
-          !restricted(p) && eligible(dig(p, "stone", "露出した自然石を採取")),
+          !restricted(p) &&
+          !recessedStone(w, p) &&
+          eligible(dig(p, "stone", "露出した自然石を採取")),
       );
     const recipesFor = (tree: ReturnType<typeof treeSearch>) =>
       recipeSearch(context, {
@@ -4006,6 +4008,8 @@ export class Provisioner {
     const useful = drop(usefulItems, true);
     if (eligible(useful)) return choose(useful);
     const prepareRepair = repairSearch(context, {
+      memory: this.memory,
+      faces: () => (outcrop ??= w.exposedStone?.() ?? []),
       upkeep,
       free,
       atShore,

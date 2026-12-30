@@ -1185,6 +1185,80 @@ it.each([
   },
 );
 
+it.each([
+  "empty",
+  "enough",
+  "denied",
+  "locked",
+  "disconnected",
+  "unseen",
+] as const)(
+  "only scouts a reachable quarry corner once when still short (%s)",
+  (mode) => {
+    vi.useFakeTimers();
+    const { c, stock, state, put, w } = fixture();
+    const face = offset(origin, 0, 0, 10);
+    const corner = offset(origin, 3, 0, 11);
+    for (let z = 0; z <= 11; z++)
+      for (let x = 0; x <= 3; x++) {
+        if (mode !== "disconnected" || z !== 6)
+          put(offset(origin, x, -1, z), "grass_block");
+      }
+    put(face, "stone");
+    put(offset(face), "grass_block");
+    for (const [x, z] of [
+      [-1, 0],
+      [1, 0],
+      [0, 1],
+    ] as const)
+      put(offset(face, x, 0, z), "stone");
+    for (let x = -1; x <= 1; x++) put(offset(face, x, 1, -1), "grass_block");
+    if (mode === "denied")
+      state.zones.push({
+        id: 1,
+        kind: "deny",
+        dimension: c.dimension,
+        a: corner,
+        b: corner,
+      });
+    if (mode === "locked") state.locks.push("dig");
+    const gap = offset(origin, 0, 0, -3);
+    put(offset(gap, 0, -1), "grass_block");
+    state.repairs.push({
+      item: "cobblestone_wall",
+      position: gap,
+      evidence: "blast",
+      dimension: c.dimension,
+      at: Date.now() - 20000,
+    });
+    Object.assign(stock, {
+      iron_pickaxe: 1,
+      iron_sword: 1,
+      bread: 8,
+      torch: 32,
+      stick: 4,
+      cobblestone: mode === "enough" ? 6 : 5,
+    });
+    const planner = new Provisioner();
+    const storage = new Stores();
+    const world = {
+      ...w,
+      exposedStone: () => (mode === "unseen" ? [] : [face]),
+    };
+    const next = (stage: "preview" | "selection" = "selection") =>
+      planner.next(state, world, c, view, storage, () => false, stage);
+    const scout = {
+      op: { kind: "move_to", position: { x: 3.5, y: 64, z: 11.5 } },
+    };
+    if (mode === "empty") {
+      expect(next("preview")).toMatchObject(scout);
+      expect(next()).toMatchObject(scout);
+      vi.advanceTimersByTime(3000);
+    }
+    expect(next()?.op ?? {}).not.toMatchObject(scout.op);
+  },
+);
+
 it("returns to a base workbench after quarrying instead of leaving for another tree", () => {
   const { state, stock, c, put, store, w } = fixture();
   const bench = offset(origin, 0, 0, 3);

@@ -2,6 +2,7 @@ import { key, type Point } from "../minecraft/survey.js";
 import { cell } from "./gallery.js";
 import { offset, reservedSite } from "./homestead.js";
 import { furnaceInputs, move, offLimits, type Context } from "./planning.js";
+import { quarryCorners, recessedStone } from "./quarry.js";
 import { surfaceRoutes } from "./prospect.js";
 import type { Action } from "./provision-action.js";
 import type {
@@ -485,7 +486,12 @@ export function pavingSupply(
   if (!pick) return;
   const visible = w.exposedStone?.() ?? [];
   for (const p of visible) {
-    if (!local(p) || protectedWall(s, c.dimension, p) || w.block(p) !== "stone")
+    if (
+      !local(p) ||
+      protectedWall(s, c.dimension, p) ||
+      w.block(p) !== "stone" ||
+      recessedStone(w, p)
+    )
       continue;
     const step = dig(p, "stone", "露出した自然石を採取");
     if (!eligible(step)) continue;
@@ -564,9 +570,70 @@ function shortOfMasonry(
   return firing > 0 && total("cobblestone") < firing + 6 * Math.ceil(wall / 6);
 }
 
+function inspectQuarry(
+  context: SupplyContext,
+  memory: SupplyMemory,
+  faces: readonly Point[],
+  free: Context["stock"],
+  eligible: Eligible,
+) {
+  const { s, w, c, now, commit, restricted, risk } = context;
+  if (
+    context.threatened ||
+    context.indoors ||
+    s.deferredBatch ||
+    s.firing ||
+    s.locks.some((op) =>
+      ["dig", "craft", "open_window", "move_to"].includes(op),
+    ) ||
+    ![...tool("pickaxe"), "stone_pickaxe", "wooden_pickaxe"].some(
+      (name) => free[name],
+    )
+  )
+    return;
+  const blocked = (p: Point) =>
+    restricted(p) || risk(p) || protectedWall(s, c.dimension, p);
+  const previews = faces
+    .filter((p) => !blocked(p) && w.block(p) === "stone" && recessedStone(w, p))
+    .flatMap((p) => quarryCorners(w, p, c.position, blocked))
+    .sort((a, b) => range(a, c.position) - range(b, c.position));
+  if (!previews.length) return;
+  const route = surfaceRoutes(
+    w,
+    c.position,
+    (q) => restricted(q) || risk(q),
+    40,
+  );
+  for (const p of previews) {
+    if (
+      range(p, c.position) < 1.5 ||
+      memory.quarryScouts.some(
+        (q) =>
+          q.until > now &&
+          q.dimension === c.dimension &&
+          range(p, q.position) < 4,
+      )
+    )
+      continue;
+    const step = move(p, "採石場の側面で露出を再確認", 0.55);
+    if (!eligible(step) || !route(p)) continue;
+    if (commit) {
+      memory.quarryScouts = memory.quarryScouts.filter((q) => q.until > now);
+      memory.quarryScouts.push({
+        position: p,
+        dimension: c.dimension,
+        until: now + 120000,
+      });
+    }
+    return step;
+  }
+}
+
 export function repairSearch(
   context: SupplyContext,
   {
+    memory,
+    faces,
     upkeep,
     free,
     atShore,
@@ -577,6 +644,8 @@ export function repairSearch(
     bank,
     unavailable,
   }: {
+    memory: SupplyMemory;
+    faces: () => Point[];
     upkeep: boolean;
     free: Context["stock"];
     atShore: boolean;
@@ -668,6 +737,22 @@ export function repairSearch(
               return choose(cut, "拠点の修繕", "舗装と塀の丸石をまとめて確保");
           }
           return choose(found, "拠点の修繕", "資材を用意");
+        }
+        if (
+          ((r.item === "cobblestone_wall" && total("cobblestone") < 6) ||
+            (r.item === "stone_bricks" &&
+              total("stone") + total("cobblestone") < 4)) &&
+          !total(r.item)
+        ) {
+          const inspect = inspectQuarry(
+            context,
+            memory,
+            faces(),
+            free,
+            workEligible,
+          );
+          if (inspect)
+            return choose(inspect, "拠点の修繕", "採石場の側面を調査");
         }
         if (r.item !== "dirt" || !base || s.locks.includes("dig")) continue;
         const step = bank(40);
