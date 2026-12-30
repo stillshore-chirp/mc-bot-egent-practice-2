@@ -2003,3 +2003,73 @@ it.each([true, false])(
     }
   },
 );
+
+it.each(["burn", "attacker", "stop", "blocked"])(
+  "keeps a guarded lava exit through repeated burn ticks but yields to a new threat or stop (%s)",
+  async (mode) => {
+    vi.useFakeTimers();
+    const { store } = freshStore();
+    let hot = false,
+      blocked = false;
+    const body = Object.assign(new FakeBody(store), {
+      worksite: () => ({
+        cell: ({ x, y, z }: { x: number; y: number; z: number }) =>
+          y < 64 || y > 65 || z !== 0 || x < 0 || x > 6 || (blocked && x === 3)
+            ? "stone"
+            : hot && x === 0 && y === 64
+              ? "lava"
+              : "air",
+        targets: () => [],
+      }),
+    });
+    const runtime = createRuntime(
+      store,
+      body,
+      new FakeAgent([emptyDecision()]),
+    );
+    await runtime.start();
+    try {
+      await vi.advanceTimersByTimeAsync(10);
+      hot = true;
+      const v = makeObservation({ health: 18 });
+      body.observation = { ...v, self: { ...v.self, inLava: true } };
+      let active: AbortSignal | undefined;
+      body.executeHandler = async (op, signal) => {
+        if (active)
+          return body.result(op, "other", "successful", body.observation);
+        active = signal;
+        return await new Promise<PlayerOperationResult>((resolve) => {
+          signal?.addEventListener(
+            "abort",
+            () => resolve(body.result(op, "interrupted", "interrupted", null)),
+            { once: true },
+          );
+        });
+      };
+      const hit = (mob = false) =>
+        body.emit({
+          type: "bot_damaged",
+          at: new Date().toISOString(),
+          source: mob
+            ? { kind: "mob", name: "zombie", category: "Hostile mobs" }
+            : null,
+          confidence: mob ? "observed" : "unknown",
+        });
+      hit();
+      await vi.advanceTimersByTimeAsync(2100);
+      expect(body.executed[0]).toMatchObject({
+        kind: "move_to",
+        position: { x: 6.5 },
+      });
+      expect(active?.aborted).toBe(false);
+      blocked = mode === "blocked";
+      if (mode === "stop") await runtime.stop("Builder");
+      else hit(mode === "attacker");
+      await vi.advanceTimersByTimeAsync(90);
+      expect(active?.aborted).toBe(mode !== "burn");
+      if (mode === "burn") expect(body.executed).toHaveLength(1);
+    } finally {
+      await runtime.shutdown();
+    }
+  },
+);

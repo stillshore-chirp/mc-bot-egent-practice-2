@@ -373,6 +373,7 @@ export class CompanionRuntime {
   #escapingSince = 0;
 
   #lavaBurnUntil = 0;
+  #lavaSwimGuard: (() => boolean) | undefined;
   #sealAfter = 0;
   #coverAfter = 0;
   #freshDigUntil = 0;
@@ -2349,6 +2350,7 @@ export class CompanionRuntime {
       creeper && this.#body.trackContact?.(creeper.id, blastPursuitRadius);
     const nearby = throwing && this.#body.trackContact?.(throwing.id, 16);
     this.#escapingSince = now;
+    this.#lavaSwimGuard = lava?.guard;
     if (
       freshLife &&
       now - this.#escape.respawnAt < 4000 &&
@@ -2415,6 +2417,7 @@ export class CompanionRuntime {
       }
     } finally {
       this.#spawnMove = undefined;
+      this.#lavaSwimGuard = undefined;
       this.#escapingSince = 0;
     }
     return true;
@@ -5551,6 +5554,7 @@ export class CompanionRuntime {
       (!this.#room || this.#room.mode === "auto")
     ) {
       this.#lavaBurnUntil = 0;
+      this.#lavaSwimGuard = undefined;
       this.#sealAfter = 0;
       this.#coverAfter = 0;
       this.#freshDigUntil = 0;
@@ -5576,6 +5580,10 @@ export class CompanionRuntime {
           : undefined;
       if (
         (this.#escapingSince > 0 && now - this.#escapingSince < 1800) ||
+        // Burn ticks outlast the ordinary knockback grace. The short swim
+        // rechecks every cell on each physics tick. Cancelling it here
+        // marks the only dry exit as failed during a live crossing.
+        (exit && event.source === null && this.#lavaSwimGuard?.()) ||
         this.#waterRecoveryActive ||
         this.#activeBody?.operation.kind === "attack" ||
         (this.#damageReflexPending && !exit) ||
