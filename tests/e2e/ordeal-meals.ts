@@ -769,7 +769,7 @@ export async function fieldMealTrial(
   bot: string,
   owner: string,
   create: Create,
-  interruption?: "hurt" | "contact" | "starving",
+  interruption?: "hurt" | "contact" | "starving" | "detour",
 ) {
   const store = CompanionStore.open(":memory:", { ownerUsername: owner });
   const w = client.survey;
@@ -778,7 +778,8 @@ export async function fieldMealTrial(
   const home = { x: 12, y: 208, z: -16 };
   const dimension = w.context().dimension;
   const starving = interruption === "starving";
-  const contact = interruption === "contact" || starving;
+  const detour = interruption === "detour";
+  const contact = interruption === "contact" || starving || detour;
   const pantry = { x: 24, y: 208, z: -16 };
   const work = { x: 7, y: 166, z: -16 };
   const relay = {
@@ -843,6 +844,7 @@ export async function fieldMealTrial(
       "fill 1 208 -17 1 210 -15 stone",
       "setblock -5 207 -15 water",
       "setblock -5 207 -16 farmland[moisture=7]",
+      ...(detour ? ["setblock -5 207 -13 farmland[moisture=7]"] : []),
       "setblock -5 208 -16 wheat[age=6]",
       "setblock -2 208 -14 crafting_table",
       ...(starving
@@ -871,7 +873,10 @@ export async function fieldMealTrial(
     if (starving && w.context().food !== 0)
       throw new SmokeError("WORLD_FIXTURE_FAILED");
     await r.command(
-      "damage " + bot + (contact ? " 9" : " 4") + " minecraft:generic",
+      "damage " +
+        bot +
+        (detour ? " 3" : contact ? " 9" : " 4") +
+        " minecraft:generic",
     );
     await delay(600);
     const first = room.provision(await body.observe(), () => false);
@@ -1045,6 +1050,45 @@ export async function fieldMealTrial(
           );
         }
         return false;
+      }
+      if (detour) {
+        await delay(1000);
+        const after = w.context();
+        const retry = room.provision(await body.observe(), () => false);
+        const other = { ...crop, z: -13 };
+        checkpoint(
+          "detour-" +
+            String(after.health) +
+            "-" +
+            String(after.food) +
+            "-" +
+            (retry?.visitField ? "field" : "other"),
+        );
+        if (
+          dispatch.live ||
+          after.health !== 17 ||
+          after.food >= 18 ||
+          !retry?.visitField ||
+          retry.op?.kind !== "move_to" ||
+          retry.op.position.x !== other.x + 0.5 ||
+          retry.op.position.y !== other.y ||
+          retry.op.position.z !== other.z + 0.5 ||
+          room.awaitingHarvest
+        )
+          return false;
+        await executeRepairStep(room, body, dimension, retry, "field-detour");
+        const pos = await readServerPosition(r, bot);
+        checkpoint("detour-arrived");
+        return (
+          Math.hypot(
+            pos.x - other.x - 0.5,
+            pos.y - other.y,
+            pos.z - other.z - 0.5,
+          ) <= 2.5 &&
+          w.block({ ...other, y: other.y - 1 }) === "farmland" &&
+          w.context().stock.wheat === 2 &&
+          w.context().health > 0
+        );
       }
       const stoppedAt = Date.now();
       await delay(1000);

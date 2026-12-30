@@ -1265,6 +1265,8 @@ it.each([
   "reserve unsafe",
   "reserve too far",
   "early detour",
+  "healthy detour",
+  "healthy unsafe",
   "reserve expired",
   "reserve in water",
   "reserve ordinary",
@@ -1331,7 +1333,11 @@ it.each([
     supplies ||
     ["hunger", "alternative", "no route", "protected soil"].includes(mode);
   const other = { ...anchor, z: 15 };
-  if ((starving && mode !== "no route") || mode === "early detour")
+  if (
+    (starving && mode !== "no route") ||
+    mode === "early detour" ||
+    mode.startsWith("healthy")
+  )
     blocks.set(key(other), "farmland");
   let position = mode === "bread" ? { ...work, x: 7 } : work;
   let visible = false;
@@ -1342,8 +1348,8 @@ it.each([
       context: () => ({
         ...world.context(),
         position,
-        health: 11,
-        food: starving ? 0 : 8,
+        health: mode.startsWith("healthy") ? 17 : 11,
+        food: starving ? 0 : mode.startsWith("healthy") ? 14 : 8,
         stock: {
           iron_pickaxe: 1,
           stone_hoe: 1,
@@ -1355,7 +1361,9 @@ it.each([
       baseChests: () => (visible && supplies ? [pantry] : []),
       foodCrops: () => [],
       safeApproach: (p: Point) =>
-        mode !== "reserve unsafe" || key(p) !== key(pantry),
+        mode === "healthy unsafe"
+          ? false
+          : mode !== "reserve unsafe" || key(p) !== key(pantry),
     },
     agent,
   );
@@ -1403,7 +1411,7 @@ it.each([
   position = { x: 13, y: 68, z: 0 };
   clock.mockReturnValue(
     start +
-      (mode.startsWith("early")
+      (mode.startsWith("early") || mode.startsWith("healthy")
         ? 3000
         : mode === "reserve expired"
           ? 61000
@@ -1417,7 +1425,8 @@ it.each([
         take: { item: "bread" },
         op: { kind: "move_to", position: { y: 26 } },
       });
-    if (mode === "early") expect(action?.visitField).not.toBe(true);
+    if (mode === "early" || mode === "healthy unsafe")
+      expect(action?.visitField).not.toBe(true);
     if (mode === "hunger" || mode === "no route" || mode === "protected soil")
       expect(action?.op).toEqual(first.op);
     if (mode === "reserve")
@@ -1432,6 +1441,7 @@ it.each([
     if (
       mode === "alternative" ||
       mode === "early detour" ||
+      mode === "healthy detour" ||
       mode === "reserve unsafe" ||
       mode === "reserve too far"
     ) {
