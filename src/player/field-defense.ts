@@ -474,6 +474,9 @@ export function escapeRoute(
   const seen = new Map<string, number>();
   const air = (name: string | null) =>
     clear(name) ||
+    // Walking through ordinary crops needs no digging. Support, headroom
+    // and permission are still checked for every step of the escape.
+    /^(wheat|carrots|potatoes|beetroots)$/u.test(name ?? "") ||
     /^(short_grass|tall_grass|fern|wildflowers|leaf_litter|pink_petals|torch|wall_torch|snow|dandelion|poppy|[a-z_]+_torch)$/u.test(
       name ?? "",
     );

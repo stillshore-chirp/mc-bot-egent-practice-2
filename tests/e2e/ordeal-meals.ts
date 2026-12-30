@@ -2384,3 +2384,195 @@ export async function fieldViewTrial(
     store.close();
   }
 }
+
+// The player stands 1/16 below the cell, surrounded by wheat. The
+// distant relay has no food. Trigger a real blast before the first wake.
+export async function fieldBlastTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+  owner: string,
+  create: Create,
+) {
+  const store = CompanionStore.open(":memory:", { ownerUsername: owner });
+  const w = client.survey,
+    dimension = w.context().dimension;
+  const anchor = { x: 15, y: 207, z: -13 },
+    work = { x: 6, y: 176, z: -16 };
+  store.writeRoom(
+    roomSchema.parse({
+      landmarks: { home: { x: 34, y: 230, z: -13 } },
+      repairs: [
+        {
+          dimension,
+          position: { x: 34, y: 211, z: -13 },
+          item: "cobblestone",
+          evidence: "blast",
+          at: Date.now(),
+        },
+      ],
+      relay: {
+        dimension,
+        work,
+        entry: { ...work, x: 5 },
+        chest: { ...work, z: -15 },
+        crafting_table: { ...work, z: -17 },
+        placed: ["chest", "crafting_table"],
+        visits: 1,
+      },
+      garden: {
+        dimension,
+        anchor,
+        plots: [-1, 0, 1].flatMap((x) =>
+          [-1, 0, 1].map((z) => ({ ...anchor, x: 15 + x, z: -13 + z })),
+        ),
+      },
+    }),
+  );
+  const room = makeRoom(client, store);
+  const runtime = create(body, owner, store, room);
+  try {
+    for (const cmd of [
+      "time set 3000",
+      "fill 6 175 -17 7 175 -15 granite",
+      "setblock 6 176 -15 chest",
+      "setblock 6 176 -17 crafting_table",
+      "fill 4 206 -17 21 212 -9 air",
+      "fill 5 206 -16 20 207 -10 stone",
+      "fill 12 207 -15 18 207 -11 farmland[moisture=7]",
+      "fill 12 208 -15 18 208 -11 wheat[age=6]",
+      "fill 12 207 -16 18 207 -16 water",
+      "fill 12 207 -10 18 207 -10 water",
+      "setblock 6 207 -13 farmland[moisture=7]",
+      "setblock 6 208 -13 wheat[age=6]",
+      "setblock 6 208 -15 crafting_table",
+      "clear " + bot,
+      "tp " + bot + " 15.5 208 -12.5 -90 0",
+      ...["wheat 2", "wheat_seeds 4", "torch 8", "stone_pickaxe"].map(
+        (i) => "give " + bot + " " + i,
+      ),
+      "effect give " + bot + " hunger 2 220 true",
+    ])
+      await r.command(cmd);
+    await delay(2850);
+    const start = await body.observe();
+    const first = room.provision(start, () => false, "preview");
+    checkpoint(
+      "crop-check-" +
+        String(w.foodCrops().length) +
+        "-" +
+        (first?.op?.kind ?? "idle"),
+    );
+    checkpoint(
+      "crop-start-" +
+        String(start.self.position.y) +
+        "-" +
+        String(start.self.food) +
+        "-" +
+        String(room.awaitingHarvest),
+    );
+    if (
+      !room.awaitingHarvest ||
+      start.self.position.y !== 207.9375 ||
+      start.self.food !== 14
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    await expectRconSuccess(
+      r,
+      'summon creeper 17.4 208 -12.5 {NoAI:1b,PersistenceRequired:1b,Tags:["field_blast"]}',
+    );
+    await delay(350);
+    const threat = visibleThreats(await body.observe(), owner)[0];
+    if (threat?.name !== "creeper" || Math.abs(threat.distance - 1.9) > 0.1)
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    const from = new Date().toISOString();
+    await expectRconSuccess(
+      r,
+      "data merge entity @e[tag=field_blast,limit=1] {ignited:1b,NoAI:0b}",
+    );
+    await runtime.start();
+    let ripened = false,
+      last = 0;
+    for (let i = 0; i < 160; i++) {
+      await delay(200);
+      const ops = store.readOutcomeHistory({
+        from,
+        to: new Date().toISOString(),
+        limit: 80,
+      }).records;
+      for (const o of ops.slice(last)) {
+        checkpoint(
+          "crop-" +
+            o.operation.kind +
+            "-" +
+            o.status +
+            "-" +
+            String(Math.floor(o.bodyEvidence.after.position?.x ?? 0)),
+        );
+        if (!o.bodyEvidence.sameLife) return false;
+      }
+      last = ops.length;
+      if (w.context().health <= 0) return false;
+      if (!ripened && i >= 8) {
+        await r.command(
+          "execute store success score #gone fixture unless entity @e[tag=field_blast]",
+        );
+        const at = await readServerPosition(r, bot);
+        checkpoint(
+          "crop-exit-" + String(at.x) + "-" + String(w.context().health),
+        );
+        const escape = ops.find((o) => o.operation.kind === "move_to");
+        if (
+          (await readScore(r, "#gone", "fixture")) !== 1 ||
+          at.x > 11.5 ||
+          at.y < 207 ||
+          escape?.status !== "successful" ||
+          !escape.purpose?.includes("クリーパー")
+        )
+          throw new SmokeError("MOVE_NOT_CONFIRMED");
+        // Make a single meal possible only after a confirmed escape.
+        await r.command("setblock 6 208 -13 wheat[age=7]");
+        ripened = true;
+      }
+      if (
+        ripened &&
+        ops.some(
+          (o) => o.operation.kind === "consume" && o.status === "successful",
+        )
+      ) {
+        await r.command(
+          "execute store result score #fed fixture run data get entity " +
+            bot +
+            " foodLevel",
+        );
+        const fed = await readScore(r, "#fed", "fixture");
+        checkpoint("crop-fed-" + String(fed));
+        await r.command(
+          "execute store success score #sown fixture if block 6 208 -13 wheat[age=0]",
+        );
+        return (
+          fed > 14 &&
+          (await readScore(r, "#sown", "fixture")) === 1 &&
+          w.cropAge({ x: 6, y: 208, z: -13 }) === 0 &&
+          ops.some(
+            (o) =>
+              o.operation.kind === "craft" &&
+              o.operation.item === "bread" &&
+              o.status === "successful",
+          )
+        );
+      }
+    }
+    return false;
+  } finally {
+    await runtime.shutdown();
+    store.close();
+    await r.command(
+      "execute if entity @e[tag=field_blast] run kill @e[tag=field_blast]",
+    );
+    await r.command("tp " + bot + " 0.5 70 0.5");
+    await r.command("fill 4 206 -17 21 212 -9 air");
+    await delay(550);
+  }
+}

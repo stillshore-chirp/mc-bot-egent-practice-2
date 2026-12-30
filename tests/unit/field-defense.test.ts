@@ -325,6 +325,53 @@ describe("ranged sight during an action", () => {
   });
 });
 
+describe("escape across planted rows", () => {
+  const mob = enemy("creeper", 1.9);
+  const start = view([mob], 14);
+  const v = {
+    ...start,
+    self: {
+      ...start.self,
+      position: { ...start.self.position, y: 69 + 15 / 16 },
+    },
+  };
+  function row(crop: string, soil = "farmland", roof = "air"): Worksite {
+    return {
+      ...floor,
+      cell: ({ x, y, z }) => {
+        if (x !== 0 || z > 0) return y === 69 ? "water" : "air";
+        if (y === 69) return z <= -4 ? "stone" : soil;
+        if (y === 70 && z > -4) return crop;
+        return y === 71 && z === -2 ? roof : "air";
+      },
+    };
+  }
+  it.each(["wheat", "carrots", "potatoes", "beetroots"])(
+    "leaves a row of %s for solid ground",
+    (crop) => {
+      expect(
+        escapeRoute(v, row(crop), [mob.position], () => true),
+      ).toMatchObject({
+        kind: "move_to",
+        position: { x: 0.5, y: 70, z: -6.5 },
+      });
+    },
+  );
+  it("keeps crop hazards, gaps, headroom and excluded cells out of the route", () => {
+    for (const map of [
+      row("sweet_berry_bush"),
+      row("wheat", "water"),
+      row("wheat", "farmland", "stone"),
+    ]) {
+      const op = escapeRoute(v, map, [mob.position], () => true);
+      if (op?.kind === "move_to") expect(op.position.z).toBeGreaterThan(-1.5);
+    }
+    expect(
+      escapeRoute(v, row("wheat"), [mob.position], (p) => p.z !== -1),
+    ).toBeUndefined();
+  });
+});
+
 describe("escape direction under sustained pursuit", () => {
   const home = { x: -107, z: 85 };
   const hazards = [

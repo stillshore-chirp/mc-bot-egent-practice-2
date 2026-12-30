@@ -119,6 +119,7 @@ import {
   mealReturnTrial,
   gardenRecoveryTrial,
   fieldMealTrial,
+  fieldBlastTrial,
   fieldClimbTrial,
   fieldViewTrial,
   recoveryCropTrial,
@@ -655,6 +656,10 @@ export async function verifyOrdeal(
       "field-view": () =>
         withFixedGround(r, () =>
           fieldViewTrial(client, body, r, bot, owner, create),
+        ),
+      "field-blast": () =>
+        withFixedGround(r, () =>
+          fieldBlastTrial(client, body, r, bot, owner, create),
         ),
       "field-margin": () =>
         withFixedGround(r, () =>
