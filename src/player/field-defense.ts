@@ -241,17 +241,25 @@ export function blastCover(
     y: Math.floor(p.y) + 1,
     z: Math.floor(p.z + (2 * dz) / d),
   };
-  if (map.cell(head) !== "air" || !clear(map.cell({ ...head, y: head.y - 1 })))
-    return;
+  if (!clear(map.cell(head))) return;
+  const base = { ...head, y: head.y - 1 };
   const acrossX = Math.abs(dx) > Math.abs(dz);
+  let ledge = false;
   for (const sign of [-1, 1]) {
     const side = {
       ...head,
       x: head.x + (acrossX ? 0 : sign),
       z: head.z + (acrossX ? sign : 0),
     };
-    if (!usableFloor.test(map.cell(side) ?? "")) return;
+    if (usableFloor.test(map.cell(side) ?? "")) continue;
+    // A sheer drop also confines the approach, but cannot support
+    // a side placement. Reject shallow dips, open floors and unknown cells.
+    if (![0, 1, 2, 3].every((d) => clear(map.cell({ ...side, y: side.y - d }))))
+      return;
+    ledge = true;
   }
+  if (ledge) return floorScreen(map, base, supplies);
+  if (!clear(map.cell(base))) return;
   const item = [
     "cobblestone",
     "cobbled_deepslate",
@@ -304,14 +312,22 @@ export function mealCover(
     y: Math.floor(p.y),
     z: Math.floor(p.z + (2 * dz) / distance),
   };
+  return floorScreen(map, base, supplies);
+}
+
+function floorScreen(
+  map: Worksite,
+  base: BodyBlockCoordinates,
+  supplies: Parameters<typeof mealCover>[3],
+) {
   const top = { ...base, y: base.y + 1 };
   const bottom = map.cell(base);
   if (
-    map.cell(top) !== "air" ||
+    !clear(map.cell(top)) ||
     !usableFloor.test(map.cell({ ...base, y: base.y - 1 }) ?? "")
   )
     return;
-  const needBase = bottom === "air";
+  const needBase = clear(bottom);
   if (!needBase && !usableFloor.test(bottom ?? "")) return;
   const item = [
     "cobblestone",

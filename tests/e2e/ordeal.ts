@@ -694,6 +694,8 @@ export async function verifyOrdeal(
       "burial-sealed": () =>
         stackedBurialTrial(client, body, r, bot, owner, create, true),
       lava: () => lavaTrial(client, body, r, bot, owner, create),
+      "blast-bridge": () =>
+        blastCoverTrial(client, body, r, bot, owner, create, true),
       "blast-cover": () => blastCoverTrial(client, body, r, bot, owner, create),
       "lava-resume": () =>
         sealedTrial(client, body, r, bot, owner, create, 89, true),

@@ -764,20 +764,35 @@ export async function blastCoverTrial(
   bot: string,
   owner: string,
   create: Create,
+  bridge = false,
 ) {
   const store = CompanionStore.open(":memory:", { ownerUsername: owner });
   const runtime = create(body, owner, store, makeRoom(client, store));
   try {
-    await r.command("fill 9 87 -17 19 91 -15 stone");
-    await r.command("fill 10 88 -16 18 90 -16 air");
-    await r.command("setblock 11 89 -15 iron_ore");
+    if (bridge) {
+      await r.command("fill 9 204 -17 19 211 -15 air");
+      await r.command("fill 10 207 -16 18 207 -16 cobblestone");
+      // Keep the pursuer on the far bank for the server-side distance check.
+      await r.command("fill 13 207 -19 18 207 -13 stone");
+      // Keep the seam in the cliff face, with a landing for the drop.
+      await r.command("fill 11 207 -15 11 208 -15 stone");
+    } else {
+      await r.command("fill 9 207 -17 19 211 -15 stone");
+      await r.command("fill 10 208 -16 18 210 -16 air");
+    }
+    await r.command("setblock 11 209 -15 iron_ore");
     await r.command("clear " + bot);
-    for (const item of ["stone_pickaxe", "bread 8", "torch 24", "cobblestone"])
+    for (const item of [
+      "stone_pickaxe",
+      "bread 8",
+      "torch 24",
+      bridge ? "cobblestone 2" : "cobblestone",
+    ])
       await r.command("give " + bot + " " + item);
-    await r.command("tp " + bot + " 10.5 88 -15.5 -90 0");
+    await r.command("tp " + bot + " 10.5 208 -15.5 -210 0");
     await expectRconSuccess(
       r,
-      'summon creeper 17.5 88 -15.5 {NoAI:1b,PersistenceRequired:1b,Tags:["pinned_blast"]}',
+      'summon creeper 17.5 208 -15.5 {NoAI:1b,PersistenceRequired:1b,Tags:["pinned_blast"]}',
     );
     await delay(650);
     const before = await body.observe();
@@ -785,8 +800,8 @@ export async function blastCoverTrial(
       !before.perception.nearbyHostiles?.entities.some(
         (m) => m.name === "creeper" && Math.abs(m.distance - 7) < 0.1,
       ) ||
-      client.survey.block({ x: 11, y: 89, z: -15 }) !== "iron_ore" ||
-      client.survey.context().stock.cobblestone !== 1
+      client.survey.block({ x: 11, y: 209, z: -15 }) !== "iron_ore" ||
+      client.survey.context().stock.cobblestone !== (bridge ? 2 : 1)
     )
       throw new SmokeError("WORLD_FIXTURE_FAILED");
     const from = new Date().toISOString();
@@ -813,11 +828,11 @@ export async function blastCoverTrial(
     for (let i = 0; i < 60; i++) {
       await delay(150);
       if (client.survey.context().health <= 0) break;
-      if (client.survey.block({ x: 12, y: 89, z: -16 }) !== "cobblestone")
+      if (client.survey.block({ x: 12, y: 209, z: -16 }) !== "cobblestone")
         continue;
       if (!screened) checkpoint("blast-screen");
       screened = true;
-      if (client.survey.block({ x: 11, y: 89, z: -15 }) !== "air") continue;
+      if (client.survey.block({ x: 11, y: 209, z: -15 }) !== "air") continue;
       const ops = store.readOutcomeHistory({
         from,
         to: new Date().toISOString(),
@@ -827,13 +842,27 @@ export async function blastCoverTrial(
         (o) =>
           o.operation.kind === "place" &&
           o.status === "successful" &&
-          key(o.operation.position) === key({ x: 12, y: 89, z: -16 }),
+          key(o.operation.position) === key({ x: 12, y: 209, z: -16 }),
       );
+      if (bridge) {
+        const base = ops.find(
+          (o) =>
+            o.operation.kind === "place" &&
+            o.status === "successful" &&
+            key(o.operation.position) === key({ x: 12, y: 208, z: -16 }),
+        );
+        if (
+          !base?.bodyEvidence.completedAt ||
+          !placed?.bodyEvidence.startedAt ||
+          base.bodyEvidence.completedAt > placed.bodyEvidence.startedAt
+        )
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
+      }
       const dug = ops.find(
         (o) =>
           o.operation.kind === "dig" &&
           o.status === "successful" &&
-          key(o.operation.position) === key({ x: 11, y: 89, z: -15 }),
+          key(o.operation.position) === key({ x: 11, y: 209, z: -15 }),
       );
       if (
         !placed?.bodyEvidence.completedAt ||
@@ -845,9 +874,11 @@ export async function blastCoverTrial(
         continue;
       await r.command("scoreboard players set #blast fixture 0");
       await r.command(
-        "execute positioned 10.5 88 -15.5 if entity @a[name=" +
+        "execute positioned 10.5 208 -15.5 if entity @a[name=" +
           bot +
-          ",distance=..1.5] if entity @e[tag=pinned_blast,distance=..6.8] if block 12 89 -16 cobblestone if block 11 89 -15 air run scoreboard players set #blast fixture 1",
+          ",distance=..1.5] if entity @e[tag=pinned_blast,distance=..6.8] if block 12 209 -16 cobblestone " +
+          (bridge ? "if block 12 208 -16 cobblestone " : "") +
+          "if block 11 209 -15 air run scoreboard players set #blast fixture 1",
       );
       if ((await readScore(r, "#blast", "fixture")) !== 1) continue;
       if (
@@ -870,7 +901,7 @@ export async function blastCoverTrial(
     store.close();
     await r.command("kill @e[tag=pinned_blast]");
     await r.command("tp " + bot + " 0.5 70 0.5");
-    await r.command("fill 9 87 -17 19 91 -15 air");
+    await r.command("fill 9 207 -19 19 211 -13 air");
     await delay(550);
   }
 }

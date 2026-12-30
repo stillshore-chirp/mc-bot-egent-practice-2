@@ -2039,6 +2039,58 @@ describe("screening a pinned miner from a creeper", () => {
     equip: () => true,
     place: () => true,
   };
+  it("screens a narrow bridge from the floor and checks each placement", () => {
+    const bridge: Worksite = {
+      ...floor,
+      cell: (p) => (p.x === 0 ? floor.cell(p) : "air"),
+    };
+    const stack = {
+      ...stone,
+      stock: (name: string) => (name === "cobblestone" ? 2 : 0),
+    };
+    const base = { x: 0, y: 70, z: 2 },
+      top = { ...base, y: 71 };
+    const screen = (
+      map: Worksite,
+      supplies: Parameters<typeof blastCover>[3] = stack,
+    ) => blastCover(v, map, [mob], supplies);
+    expect(screen(bridge)).toEqual({
+      kind: "place",
+      face: "up",
+      item: "cobblestone",
+      position: base,
+    });
+    const raised: Worksite = {
+      ...bridge,
+      cell: (p) =>
+        p.x === 0 && p.z === 2 && p.y === 70 ? "cobblestone" : bridge.cell(p),
+    };
+    expect(screen(raised, stone)).toMatchObject({ face: "up", position: top });
+    expect(screen(bridge, stone)).toBeUndefined();
+    for (const y of [70, 71])
+      expect(
+        screen(bridge, { ...stack, place: (p) => p.y !== y }),
+      ).toBeUndefined();
+    expect(screen(bridge, { ...stack, equip: () => false })).toBeUndefined();
+    for (const [x, y, cell] of [
+      [1, 69, "stone"],
+      [-1, 68, "stone"],
+      [1, 70, null],
+      [0, 69, null],
+      [0, 69, "air"],
+      [0, 70, "chest"],
+      [0, 71, "lava"],
+    ] as const) {
+      expect(
+        screen({
+          ...bridge,
+          cell: (p) => (p.x === x && p.y === y ? cell : bridge.cell(p)),
+        }),
+      ).toBeUndefined();
+    }
+    const step = escapeRoute(v, bridge, [mob.position], () => true, []);
+    expect(step).toMatchObject({ kind: "move_to", position: { z: -6.5 } });
+  });
   it("blocks head height before the pursuer can reach the miner", () => {
     expect(blastCover(v, wall, [mob], stone)).toEqual({
       kind: "place",
