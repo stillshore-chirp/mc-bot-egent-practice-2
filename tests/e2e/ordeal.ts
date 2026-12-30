@@ -58,6 +58,7 @@ import {
   blastCoverTrial,
   blastPocketTrial,
   blastBendTrial,
+  blastPickupTrial,
   blastStepTrial,
   burialTrial,
   stackedBurialTrial,
@@ -763,6 +764,8 @@ export async function verifyOrdeal(
       "blast-far": () =>
         blastBendTrial(client, body, r, bot, owner, create, true),
       "blast-step": () => blastStepTrial(body, r, bot, owner),
+      "blast-pickup": () =>
+        blastPickupTrial(client, body, r, bot, owner, create),
       "blast-bend": () => blastBendTrial(client, body, r, bot, owner, create),
       "blast-pocket": () => blastPocketTrial(body, r, bot, owner),
       "armored-fixed": () =>
