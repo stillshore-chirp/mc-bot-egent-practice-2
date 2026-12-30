@@ -519,7 +519,18 @@ it("prefers recovery to more starter tools after a severe hit", () => {
   expect(next()?.op).toMatchObject({ kind: "craft" });
 });
 
-it.each(["climb", "turn", "protected", "locked", "gap", "recovering"] as const)(
+const fieldRoutes = [
+  "climb",
+  "turn",
+  "rim",
+  "bank",
+  "distant",
+  "protected",
+  "locked",
+  "gap",
+  "recovering",
+] as const;
+it.each(fieldRoutes)(
   "follows a connected switchback to a known field (%s)",
   (mode) => {
     const { store, world, agent, state, blocks } = setup();
@@ -559,7 +570,11 @@ it.each(["climb", "turn", "protected", "locked", "gap", "recovering"] as const)(
     }
     if (mode !== "gap") floor(-16, 42, 1);
     floor(-16, 42, 2);
-    for (let x = 1; x < 12; x++) floor(x, 58, 3);
+    // A washed-out row leaves a visible edge, or a gap too wide to inspect.
+    const end =
+      mode === "rim" ? 9 : mode === "bank" ? 10 : mode === "distant" ? 6 : 11;
+    for (let x = 1; x <= end; x++)
+      floor(x, mode === "bank" ? 58 + Math.min(2, x) : 58, 3);
     blocks.set(key(anchor), "farmland");
     const w = {
       ...world,
@@ -575,7 +590,12 @@ it.each(["climb", "turn", "protected", "locked", "gap", "recovering"] as const)(
       }),
     };
     const step = new ControlRoom(store, w, agent).provision(view, () => false);
-    if (mode === "climb" || mode === "turn") {
+    if (
+      mode === "climb" ||
+      mode === "turn" ||
+      mode === "rim" ||
+      mode === "bank"
+    ) {
       expect(step?.visitField).toBe(false);
       expect(step?.op?.kind).toBe("move_to");
       if (step?.op?.kind !== "move_to") throw Error();

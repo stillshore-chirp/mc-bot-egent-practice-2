@@ -596,6 +596,8 @@ function fieldClimb(
   const legSteps = 18;
   const distance = range(from, plant);
   const prev = new Map<string, Point>();
+  let edge: Point | undefined;
+  let nearest = 4;
   const reaches = surfaceRoutes(
     w,
     from,
@@ -603,16 +605,28 @@ function fieldClimb(
       restricted(p) ||
       range(from, p) + range(p, plant) > distance + 2 * legSteps,
     96,
-    (p, parent) => prev.set(key(p), parent),
+    (p, parent) => {
+      prev.set(key(p), parent);
+      // A washout can isolate the remembered tile while the bank is
+      // still accessible. Keep the closest connected observation point.
+      // Allow a raised bank, but not the floor of a tunnel far below.
+      if (Math.abs(p.y - plant.y) > 2) return;
+      const gap = range(p, plant);
+      if (gap <= nearest && !w.block(p)?.endsWith("_door")) {
+        edge = p;
+        nearest = gap;
+      }
+    },
     (name) =>
       name.endsWith("_stairs") ||
       name === "farmland" ||
       name === "tuff" ||
       name === "deepslate",
   );
-  if (!reaches(plant)) return;
+  const end = reaches(plant) ? plant : edge;
+  if (!end) return;
   const path: Point[] = [];
-  let q = prev.get(key(plant));
+  let q = prev.get(key(end));
   while (q) {
     path.push(q);
     q = prev.get(key(q));
