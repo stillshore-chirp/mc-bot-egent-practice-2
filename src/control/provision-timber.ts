@@ -94,7 +94,8 @@ export function resumeTree(
         if (
           last?.tree !== t ||
           now >= last.until ||
-          (c.stock[t.log] ?? 0) > last.held ||
+          t.logs.length > 0 ||
+          (c.stock[t.log] ?? 0) >= last.expected ||
           Math.abs(c.position.y - t.root.y) > 0.5 ||
           p.y <= c.position.y + 1.5 ||
           range(c.position, p) > 6 ||

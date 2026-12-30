@@ -224,7 +224,7 @@ export class SupplyMemory {
   nextShore = 0;
   trunk: Harvest | undefined;
   interruptedTree: Harvest | undefined;
-  lastLog: { tree: Harvest; held: number; until: number } | undefined;
+  lastLog: { tree: Harvest; expected: number; until: number } | undefined;
   // A missed cut says nothing about another tree in the same grove.
   // Retain each failed root across trips, including alternating targets.
   readonly failedTimber = new Map<string, number>();

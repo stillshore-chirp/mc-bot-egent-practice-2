@@ -592,6 +592,8 @@ it.each([
 
 it.each([
   "falling",
+  "previous",
+  "both",
   "lower",
   "other",
   "held",
@@ -630,6 +632,28 @@ it.each([
       stump: false,
       scaffold: [],
     };
+    // During the last cut the previous drop may reach the inventory
+    // while the final one is still directly above the cleared column.
+    const delayed = variant === "previous" || variant === "both";
+    if (delayed) {
+      const penultimate = { ...upper, y: 72 };
+      harvest.logs.unshift(penultimate);
+      blocks.set(key(penultimate), "birch_log");
+      await room.supply(
+        {
+          phase: "伐採",
+          timber: root,
+          harvest,
+          op: { kind: "dig", position: penultimate },
+          expectedBlock: "birch_log",
+        },
+        async () => {
+          blocks.delete(key(penultimate));
+          return view;
+        },
+        () => true,
+      );
+    }
     await room.supply(
       {
         phase: "伐採",
@@ -641,7 +665,8 @@ it.each([
       async () => {
         blocks.delete(key(upper));
         if (variant === "blocked") blocks.set(key({ ...root, y: 71 }), "stone");
-        if (variant === "held") stock.birch_log++;
+        if (variant === "held" || delayed) stock.birch_log++;
+        if (variant === "both") stock.birch_log++;
         return view;
       },
       () => true,
@@ -675,7 +700,7 @@ it.each([
     } as unknown as PlayerBodyObservation;
     const next = () => room.provision(observed, () => false);
     const picked = next();
-    if (variant === "falling" || variant === "near") {
+    if (variant === "falling" || variant === "near" || variant === "previous") {
       expect(picked?.op).toEqual({ kind: "collect_item", entityId: 11 });
       if (!picked) throw Error();
       await room.supply(
