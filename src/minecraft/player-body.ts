@@ -678,7 +678,7 @@ function interruptedBeforeSpawnAdmission(
     detail: "Operation was cancelled before Minecraft spawn admission.",
   };
 }
-export { trunkEdge } from "./body-pickup.js";
+export { pickupEdge, pickupEdge as trunkEdge } from "./body-pickup.js";
 
 function controlsTowardHorizontalTarget(
   bot: Bot,

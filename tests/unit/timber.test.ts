@@ -1,5 +1,5 @@
 import { visibleWorkBlockCenter } from "../../src/minecraft/player-body-observation.js";
-import { trunkEdge } from "../../src/minecraft/player-body.js";
+import { pickupEdge } from "../../src/minecraft/player-body.js";
 import { quarryStands } from "../../src/control/quarry.js";
 import pathfinder from "mineflayer-pathfinder";
 import { Vec3 } from "vec3";
@@ -462,7 +462,7 @@ it("reports the checked bank instead of an assumed full route", () => {
   );
 });
 
-it.each(["oak_log", "birch_leaves"] as const)(
+it.each(["oak_log", "birch_leaves", "grass_block", "dirt"] as const)(
   "permits one supported step below %s only inside an allowed corridor",
   (cover) => {
     const bot = loadedWorld(0);
@@ -475,22 +475,27 @@ it.each(["oak_log", "birch_leaves"] as const)(
     bot.entity.position = new Vec3(7.33, 64, 7.7);
     bot.world.setBlockStateId(p.offset(0, 1, 0), overhead.defaultState);
     const target = p.offset(0.84, 0, 0.56);
-    expect(trunkEdge(bot, target, () => true)).toBeDefined();
+    if (cover === "grass_block" || cover === "dirt") {
+      bot.world.setBlockStateId(p.offset(0, -1, 0), overhead.defaultState);
+      expect(pickupEdge(bot, target)).toBeUndefined();
+      bot.world.setBlockStateId(p.offset(0, -1, 0), stone.defaultState);
+    }
+    expect(pickupEdge(bot, target, () => true)).toBeDefined();
     for (const x of [7, 8])
       for (const y of [63, 64, 65])
         expect(
-          trunkEdge(bot, target, (q) => q.x !== x || q.y !== y),
+          pickupEdge(bot, target, (q) => q.x !== x || q.y !== y),
         ).toBeUndefined();
     bot.world.setBlockStateId(p.offset(0, 1, 0), stone.defaultState);
-    expect(trunkEdge(bot, target)).toBeUndefined();
+    expect(pickupEdge(bot, target)).toBeUndefined();
     bot.world.setBlockStateId(p.offset(0, 1, 0), overhead.defaultState);
     bot.entity.position = new Vec3(7.33, 64, 7.71);
-    expect(trunkEdge(bot, target)).toBeUndefined();
+    expect(pickupEdge(bot, target)).toBeUndefined();
     bot.entity.position = new Vec3(7.33, 64, 7.5);
     bot.world.setBlockStateId(p.offset(0, -1, 0), water.defaultState);
-    expect(trunkEdge(bot, target)).toBeUndefined();
+    expect(pickupEdge(bot, target)).toBeUndefined();
     bot.world.setBlockStateId(p.offset(0, -1, 0), 0);
-    expect(trunkEdge(bot, target)).toBeUndefined();
+    expect(pickupEdge(bot, target)).toBeUndefined();
   },
 );
 

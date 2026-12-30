@@ -57,10 +57,10 @@ function pickupCell(bot: Bot, position: BodyBlockCoordinates) {
   return cell;
 }
 
-// A log can drop under the next log or the lowest leaves. A path into that
-// one-block-high gap cannot finish. Approach the edge of the current
+// A drop may rest under a trunk, leaves or the soil capping a rock face.
+// A one-block gap is too low to enter. Approach the edge of the current
 // supported cell once, with the overhead block acting as the stop.
-export function trunkEdge(
+export function pickupEdge(
   bot: Bot,
   target: BodyBlockCoordinates,
   permits?: FieldActionChecks["securePassage"],
@@ -68,6 +68,10 @@ export function trunkEdge(
   const feet = bot.entity.position;
   const here = feet.floored();
   const next = new Vec3(target.x, target.y, target.z).floored();
+  const cover = bot.blockAt(next.offset(0, 1, 0))?.name ?? "";
+  const quarry =
+    (cover === "grass_block" || cover === "dirt") &&
+    bot.blockAt(next.offset(0, -1, 0))?.name === "stone";
   const dx = next.x - here.x,
     dz = next.z - here.z;
   if (
@@ -75,7 +79,7 @@ export function trunkEdge(
     Math.abs(feet.y - target.y) > 0.1 ||
     next.y !== here.y ||
     Math.abs(dx) + Math.abs(dz) !== 1 ||
-    !/_(?:log|leaves)$/u.test(bot.blockAt(next.offset(0, 1, 0))?.name ?? "") ||
+    (!quarry && !/_(?:log|leaves)$/u.test(cover)) ||
     ![here, next].every(
       (q) =>
         (!permits || [-1, 0, 1].every((dy) => permits(q.offset(0, dy, 0)))) &&
@@ -396,7 +400,7 @@ async function collectItem(
         }
         const edge =
           !triedEdge &&
-          trunkEdge(bot, targetPosition, active.checks?.securePassage);
+          pickupEdge(bot, targetPosition, active.checks?.securePassage);
         if (edge) {
           triedEdge = true;
           await bot.lookAt(edge.offset(0, 0.35, 0), true);
@@ -407,7 +411,7 @@ async function collectItem(
             current &&
             blockKey(pickupCell(bot, current.position)) === targetKey
           ) {
-            const fresh = trunkEdge(
+            const fresh = pickupEdge(
               bot,
               current.position,
               active.checks?.securePassage,

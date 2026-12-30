@@ -96,6 +96,7 @@ import {
   relayBankTrial,
   masonryTrial,
   pavingWhileSmeltingTrial,
+  quarryEdgeTrial,
   reservedKilnTrial,
   kilnTrial,
   sandTripTrial,
@@ -491,6 +492,7 @@ export async function verifyOrdeal(
       traffic: () => trafficTrial(client, body, r, bot),
       "relay-exit": () => relayExitTrial(client, body, r, bot),
       masonry: () => masonryTrial(client, body, r, bot, owner),
+      "quarry-edge": () => quarryEdgeTrial(client, body, r, bot),
       "paving-hidden": () =>
         pavingWhileSmeltingTrial(client, body, r, bot, owner, "hidden"),
       "paving-diagonal": () =>

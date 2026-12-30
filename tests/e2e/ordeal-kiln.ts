@@ -776,6 +776,87 @@ export async function pavingWhileSmeltingTrial(
   }
 }
 
+// Fix the fractional landing position independently of the random velocity
+// of a mined drop. The diagonal paving probe covers the actual cut and firing.
+export async function quarryEdgeTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+) {
+  const held = () =>
+    readInventoryCount(r, bot, "cobblestone", "#edge", "fixture");
+  const cap = { x: 13, y: 209, z: 14 };
+  const under = { ...cap, y: 207 };
+  const w = client.survey;
+  for (const command of [
+    "clear " + bot,
+    "fill 8 207 8 18 207 18 grass_block",
+    "fill 8 208 8 18 211 18 air",
+    "setblock 13 207 14 stone",
+    "setblock 13 209 14 grass_block",
+    "give " + bot + " cobblestone 3",
+    "tp " + bot + " 13.52 208 13.33 0 30",
+    'summon item 13.19 208 14.96 {Item:{id:"minecraft:cobblestone",count:1},Motion:[0.0d,0.0d,0.0d]}',
+  ])
+    await r.command(command);
+  await delay(750);
+  const target = (
+    await body.observe()
+  ).perception.nearbyDroppedItems?.entities.find(
+    (d) => d.droppedItem?.name === "cobblestone",
+  );
+  if (
+    !target ||
+    target.distance < 1.4 ||
+    (await held()) !== 3 ||
+    w.block(cap) !== "grass_block" ||
+    w.block(under) !== "stone"
+  )
+    throw new SmokeError("WORLD_FIXTURE_FAILED");
+  let checks = 0;
+  const result = await body.execute(
+    { kind: "collect_item", entityId: target.id },
+    undefined,
+    false,
+    {
+      securePassage: () => {
+        checks++;
+        return true;
+      },
+    },
+  );
+  const stock = await held();
+  checkpoint(
+    ["quarry-edge", result.itemCollectionOutcome ?? "none", stock, checks].join(
+      "-",
+    ),
+  );
+  if (
+    result.status !== "successful" ||
+    result.itemCollectionOutcome !== "collected" ||
+    stock !== 4 ||
+    checks < 12
+  )
+    throw new SmokeError("ITEM_COLLECTION_NOT_CONFIRMED");
+  const next = await body.execute({
+    kind: "move_to",
+    position: { x: 13.5, y: 208, z: 9.5 },
+    range: 0.5,
+  });
+  const pos = await readServerPosition(r, bot);
+  if (
+    next.status !== "successful" ||
+    Math.hypot(pos.x - 13.5, pos.z - 9.5) > 0.6 ||
+    (await held()) !== 4 ||
+    w.block(cap) !== "grass_block" ||
+    w.block(under) !== "stone"
+  )
+    throw new SmokeError("SERVER_READBACK_MISMATCH");
+  checkpoint("quarry-edge-return");
+  return true;
+}
+
 export async function stackedKilnTrial(
   client: MineflayerClient,
   body: PlayerBody,
