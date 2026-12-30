@@ -4254,6 +4254,29 @@ describe("player body", () => {
     expect(pathUpdateListenerCount(fake.bot)).toBe(0);
   });
 
+  it.each([
+    ["farmland", 63.9375, "successful"],
+    ["dirt_path", 63.9375, "successful"],
+    ["air", 63.9375, "unverified"],
+    ["farmland", 63.875, "unverified"],
+  ] as const)(
+    "checks the actual walking surface for precise arrival on %s at %s",
+    async (name, y, status) => {
+      const fake = makeFakeBot();
+      const body = new MineflayerPlayerBody(() => fake.bot);
+      fake.blocks.set("5,63,0", makeBlock(name, 1, new Vec3(5, 63, 0)));
+      vi.spyOn(fake.bot.pathfinder, "goto").mockImplementationOnce(async () => {
+        fake.bot.entity.position.set(5.5, y, 0.5);
+      });
+      const result = await body.execute({
+        kind: "move_to",
+        position: { x: 5.5, y: 64, z: 0.5 },
+        range: 0.55,
+      });
+      expect(result.status).toBe(status);
+    },
+  );
+
   it("keeps a normally resolved but unobserved move_to unverified", async () => {
     const fake = makeFakeBot();
     const body = new MineflayerPlayerBody(() => fake.bot);

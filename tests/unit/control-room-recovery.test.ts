@@ -1861,3 +1861,77 @@ it.each(["raw_iron", "iron_chestplate", "unrelated"] as const)(
     expect(plan()?.op).toMatchObject({ kind: "move_to", position: { x: 8.5 } });
   },
 );
+
+it("steps out of irrigation only for a partial view of the tended field", async () => {
+  const { store, world, blocks, state, agent } = setup();
+  const s = state(),
+    dimension = "overworld";
+  const plots = [-1, -2].flatMap((x) => [1, 2].map((z) => ({ x, y: 70, z })));
+  const plants = plots.map((p) => ({ ...p, y: 71 }));
+  const [anchor, second] = plots,
+    [first] = plants;
+  if (!anchor || !second || !first) throw Error();
+  s.landmarks = { home: origin };
+  s.garden = { dimension, anchor, plots };
+  s.provisionUntil = Date.now() + 900000;
+  blocks.set(key(origin), "water");
+  plots.forEach((p) => {
+    blocks.set(key(p), "farmland");
+    blocks.set(key({ ...p, y: 71 }), "wheat");
+  });
+  let ripe = false,
+    visible = plants.slice(0, 2),
+    reachable = true;
+  const w = {
+    ...world,
+    context: () => ({
+      ...world.context(),
+      position: { x: 0.5, y: 70.6, z: 0.5 },
+      food: 17,
+      stock: {
+        wheat: 2,
+        wheat_seeds: 5,
+        stone_pickaxe: 1,
+        torch: 8,
+        wooden_hoe: 1,
+      },
+    }),
+    foodCrops: () => visible,
+    cropAge: (p: Point) => (ripe && p === first ? 7 : 5),
+    safeApproach: () => reachable,
+  };
+  const wet = { ...view, self: { ...view.self, inWater: true } };
+  const room = () => {
+    store.writeRoom(s);
+    return new ControlRoom(store, w, agent);
+  };
+  const next = (v = wet) => room().provision(v, () => false);
+  const inspect = { kind: "move_to", position: { x: -0.5, y: 71, z: 1.5 } };
+  const run = room(),
+    step = run.provision(wet, () => false);
+  expect(step?.op).toMatchObject(inspect);
+  if (!step) throw Error();
+  await run.supply(
+    step,
+    async () => null,
+    () => true,
+  );
+  expect(run.provision(wet, () => false)?.phase).not.toBe(step.phase);
+  expect(
+    next({ ...wet, self: { ...wet.self, inWater: false } })?.phase,
+  ).not.toBe(step.phase);
+  visible = plants;
+  expect(next()?.phase).not.toBe(step.phase);
+  visible = plants.slice(0, 2);
+  reachable = false;
+  expect(next()?.phase).not.toBe(step.phase);
+  reachable = true;
+  s.zones = [{ dimension, kind: "protect", id: 1, a: second, b: first }];
+  expect(next()?.phase).not.toBe(step.phase);
+  s.zones = [];
+  s.locks = ["move_to"];
+  expect(next()?.phase).not.toBe(step.phase);
+  s.locks = [];
+  ripe = true;
+  expect(next()?.op).toMatchObject({ kind: "dig", position: first });
+});

@@ -120,6 +120,7 @@ import {
   gardenRecoveryTrial,
   fieldMealTrial,
   fieldClimbTrial,
+  fieldViewTrial,
   recoveryCropTrial,
   woundedTrial,
 } from "./ordeal-meals.js";
@@ -650,6 +651,10 @@ export async function verifyOrdeal(
       "garden-recovery": () =>
         withFixedGround(r, () =>
           gardenRecoveryTrial(client, body, r, bot, owner, create, true),
+        ),
+      "field-view": () =>
+        withFixedGround(r, () =>
+          fieldViewTrial(client, body, r, bot, owner, create),
         ),
       "field-climb": () =>
         withFixedGround(r, () =>

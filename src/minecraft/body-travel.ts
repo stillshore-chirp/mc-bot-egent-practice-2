@@ -1,3 +1,4 @@
+import { walkingHeight } from "./footing.js";
 import { navigate, type Access } from "./terrain-route.js";
 import { findBlocksByName } from "./block-search.js";
 import type { Bot } from "mineflayer";
@@ -785,6 +786,7 @@ export function confirmTravel(
   >,
   before: PlayerBodyObservation,
   after: PlayerBodyObservation,
+  bot: Pick<Bot, "blockAt">,
 ): boolean {
   const beforePos = before.self.position;
   const afterPos = after.self.position;
@@ -806,7 +808,18 @@ export function confirmTravel(
               z: beforePos.z + operation.offset.z,
             };
       const dx = Math.floor(afterPos.x) - Math.floor(target.x);
-      const dy = Math.floor(afterPos.y) - Math.floor(target.y);
+      const feet =
+        operation.kind === "move_to" && Number.isInteger(target.y)
+          ? walkingHeight(
+              afterPos.y,
+              () =>
+                bot.blockAt(
+                  new Vec3(afterPos.x, afterPos.y, afterPos.z).floored(),
+                  false,
+                )?.name,
+            )
+          : Math.floor(afterPos.y);
+      const dy = feet - Math.floor(target.y);
       const dz = Math.floor(afterPos.z) - Math.floor(target.z);
       const arrived =
         dx * dx + dy * dy + dz * dz <= operation.range * operation.range;
