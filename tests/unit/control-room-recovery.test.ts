@@ -519,6 +519,111 @@ it("prefers recovery to more starter tools after a severe hit", () => {
   expect(next()?.op).toMatchObject({ kind: "craft" });
 });
 
+it.each([
+  "lost",
+  "partial",
+  "protected",
+  "reserved",
+  "occupied",
+  "locked",
+  "dry",
+  "no seed",
+  "remote",
+  "threat",
+  "valid",
+] as const)("checks surviving farmland after a washout (%s)", (mode) => {
+  const { store, world, agent, blocks, state } = setup();
+  const s = state(),
+    dimension = "overworld";
+  const anchor = { x: 0, y: 69, z: 2 },
+    plant = { ...anchor, y: 70 },
+    work = { x: 0, y: 34, z: 0 };
+  s.landmarks = { home: { ...origin, y: 94 } };
+  s.garden = {
+    anchor,
+    dimension,
+    plots: [0, 1, 2, 3].map((z) => ({ ...anchor, x: 2, z })),
+  };
+  s.relay = {
+    dimension,
+    work,
+    entry: { ...work, x: -1 },
+    chest: { ...work, z: -1 },
+    crafting_table: { ...work, z: 1 },
+    placed: ["chest", "crafting_table"],
+    visits: 1,
+  };
+  if (mode === "locked") s.locks = ["place"];
+  if (mode === "protected" || mode === "reserved")
+    s.zones = [
+      {
+        dimension,
+        id: 1,
+        kind: "protect",
+        a: mode === "protected" ? anchor : plant,
+        b: mode === "protected" ? anchor : plant,
+      },
+    ];
+  store.writeRoom(s);
+  blocks.set(key(anchor), "farmland");
+  if (mode !== "dry") blocks.set(key({ ...anchor, x: 1 }), "water");
+  if (mode === "occupied") blocks.set(key(plant), "wheat");
+  if (mode === "valid" || mode === "partial") {
+    blocks.set(key({ ...anchor, x: 2 }), "farmland");
+    if (mode === "partial") blocks.set(key({ ...plant, x: 2 }), "wheat");
+  }
+  const room = new ControlRoom(
+    store,
+    {
+      ...world,
+      foodCrops: () => [],
+      context: () => ({
+        ...world.context(),
+        position: mode === "remote" ? work : { ...origin, x: 0.5, z: 0.5 },
+        health: 13,
+        food: 16,
+        stock: {
+          stone_pickaxe: 1,
+          torch: 8,
+          wheat_seeds: mode === "no seed" ? 0 : 11,
+        },
+      }),
+    },
+    agent,
+  );
+  const observation =
+    mode === "threat"
+      ? ({
+          ...view,
+          perception: {
+            ...view.perception,
+            nearbyHostiles: {
+              entities: [
+                {
+                  name: "zombie",
+                  distance: 4,
+                  health: 20,
+                  position: { ...origin, z: 4, dimension },
+                },
+              ],
+            },
+          },
+        } as unknown as PlayerBodyObservation)
+      : view;
+  const action = room.provision(observation, () => false);
+  if (mode === "lost" || mode === "partial" || mode === "valid") {
+    expect(action?.op).toMatchObject({
+      kind: "place",
+      item: "wheat_seeds",
+      position: mode === "valid" ? { ...plant, x: 2 } : plant,
+    });
+  } else
+    expect(action?.op).not.toMatchObject({
+      kind: "place",
+      item: "wheat_seeds",
+    });
+});
+
 const fieldRoutes = [
   "climb",
   "turn",

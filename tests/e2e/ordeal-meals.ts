@@ -189,9 +189,10 @@ export async function fieldClimbTrial(
   bot: string,
   owner: string,
   create: Create,
-  stage: "ripe" | "unripe" | "margin" | "edge" = "ripe",
+  stage: "ripe" | "unripe" | "margin" | "edge" | "washout" = "ripe",
 ) {
   const margin = stage === "margin",
+    washout = stage === "washout",
     edge = stage === "edge",
     delayed = stage === "margin" || stage === "unripe";
   const store = CompanionStore.open(":memory:", { ownerUsername: owner });
@@ -217,7 +218,11 @@ export async function fieldClimbTrial(
       garden: {
         dimension,
         anchor,
-        plots: [0, 1, 2, 3].map((n) => ({ ...anchor, z: anchor.z + n })),
+        plots: [0, 1, 2, 3].map((n) => ({
+          ...anchor,
+          x: washout ? 19 : anchor.x,
+          z: anchor.z + n,
+        })),
       },
       repairs: [
         {
@@ -259,17 +264,21 @@ export async function fieldClimbTrial(
         : []),
       "setblock 17 207 -14 water",
       "setblock 17 207 -13 farmland[moisture=7]",
-      ...(margin
-        ? ["setblock 17 208 -13 wheat[age=6]"]
-        : delayed
-          ? [
-              "fill 17 207 -13 17 207 -11 farmland[moisture=7]",
-              "fill 17 208 -13 17 208 -11 wheat[age=6]",
-            ]
-          : ["setblock 17 208 -13 wheat[age=7]"]),
+      ...(washout
+        ? ["fill 19 207 -13 19 207 -10 air"]
+        : margin
+          ? ["setblock 17 208 -13 wheat[age=6]"]
+          : delayed
+            ? [
+                "fill 17 207 -13 17 207 -11 farmland[moisture=7]",
+                "fill 17 208 -13 17 208 -11 wheat[age=6]",
+              ]
+            : ["setblock 17 208 -13 wheat[age=7]"]),
       "setblock 16 208 -12 crafting_table",
       "clear " + bot,
-      "tp " + bot + (margin ? " 15.5 208 -12.5 -90 0" : " 6.5 176 -15.5 90 0"),
+      "tp " +
+        bot +
+        (margin || washout ? " 15.5 208 -12.5 -90 0" : " 6.5 176 -15.5 90 0"),
       ...[
         stage === "unripe" ? "rotten_flesh 4" : "wheat 2",
         "wheat_seeds 4",
@@ -300,7 +309,7 @@ export async function fieldClimbTrial(
       start.food !== (margin ? 14 : 16) ||
       (margin && sight.self.foodSaturation !== 0) ||
       (start.stock.wheat ?? 0) !== (stage === "unripe" ? 0 : 2) ||
-      w.cropAge(crop) !== (delayed ? 6 : 7) ||
+      w.cropAge(crop) !== (washout ? null : delayed ? 6 : 7) ||
       w.foodCrops().length !== (margin ? 1 : 0)
     )
       throw new SmokeError("WORLD_FIXTURE_FAILED");
@@ -308,9 +317,17 @@ export async function fieldClimbTrial(
     checkpoint("field-climb-start-" + (first?.op?.kind ?? "idle"));
     if (
       !margin &&
+      !washout &&
       (first?.op?.kind !== "move_to" ||
         first.visitField !== false ||
         first.op.position.y <= work.y)
+    )
+      return false;
+    if (
+      washout &&
+      (first?.op?.kind !== "place" ||
+        first.op.item !== "wheat_seeds" ||
+        key(first.op.position) !== key(crop))
     )
       return false;
     const from = new Date().toISOString();
@@ -318,7 +335,7 @@ export async function fieldClimbTrial(
     let last = 0,
       reached = 0,
       ripened = false,
-      high = margin ? 208 : work.y,
+      high = margin || washout ? 208 : work.y,
       harvested = false,
       crafted = false;
     for (let i = 0; i < 160; i++) {
@@ -366,6 +383,29 @@ export async function fieldClimbTrial(
           if (y < high - 2) return false;
           high = Math.max(high, y);
         }
+        // Only advance growth after the companion restored a real plant.
+        if (
+          washout &&
+          !ripened &&
+          op.kind === "place" &&
+          op.item === "wheat_seeds" &&
+          key(op.position) === key(crop)
+        ) {
+          if (
+            w.cropAge(crop) !== 0 ||
+            (await readInventoryCount(
+              r,
+              bot,
+              "wheat_seeds",
+              "#seeds",
+              "fixture",
+            )) !== 3
+          )
+            return false;
+          await r.command("setblock 17 208 -13 wheat[age=7]");
+          checkpoint("field-restored");
+          ripened = true;
+        }
         if (op.kind === "dig" && key(op.position) === key(crop) && high >= 206)
           harvested = true;
         if (harvested && op.kind === "craft" && op.item === "bread")
@@ -380,8 +420,8 @@ export async function fieldClimbTrial(
           checkpoint("field-climb-fed-" + String(fed));
           if (!crafted || fed <= start.food || w.cropAge(crop) === 7)
             return false;
-          if (!delayed) return true;
-          if (margin) {
+          if (!delayed && !washout) return true;
+          if (margin || washout) {
             await r.command(
               "execute store success score #sown fixture if block 17 208 -13 wheat[age=0]",
             );
