@@ -629,12 +629,13 @@ export async function pavingWhileSmeltingTrial(
   r: LocalRcon,
   bot: string,
   owner: string,
-  layout: "direct" | "hidden" | "diagonal" = "direct",
+  layout: "direct" | "hidden" | "diagonal" | "row" = "direct",
 ) {
   const store = CompanionStore.open(":memory:", { ownerUsername: owner });
   const home = { x: 0, y: 208, z: 0 };
   const hidden = layout === "hidden";
-  const diagonal = layout === "diagonal";
+  const row = layout === "row";
+  const diagonal = layout === "diagonal" || row;
   const count = diagonal ? 6 : 4;
   const furnace = diagonal ? { ...home, x: 2, z: 2 } : { ...home, x: -2 };
   const at = [furnace.x, furnace.y, furnace.z].join(" ");
@@ -658,6 +659,12 @@ export async function pavingWhileSmeltingTrial(
       "setblock 0 207 3 air",
       `fill ${support} ${face} stone`,
       `setblock ${rock.x} 209 ${rock.z} grass_block`,
+      ...(row
+        ? [
+            "fill 14 207 14 16 208 14 stone",
+            "fill 14 209 14 16 209 14 grass_block",
+          ]
+        : []),
       ...(hidden ? ["fill 2 208 0 2 209 0 oak_planks"] : []),
       "tp " + bot + (hidden ? " 0.5 208 -2.5 -90 0" : " 0.5 208 0.5 -90 0"),
       ...[
@@ -667,7 +674,7 @@ export async function pavingWhileSmeltingTrial(
         "iron_sword",
         "iron_pickaxe",
         "birch_planks 8",
-        "cobblestone 3",
+        ...(row ? [] : ["cobblestone 3"]),
         "raw_iron " + String(count),
         "coal",
       ].map((i) => "give " + bot + " " + i),
@@ -737,6 +744,15 @@ export async function pavingWhileSmeltingTrial(
       );
       const active = state().smelting;
       if (!next?.op) {
+        if (row && !stone)
+          checkpoint(
+            [
+              "paving-short",
+              await inventory("cobblestone"),
+              client.survey.exposedStone().length,
+              Math.round((receipt.check - Date.now()) / 1000),
+            ].join("-"),
+          );
         if (!stone || !active || active.check <= Date.now())
           throw new SmokeError("SERVER_READBACK_MISMATCH");
         await delay(active.check - Date.now() + 350);
@@ -759,6 +775,8 @@ export async function pavingWhileSmeltingTrial(
         seenAgain = true;
         checkpoint("paving-in-view");
       }
+      if (row && !stone && next.op.kind === "collect_item")
+        checkpoint("paving-held-" + String(await inventory("cobblestone")));
       if (!stone && (await inventory("cobblestone")) === 4) {
         if (Date.now() >= receipt.check || state().smelting?.ore !== "raw_iron")
           throw new SmokeError("SERVER_READBACK_MISMATCH");
@@ -792,6 +810,14 @@ export async function pavingWhileSmeltingTrial(
     const quarry = await check(
       `if block ${face} air if block ${support} stone`,
     );
+    if (row)
+      for (let x = 13; x <= 16; x++)
+        if (
+          !(await check(
+            `if block ${x} 207 14 stone if block ${x} 208 14 air if block ${x} 209 14 grass_block`,
+          ))
+        )
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
     const empty = await check(`unless data block ${at} Items[0]`);
     // The first load leaves burn time. Only our spare fuel may remain.
     const fuel = await check(

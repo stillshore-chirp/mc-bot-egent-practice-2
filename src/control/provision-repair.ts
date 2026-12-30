@@ -2,7 +2,7 @@ import { key, type Point } from "../minecraft/survey.js";
 import { cell } from "./gallery.js";
 import { offset, reservedSite } from "./homestead.js";
 import { furnaceInputs, move, offLimits, type Context } from "./planning.js";
-import { quarryCorners, recessedStone } from "./quarry.js";
+import { quarryCorners, quarryStands, recessedStone } from "./quarry.js";
 import { surfaceRoutes } from "./prospect.js";
 import type { Action } from "./provision-action.js";
 import type {
@@ -485,6 +485,22 @@ export function pavingSupply(
   );
   if (!pick) return;
   const visible = w.exposedStone?.() ?? [];
+  const previous = memory.quarryFaces;
+  const seen =
+    previous?.dimension === c.dimension &&
+    previous.check === batch.check &&
+    key(previous.furnace) === key(furnace)
+      ? previous.faces
+      : [];
+  if (commit && visible.length) {
+    const faces = new Map([...visible, ...seen].map((p) => [key(p), p]));
+    memory.quarryFaces = {
+      dimension: c.dimension,
+      check: batch.check,
+      furnace,
+      faces: [...faces.values()].slice(0, 24),
+    };
+  }
   for (const p of visible) {
     if (
       !local(p) ||
@@ -508,7 +524,58 @@ export function pavingSupply(
       continue;
     if (v.self.equipment.hand?.name !== pick)
       return { phase: "採石の準備", op: equipPick(pick) };
+    if (commit && step.op?.kind === "dig") {
+      memory.quarryCut = {
+        from: cell(c.position),
+        face: p,
+        dimension: c.dimension,
+        held: (free.stone ?? 0) + (free.cobblestone ?? 0),
+        furnace,
+        check: batch.check,
+      };
+    }
     return step;
+  }
+  // Picking up a drop can put the eye against the overhang. Try a nearby
+  // viewpoint once, only after both the cut and the pickup.
+  // A new survey must still find a reachable face before the next cut.
+  const cut = memory.quarryCut;
+  if (
+    cut?.dimension === c.dimension &&
+    cut.check === batch.check &&
+    key(cut.furnace) === key(furnace) &&
+    (free.stone ?? 0) + (free.cobblestone ?? 0) > cut.held &&
+    w.block(cut.face) === "air" &&
+    range(c.position, cut.face) < 4
+  ) {
+    const blocked = (p: Point) => !local(p) || protectedWall(s, c.dimension, p);
+    const stands = seen
+      .filter(
+        (p) =>
+          range(p, cut.face) <= 5 &&
+          !blocked(p) &&
+          w.block(p) === "stone" &&
+          !recessedStone(w, p),
+      )
+      .flatMap((p) => quarryStands(w, c.position, p, blocked));
+    for (const from of [...stands, cut.from]) {
+      if (key(cell(c.position)) === key(from) || blocked(from)) continue;
+      const step = move(from, "採取後に岩肌を見直す", 0.35);
+      if (
+        step.op?.kind === "move_to" &&
+        local(step.op.position) &&
+        eligible(step) &&
+        surfaceRoutes(
+          w,
+          c.position,
+          (q) => restricted(q) || risk(q),
+          Math.min(6, Math.ceil(outbound(step.op.position)) - 1),
+        )(from)
+      ) {
+        if (commit) delete memory.quarryCut;
+        return step;
+      }
+    }
   }
   // Revisit the vantage once. A later decision must see the face again
   // before it may dig. Budget the detour as well as the return to the kiln.

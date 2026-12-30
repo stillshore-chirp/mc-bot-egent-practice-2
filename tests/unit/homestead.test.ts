@@ -2143,6 +2143,121 @@ it.each(["time", "short", "cut off"])(
 );
 
 it.each([
+  "revisit",
+  "seen row",
+  "spent row",
+  "denied row",
+  "due",
+  "no pickup",
+  "not cut",
+  "enough",
+  "blocked",
+  "other load",
+  "risk",
+  "preview",
+] as const)(
+  "rechecks the last cut once after collecting the stone during smelting (%s)",
+  (mode) => {
+    vi.useFakeTimers();
+    const { c, stock, state, put, w } = fixture();
+    const furnace = offset(origin, -2, 0);
+    const site = offset(origin, 0, -1, 6);
+    const face = offset(origin, 3, 0);
+    put(furnace, "furnace");
+    put(face, "stone");
+    put(offset(face), "grass_block");
+    put(offset(site, 0, -1), "dirt");
+    for (let x = 0; x <= 3; x++) put(offset(origin, x, -1), "stone");
+    state.repairs.push({
+      position: site,
+      dimension: c.dimension,
+      item: "stone_bricks",
+      evidence: "blast",
+      at: Date.now() - 20000,
+    });
+    state.smelting = {
+      position: furnace,
+      dimension: c.dimension,
+      ore: "raw_iron",
+      count: 4,
+      check: Date.now() + 40000,
+    };
+    Object.assign(stock, {
+      stone_pickaxe: 1,
+      stone_sword: 1,
+      bread: 8,
+      torch: 32,
+      stick: 4,
+      cobblestone: 2,
+    });
+    const planner = new Provisioner();
+    const storage = new Stores();
+    let seen = true;
+    const second = offset(face, 0, 0, 1);
+    const row = mode.endsWith("row");
+    if (row) {
+      put(second, "stone");
+      put(offset(second), "grass_block");
+      for (let x = 1; x <= 3; x++) put(offset(origin, x, -1, 1), "stone");
+    }
+    const world = {
+      ...w,
+      exposedStone: () => (seen ? (row ? [face, second] : [face]) : []),
+    };
+    const held = {
+      ...view,
+      self: { ...view.self, equipment: { hand: { name: "stone_pickaxe" } } },
+    } as unknown as PlayerBodyObservation;
+    const next = (stage: "selection" | "preview" = "selection") =>
+      planner.next(
+        state,
+        world,
+        c,
+        held,
+        storage,
+        (p) => !seen && mode === "risk" && key(p) === key(origin),
+        stage,
+      )?.op;
+    expect(next(mode === "preview" ? "preview" : "selection")).toMatchObject({
+      kind: "dig",
+      position: face,
+    });
+    seen = false;
+    if (mode === "spent row") put(second, "air");
+    if (mode === "denied row")
+      state.zones.push({
+        id: 1,
+        kind: "deny",
+        dimension: c.dimension,
+        a: second,
+        b: second,
+      });
+    c.position = offset(origin, 2, 0);
+    if (mode !== "not cut") put(face, "air");
+    if (mode !== "no pickup") stock.cobblestone = mode === "enough" ? 4 : 3;
+    if (mode === "other load") state.smelting.check += 10000;
+    if (mode === "blocked") {
+      put(offset(origin, 1, 0), "stone");
+      put(offset(origin, 1, 1), "stone");
+    }
+    vi.advanceTimersByTime(mode === "due" ? 35000 : 4000);
+    if (mode === "revisit" || row) {
+      const move = {
+        kind: "move_to",
+        position:
+          mode === "seen row"
+            ? { x: 1.5, y: 64, z: 1.5 }
+            : { x: 0.5, y: 64, z: 0.5 },
+      };
+      expect(next("preview")).toMatchObject(move);
+      expect(next()).toMatchObject(move);
+      vi.advanceTimersByTime(3500);
+    }
+    expect(next()).toBeUndefined();
+  },
+);
+
+it.each([
   "short",
   "due",
   "enough",

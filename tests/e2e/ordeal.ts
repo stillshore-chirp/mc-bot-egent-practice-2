@@ -497,6 +497,8 @@ export async function verifyOrdeal(
       "quarry-edge": () => quarryEdgeTrial(client, body, r, bot),
       "paving-hidden": () =>
         pavingWhileSmeltingTrial(client, body, r, bot, owner, "hidden"),
+      "paving-row": () =>
+        pavingWhileSmeltingTrial(client, body, r, bot, owner, "row"),
       "paving-diagonal": () =>
         pavingWhileSmeltingTrial(client, body, r, bot, owner, "diagonal"),
       "paving-while-smelting": () =>

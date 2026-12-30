@@ -226,6 +226,20 @@ export class SupplyMemory {
     until: number;
   }[] = [];
   nextQuarryLook = 0;
+  quarryFaces?: {
+    dimension: string;
+    furnace: Point;
+    check: number;
+    faces: Point[];
+  };
+  quarryCut?: {
+    from: Point;
+    face: Point;
+    dimension: string;
+    held: number;
+    furnace: Point;
+    check: number;
+  };
   quarryScouts: { position: Point; dimension: string; until: number }[] = [];
   kilnSeen?: { position: Point; dimension: string; until: number };
   shores: { p: Point; dimension: string; until: number }[] = [];
