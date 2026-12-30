@@ -203,11 +203,13 @@ export async function fieldClimbTrial(
     | "replacement"
     | "washout"
     | "deficit"
+    | "lost"
     | "trampled" = "ripe",
 ) {
   const margin = stage === "margin",
     starving = stage === "starving",
-    trampled = stage === "trampled",
+    lost = stage === "lost",
+    trampled = stage === "trampled" || lost,
     replacement = stage === "replacement",
     deficit = replacement || stage === "deficit" || trampled,
     screened = stage === "screened",
@@ -251,7 +253,9 @@ export async function fieldClimbTrial(
       garden: {
         dimension,
         anchor:
-          replacement || stage === "flooded" ? { ...anchor, z: -14 } : anchor,
+          lost || replacement || stage === "flooded"
+            ? { ...anchor, z: -14 }
+            : anchor,
         plots: screened
           ? [
               anchor,
@@ -388,7 +392,7 @@ export async function fieldClimbTrial(
         ].join("-"),
     );
     if (
-      ((stage === "flooded" || replacement) &&
+      ((stage === "flooded" || replacement || lost) &&
         w.block({ ...anchor, z: -14 }) !== "water") ||
       start.health !== (margin || replacement ? 20 : 13) ||
       start.food !== (starving ? 0 : margin || replacement ? 14 : 16) ||
