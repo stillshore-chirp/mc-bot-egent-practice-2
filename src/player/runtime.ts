@@ -41,6 +41,7 @@ import {
   burialExit,
   lavaExit,
   blockedInflow,
+  blastWatchRadius,
   visibleThreats,
   mealContact,
   mealCover,
@@ -2336,6 +2337,8 @@ export class CompanionRuntime {
     const stillClose = pursuer
       ? this.#body.trackContact?.(pursuer.id, 7)
       : undefined;
+    const blastContact =
+      creeper && this.#body.trackContact?.(creeper.id, blastWatchRadius);
     const nearby = throwing && this.#body.trackContact?.(throwing.id, 16);
     this.#escapingSince = now;
     if (
@@ -2378,7 +2381,7 @@ export class CompanionRuntime {
       );
       if (this.#isBodyDispatchAllowed(generation)) {
         if (!lava && !s.inWater && op.kind === "move_to" && result.confirmed) {
-          if (creeper) this.#escape.blastTurn(v, now);
+          if (creeper) this.#escape.blastTurn(v, now, blastContact);
           // A witnessed pursuit can outlast line of sight at a closed door.
           // Keep no target coordinates and never renew it from a hidden mob.
           if (nearby) {

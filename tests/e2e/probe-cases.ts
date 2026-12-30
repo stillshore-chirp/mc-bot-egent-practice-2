@@ -194,6 +194,7 @@ export const cases = [
   "blast-alley",
   "blast-crossing",
   "blast-pocket",
+  "blast-bend",
   "armored-fixed",
   "armored-return",
   "repair-order",

@@ -82,6 +82,7 @@ export class EscapePolicy {
   #escapeUntil = 0;
   #blastExitUntil = 0;
   #blastOrigin: PlayerBodyObservation["self"]["position"] | undefined;
+  #recentBlast: (() => boolean) | undefined;
   #recentMelee: (() => boolean) | undefined;
   #lastRetreat: PlayerBodyObservation["self"]["position"] | undefined;
   #retreatTrail: {
@@ -126,6 +127,7 @@ export class EscapePolicy {
   newLife(now: number) {
     this.clearMealContact();
     this.#recentMelee = undefined;
+    this.#recentBlast = undefined;
     this.respawnAt = now;
     this.#escapeUntil = 0;
     this.#blastExitUntil = 0;
@@ -216,20 +218,40 @@ export class EscapePolicy {
     // never a direction: steer away from our own previous footing.
     const recentMelee = this.#recentMelee;
     this.#recentMelee = undefined;
-    const arc =
+    const recentBlast = this.#recentBlast;
+    this.#recentBlast = undefined;
+    const origin = this.#blastOrigin;
+    const clearing =
       !near &&
       !lava &&
       !hurt &&
       !s.inWater &&
       !v.window &&
       now < this.#blastExitUntil &&
-      this.#blastOrigin &&
+      origin?.dimension === v.dimension;
+    const arc =
+      clearing &&
       (v.dimension === "overworld" || v.dimension === "minecraft:overworld")
-        ? finishBlastTurn(v, room?.landmarks?.home, this.#blastOrigin)
+        ? finishBlastTurn(v, room?.landmarks?.home, origin)
+        : undefined;
+    // Outside the home arc, extend a confirmed escape by just one leg.
+    // A lost or distant contact cannot keep renewing this turn.
+    const blindTurn =
+      !arc &&
+      clearing &&
+      !s.inLava &&
+      !s.onFire &&
+      !s.suffocating &&
+      !missiles.length &&
+      (s.food ?? 0) > 6 &&
+      Math.hypot(origin.x - s.position.x, origin.z - s.position.z) >= 1 &&
+      recentBlast?.()
+        ? origin
         : undefined;
     if (!arc) this.#blastOrigin = undefined;
     const bend =
       arc ??
+      blindTurn ??
       (!near &&
       !lava &&
       !s.inWater &&
@@ -332,6 +354,7 @@ export class EscapePolicy {
     return {
       intercepted,
       arc,
+      blindTurn,
       bend,
       missiles,
       rangedDanger,
@@ -476,7 +499,9 @@ export class EscapePolicy {
                 v,
                 map,
                 hazards,
-                (p) => !room?.excludes(p, v.dimension),
+                danger.blindTurn
+                  ? permitted
+                  : (p) => !room?.excludes(p, v.dimension),
                 this.#failedExits,
                 !breakArc && (!freshLife || clearOfSpawn) ? home : undefined,
                 sameSpawn ? fatal.to : undefined,
@@ -547,7 +572,8 @@ export class EscapePolicy {
     };
     return { swim, pursuer, melee, hazards, exit };
   }
-  blastTurn(v: PlayerBodyObservation, now: number) {
+  blastTurn(v: PlayerBodyObservation, now: number, contact?: () => boolean) {
+    this.#recentBlast = contact;
     const s = v.self;
     this.#blastExitUntil = this.#escapeUntil;
     // Keep the recent stretch of our own path as the inside
