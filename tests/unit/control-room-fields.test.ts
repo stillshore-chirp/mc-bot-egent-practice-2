@@ -869,6 +869,11 @@ it.each([
   "lost",
   "walk",
   "walk across",
+  "bank",
+  "bank rotated",
+  "bank gap",
+  "bank blocked",
+  "bank protected",
   "fed",
   "fed unknown",
   "fed survivor",
@@ -923,9 +928,22 @@ it.each([
     if (mode !== "dry") blocks.set(key(water), "water");
     blocks.set(key(grass), "short_grass");
     blocks.set(key({ ...grass, y: 69 }), "grass_block");
-    const plots = [2, 3].flatMap((x) => [0, 1].map((z) => ({ x, y: 69, z })));
+    const narrow = mode.startsWith("bank");
+    const plots = narrow
+      ? [1, 2, 3, 4].map((i) =>
+          mode === "bank rotated"
+            ? { x: 4, y: 69, z: i - 1 }
+            : { x: i + 1, y: 69, z: 1 },
+        )
+      : [2, 3].flatMap((x) => [0, 1].map((z) => ({ x, y: 69, z })));
     for (const p of plots)
       blocks.set(key(p), mode === "no soil" ? "dirt_path" : "grass_block");
+    const middle = plots[1];
+    if (!middle) throw Error("incomplete bank");
+    if (mode === "bank gap") blocks.set(key(middle), "water");
+    if (mode === "bank blocked") blocks.set(key({ ...middle, y: 71 }), "stone");
+    if (mode === "bank protected")
+      s.zones = [{ id: 1, dimension, kind: "protect", a: middle, b: middle }];
     if (mode === "starter") {
       s.garden = {
         dimension,
@@ -966,7 +984,8 @@ it.each([
     );
     const step = room.provision(view, () => false);
     const cut = { kind: "dig", position: grass };
-    if (mode === "lost" || mode === "starter") expect(step?.op).toEqual(cut);
+    if (["lost", "starter", "bank", "bank rotated"].includes(mode))
+      expect(step?.op).toEqual(cut);
     else if (mode.startsWith("walk"))
       expect(step).toMatchObject({
         op: { kind: "move_to" },

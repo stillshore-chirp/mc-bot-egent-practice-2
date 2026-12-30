@@ -541,6 +541,7 @@ export class Provisioner {
       (journey.dimension !== c.dimension ||
         (journey.returning &&
           !journey.surfaceFuel &&
+          !journey.fieldTimber &&
           range(c.position, front?.work ?? journey.home) <= 12))
     )
       this.memory.timberTrip = undefined;
@@ -1189,6 +1190,9 @@ export class Provisioner {
           return true;
       }
       if (
+        (a.fieldTimber &&
+          c.position.y > front.work.y + 5 &&
+          p.y > front.work.y + 5) ||
         a.replacePickAtBench ||
         (a.storage && a.pickSpace) ||
         "repair" in a ||
@@ -1602,6 +1606,8 @@ export class Provisioner {
       recoveryBase && range(recoveryBase, p) > 8;
     // Use the same boundary as retreat, including while a meal is still
     // regenerating health. Apply only to work, not food or escape routes.
+    const fieldReversal = (p: Point) =>
+      weakened || recentlyContestedWork(s, c.dimension, p, now);
     const reversesWork = (p: Point) =>
       overworld &&
       !!outsideRecovery(p) &&
@@ -1919,7 +1925,13 @@ export class Provisioner {
     });
     if (resumeTreeAction) return resumeTreeAction;
     const trip = this.memory.timberTrip;
-    if (trip && reversesWork(trip.target)) trip.returning = true;
+    if (
+      trip &&
+      (trip.fieldTimber
+        ? fieldReversal(trip.target)
+        : reversesWork(trip.target))
+    )
+      trip.returning = true;
     if (
       trip?.surfaceFuel &&
       trip.returning &&
@@ -3726,7 +3738,6 @@ export class Provisioner {
     const wood = Object.keys(choices).filter(
       (k) => k.endsWith("_log") && total(k) > 0,
     );
-    const timberSearches = new Map<string, Action | undefined>();
     const missingHandle =
       front &&
       !pickCount &&
@@ -3778,26 +3789,29 @@ export class Provisioner {
     // cutting, collecting and reorienting. Only screen new optional trips.
     const fitsBreak = (p: Point, home: Point) =>
       35000 + 1000 * (range(p, c.position) + range(p, home)) <= breakLeft;
-    const tree = treeSearch(context, {
-      underground,
-      needWood,
-      surfaceFuel,
-      departure: () =>
-        (missingHandle || surfaceFuel) &&
-        !this.memory.timberTrip &&
-        !s.locks.includes("craft")
-          ? supplyExit(context, fedForWork, restricted, workEligible)?.step
-          : undefined,
-      timberSearches,
-      exp,
-      reversesWork,
-      workshopBreak,
-      fitsBreak,
-      dig,
-      workEligible,
-      memory: this.memory,
-      prospecting: this.prospect,
-    });
+    const treesFor = (fieldTimber = false) =>
+      treeSearch(context, {
+        fieldTimber,
+        underground,
+        needWood,
+        surfaceFuel,
+        departure: () =>
+          (missingHandle || surfaceFuel) &&
+          !this.memory.timberTrip &&
+          !s.locks.includes("craft")
+            ? supplyExit(context, fedForWork, restricted, workEligible)?.step
+            : undefined,
+        timberSearches: new Map<string, Action | undefined>(),
+        exp,
+        reversesWork: fieldTimber ? fieldReversal : reversesWork,
+        workshopBreak,
+        fitsBreak,
+        dig,
+        workEligible: fieldTimber ? eligible : workEligible,
+        memory: this.memory,
+        prospecting: this.prospect,
+      });
+    const tree = treesFor();
     if (
       missingHandle &&
       !s.smelting &&
@@ -3844,7 +3858,7 @@ export class Provisioner {
       bedTimber,
       drop,
       fallenLogs,
-      tree,
+      tree: this.memory.timberTrip?.fieldTimber ? treesFor(true) : tree,
       upkeep,
       total,
       free,
@@ -3865,24 +3879,26 @@ export class Provisioner {
         (p) =>
           !restricted(p) && eligible(dig(p, "stone", "露出した自然石を採取")),
       );
-    const materials = recipeSearch(context, {
-      take,
-      drop,
-      free,
-      gatherSand,
-      choices,
-      total,
-      capacity,
-      sources,
-      naturalStone,
-      dig,
-      tree,
-      wood,
-      fallenLogs,
-      needMeal,
-      outsideRecovery,
-      memory: this.memory,
-    });
+    const recipesFor = (tree: ReturnType<typeof treeSearch>) =>
+      recipeSearch(context, {
+        take,
+        drop,
+        free,
+        gatherSand,
+        choices,
+        total,
+        capacity,
+        sources,
+        naturalStone,
+        dig,
+        tree,
+        wood,
+        fallenLogs,
+        needMeal,
+        outsideRecovery,
+        memory: this.memory,
+      });
+    const materials = recipesFor(tree);
     // The workshop and furnace share the same long approach. When it
     // stalled, use available field supplies before targeting the next cell.
     const stall = this.stalledDelivery;
@@ -4051,8 +4067,13 @@ export class Provisioner {
         s.garden?.plots.some((p) => key(offset(p)) === key(contact.target)))
         ? contact.target
         : undefined;
+    // Do not walk past a stocked pantry on the way to a known washout.
+    // Contact can expire during the climb or be lost across a restart.
     if (
-      blockedField &&
+      (blockedField ||
+        (c.food <= 6 &&
+          s.garden?.dimension === c.dimension &&
+          gardenLost(w, s.garden))) &&
       (c.food <= 6 || needMeal) &&
       !v.self.inWater &&
       reserveAllowed
@@ -4081,14 +4102,17 @@ export class Provisioner {
         const meal = stores.fetch(c, ["rotten_flesh"], 1);
         if (
           eligible(meal) &&
-          (lostField || range(c.position, meal.storage.position) <= 24) &&
+          ((blockedField && lostField) ||
+            range(c.position, meal.storage.position) <= 24) &&
           !risk(meal.storage.position) &&
           w.safeApproach?.(meal.storage.position, "supply") === true
         )
           return choose(
             meal,
             "食料の補充",
-            "畑で接敵したため備蓄の非常食を確保",
+            blockedField
+              ? "畑で接敵したため備蓄の非常食を確保"
+              : "流失した畑への途中で非常食を確保",
           );
       }
     }
@@ -4098,7 +4122,10 @@ export class Provisioner {
       const task =
         take(hoes, 1) ??
         drop(hoes) ??
-        materials((free.cobblestone ?? 0) >= 2 ? "stone_hoe" : "wooden_hoe", 1);
+        recipesFor(treesFor(true))(
+          (free.cobblestone ?? 0) >= 2 ? "stone_hoe" : "wooden_hoe",
+          1,
+        );
       if (eligible(task)) return task;
     });
     if (restart) return choose(restart, "食料の補充", "水辺で作付けを再開");
@@ -5994,9 +6021,11 @@ export class Provisioner {
         (op.kind === "move_to" && !a.expectedBlock))
     )
       this.oreArrival = undefined;
-    const base = a.surfaceFuel
-      ? surfaceBase(s)
-      : (residence(s, w, before)?.work ?? surfaceBase(s));
+    const base = a.fieldTimber
+      ? (this.memory.timberTrip?.home ?? before.position)
+      : a.surfaceFuel
+        ? surfaceBase(s)
+        : (residence(s, w, before)?.work ?? surfaceBase(s));
     if (
       ok &&
       stem &&
@@ -6023,7 +6052,8 @@ export class Provisioner {
         range(w.context().position, base) > workshopRecheckRadius;
       if (
         outside ||
-        ((a.bedding || a.repairWood) && op.kind === "move_to") ||
+        ((a.bedding || a.repairWood || a.fieldTimber) &&
+          op.kind === "move_to") ||
         distance > 24 ||
         this.memory.timberTrip ||
         a.surfaceFuel ||
@@ -6034,6 +6064,7 @@ export class Provisioner {
         const surface = surfaceBase(s);
         this.memory.timberTrip ??= {
           home: base,
+          ...(a.fieldTimber ? { fieldTimber: true as const } : {}),
           surfaceDeparture: !!surface && surface.y - before.position.y < 8,
           ...(a.surfaceFuel ? { surfaceFuel: true as const } : {}),
           ...(a.relayFuel ? { relayFuel: true as const } : {}),

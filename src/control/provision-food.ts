@@ -424,6 +424,7 @@ export function firstFieldSearch(
     restricted,
     risk,
     eligible,
+    checks,
   }: SupplyContext,
   {
     planting,
@@ -498,7 +499,12 @@ export function firstFieldSearch(
             (!!prepareHoe && w.safeApproach?.(offset(p), "supply") === false),
           prepareHoe ? planting : eligible,
           drop(["wheat_seeds"], false, (d) => !risk(d.position)),
-          prepareHoe ? { prepareHoe } : undefined,
+          prepareHoe
+            ? {
+                prepareHoe,
+                reject: (reason) => checks.reject("畑の再建", reason),
+              }
+            : undefined,
         );
       }
     }
