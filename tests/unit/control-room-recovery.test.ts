@@ -232,6 +232,7 @@ it.each([
   "wet at camp",
   "empty at surface",
   "unripe",
+  "unripe after injury",
   "unripe with bread below",
   "unripe with wheat",
   "unripe with empty plot",
@@ -353,7 +354,14 @@ it.each([
                 : mode === "landing" || mode === "grounded"
                   ? { ...origin, y: 70.23 }
                   : origin,
-          health: mode === "healthy" || departure ? 20 : unripe ? 13 : 4,
+          health:
+            mode === "healthy" || departure
+              ? 20
+              : mode === "unripe after injury"
+                ? 10
+                : unripe
+                  ? 13
+                  : 4,
           food: departure
             ? mode === "unripe with margin"
               ? 16
@@ -416,7 +424,11 @@ it.each([
       undefined,
       mode === "unchanged",
     );
-    if (mode === "unripe" || mode === "unripe at threshold") {
+    if (
+      mode === "unripe" ||
+      mode === "unripe after injury" ||
+      mode === "unripe at threshold"
+    ) {
       expect(action).toBeUndefined();
       expect(room.decisions[0]?.reason).toContain("小麦の生育");
       expect(room.awaitingHarvest).toBe(true);

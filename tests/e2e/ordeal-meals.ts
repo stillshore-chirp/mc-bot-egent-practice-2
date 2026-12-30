@@ -482,7 +482,7 @@ export async function fieldClimbTrial(
       high = (deficit && !supplied) || margin || washout ? 208 : work.y,
       harvested = false,
       crafted = false;
-    for (let i = 0; i < 160; i++) {
+    for (let i = 0; i < (supplied ? 240 : 160); i++) {
       await delay(250);
       if (
         delayed &&
@@ -589,6 +589,24 @@ export async function fieldClimbTrial(
                 (replacement ? " if block 16 208 -14 wheat[age=0]" : ""),
             );
             if ((await readScore(r, "#sown", "fixture")) !== 1) return false;
+            // Leave the new crop unripe across an idle decision. Immediate
+            // growth masks an unrelated exploration trip when injured.
+            if (supplied) {
+              const sown = new Date().toISOString();
+              let waited = false;
+              for (let tick = 0; tick < 22; tick++) {
+                await delay(250);
+                if (room.awaitingHarvest) waited = true;
+              }
+              const during = store.readOutcomeHistory({
+                from: sown,
+                to: new Date().toISOString(),
+                limit: 80,
+              }).records;
+              if (!waited || during.some((e) => e.operation.kind === "move_to"))
+                return false;
+              checkpoint("field-waited");
+            }
             await r.command("fill 15 208 -13 17 208 -13 wheat[age=7]");
             checkpoint("field-three-crops");
             ripened = true;
