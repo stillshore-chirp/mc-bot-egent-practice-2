@@ -269,3 +269,76 @@ it.each([
     expect(step.op.position.x).toBe(0.5);
   } else expect(step.op.position.x).toBeGreaterThan(4);
 });
+
+it.each([
+  "switch",
+  "only",
+  "expired",
+  "new life",
+  "different dimension",
+  "no history",
+  "later leg",
+])(
+  "compares exits when a creeper appears just after a short melee retreat (%s)",
+  (mode) => {
+    const policy = new EscapePolicy();
+    const origin = makeObservation();
+    Object.assign(origin.self.position, { x: 0.5, z: -2.5, y: 63 });
+    if (mode === "different dimension") {
+      Object.assign(origin, { dimension: "the_nether" });
+      Object.assign(origin.self.position, { dimension: "the_nether" });
+    }
+    const now = 40000;
+    policy.begin(now, false);
+    if (mode !== "no history") {
+      policy.recordStep(origin, now);
+      policy.recordContact(origin, undefined, now);
+    }
+    if (mode === "new life") policy.newLife(now + 200);
+    if (mode === "later leg") policy.recordStep(makeObservation(), now + 200);
+    const mob = {
+      ...hostileEntity(2, 6),
+      name: "creeper",
+      distance: 6,
+      position: { x: 0.5, y: 64, z: 6.5, dimension: "overworld" },
+    };
+    const v = makeObservation({
+      health: 12,
+      food: 13,
+      nearbyHostiles: makeNearbyHostiles([mob]),
+    });
+    Object.assign(v.self.position, { x: 0.5, y: 64, z: 0.5 });
+    const map = {
+      cell: ({ x, y, z }: { x: number; y: number; z: number }) => {
+        const side = mode !== "only" && z === 0 && x >= 1 && x <= 5;
+        if (!side && !(x === 0 && z >= -3 && z <= 7)) return "stone";
+        return y < (z < 0 ? 63 : 64) ? "stone" : "air";
+      },
+      targets: () => [],
+    };
+    const ctx = {
+      v,
+      mobs: [mob],
+      room: undefined,
+      map,
+      permitted: () => true,
+      hurt: false,
+      chase: true,
+      freshLife: false,
+      lava: undefined,
+      travelThreat: undefined,
+      now: now + (mode === "expired" ? 7000 : 1000),
+    };
+    const danger = policy.assess(
+      ctx,
+      { knownFoodInventory: () => [], isRoutineFood: () => false },
+      false,
+      () => undefined,
+    );
+    if (!danger) throw Error();
+    const op = policy.route(ctx, danger).exit().op;
+    if (op?.kind !== "move_to") throw Error();
+    if (mode === "switch") expect(op.position.x).toBeGreaterThan(4);
+    else expect(op.position.z).toBeLessThan(-2);
+  },
+);

@@ -502,12 +502,16 @@ export class EscapePolicy {
         ? mobs.find((m) => meleeInReach(v, [m]))
         : undefined;
     const melee = !!pursuer && !freshLife;
-    // A shooter can become the only visible threat one turn after
-    // melee contact. Keep our own departure point, not a hidden target.
+    // A shooter or a newly visible creeper can take over the pursuit.
+    // For a blast, penalize turning back only on the next leg after
+    // melee contact. The sole way out must still be available.
     const last = this.#lastRetreat;
     const previous =
       last?.dimension === v.dimension &&
-      (melee || (now - last.at < escapeDuration && mobs.some(canShoot)))
+      (melee ||
+        (now - last.at < escapeDuration &&
+          (mobs.some(canShoot) ||
+            (last.at === this.#retreatTrail.at(-1)?.at && blastThreat(mobs)))))
         ? last
         : undefined;
 
