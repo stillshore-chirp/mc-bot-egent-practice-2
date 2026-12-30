@@ -139,7 +139,7 @@ import {
   workRetry,
 } from "./provision-policy.js";
 import { quarryStands } from "./quarry.js";
-import { Garden, canCultivate, hoes } from "./garden.js";
+import { Garden, canCultivate, hoes, plotsWashedOut } from "./garden.js";
 import { drySandEdge } from "./yard.js";
 import {
   expansionRadius,
@@ -1772,17 +1772,16 @@ export class Provisioner {
         : undefined;
     // Exhaust nearby harvests before opening a reserve. Do not climb
     // out of the mine for an unobserved field with a meal in reach.
-    const canTakeReserve =
-      needMeal &&
+    const reserveAllowed =
       !breakingOff &&
       !threatened &&
-      !c.stock.rotten_flesh &&
       !v.self.inLava &&
       !v.self.onFire &&
       !v.self.suffocating &&
       (v.self.oxygen ?? 20) > 5 &&
       !s.locks.includes("equip") &&
       !s.locks.includes("use");
+    const canTakeReserve = needMeal && reserveAllowed && !c.stock.rotten_flesh;
     const reserveMeal = canTakeReserve
       ? storedMeal(context, "reserve")
       : undefined;
@@ -4005,22 +4004,41 @@ export class Provisioner {
         s.garden?.plots.some((p) => key(offset(p)) === key(contact.target)))
         ? contact.target
         : undefined;
-    if (
-      blockedField &&
-      recoveryField &&
-      c.food === 0 &&
-      !v.self.inWater &&
-      canTakeReserve &&
-      canReceive(v.self.inventory, "rotten_flesh")
-    ) {
-      const meal = stores.fetch(c, ["rotten_flesh"], 1);
+    if (blockedField && c.food <= 6 && !v.self.inWater && reserveAllowed) {
+      // Once the entire crop is gone, switch to the normal last-resort
+      // food threshold. Waiting for starvation spends the trip's health.
+      const lostField =
+        s.garden &&
+        !food.some((item) => c.stock[item]) &&
+        !free.wheat_seeds &&
+        !free.hay_block &&
+        (free.wheat ?? 0) < 3 &&
+        !w.foodCrops?.().length &&
+        plotsWashedOut(w, s.garden);
+      if (lostField && c.stock.rotten_flesh) {
+        // Yield to meal upkeep before another trip. It checks ordinary
+        // drops, threats and consumption permissions at the point of use.
+        checks.add("食料", "畑の消失後に手持ちの非常食を再評価");
+        return;
+      }
       if (
-        eligible(meal) &&
-        range(c.position, meal.storage.position) <= 24 &&
-        !risk(meal.storage.position) &&
-        w.safeApproach?.(meal.storage.position, "supply") === true
-      )
-        return choose(meal, "食料の補充", "畑で接敵したため備蓄の非常食を確保");
+        !c.stock.rotten_flesh &&
+        (lostField || (recoveryField && c.food === 0)) &&
+        canReceive(v.self.inventory, "rotten_flesh")
+      ) {
+        const meal = stores.fetch(c, ["rotten_flesh"], 1);
+        if (
+          eligible(meal) &&
+          (lostField || range(c.position, meal.storage.position) <= 24) &&
+          !risk(meal.storage.position) &&
+          w.safeApproach?.(meal.storage.position, "supply") === true
+        )
+          return choose(
+            meal,
+            "食料の補充",
+            "畑で接敵したため備蓄の非常食を確保",
+          );
+      }
     }
     const fieldRouteAction = fieldRoute(context, {
       detour: blockedField,

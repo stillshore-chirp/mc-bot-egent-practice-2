@@ -774,6 +774,14 @@ export async function verifyOrdeal(
         withFixedGround(r, () =>
           fieldClimbTrial(client, body, r, bot, owner, create),
         ),
+      "field-depleted": () =>
+        withFixedGround(r, () =>
+          fieldMealTrial(client, body, r, bot, owner, create, "depleted"),
+        ),
+      "field-distant": () =>
+        withFixedGround(r, () =>
+          fieldMealTrial(client, body, r, bot, owner, create, "distant"),
+        ),
       "field-reserve": () =>
         withFixedGround(r, () =>
           fieldMealTrial(client, body, r, bot, owner, create, "starving"),

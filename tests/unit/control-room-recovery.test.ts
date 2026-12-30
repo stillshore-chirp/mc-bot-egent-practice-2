@@ -1281,6 +1281,13 @@ it.each([
   "reserve",
   "reserve unsafe",
   "reserve too far",
+  "reserve lost",
+  "reserve lost low",
+  "reserve lost fed",
+  "reserve lost low bread",
+  "reserve lost unsafe",
+  "reserve lost seeds",
+  "reserve lost unknown",
   "early detour",
   "healthy detour",
   "healthy unsafe",
@@ -1323,7 +1330,13 @@ it.each([
       { position: chest, dimension, stock: { bread: 2 }, space: {}, at: start },
     ];
   const supplies = mode.startsWith("reserve");
-  const pantry = { x: mode === "reserve too far" ? 45 : 26, y: 68, z: -5 };
+  const lost = mode.startsWith("reserve lost");
+  const low = mode.startsWith("reserve lost low");
+  const pantry = {
+    x: mode === "reserve too far" || lost ? 45 : 26,
+    y: 68,
+    z: -5,
+  };
   if (supplies) {
     s.storageMemory = [
       {
@@ -1331,7 +1344,9 @@ it.each([
         dimension,
         stock: {
           rotten_flesh: 27,
-          ...(mode === "reserve ordinary" ? { bread: 2 } : {}),
+          ...(mode === "reserve ordinary" || mode === "reserve lost low bread"
+            ? { bread: 2 }
+            : {}),
         },
         space: {},
         at: start,
@@ -1356,21 +1371,46 @@ it.each([
     mode.startsWith("healthy")
   )
     blocks.set(key(other), "farmland");
-  let position = mode === "bread" ? { ...work, x: 7 } : work;
+  if (lost) {
+    for (const p of s.garden.plots) blocks.set(key(p), "water");
+  }
+  let position =
+    low || mode === "reserve lost fed"
+      ? { x: 12, y: 68, z: 0 }
+      : mode === "bread"
+        ? { ...work, x: 7 }
+        : work;
   let visible = false;
   const room = new ControlRoom(
     store,
     {
       ...world,
+      block: (p) =>
+        mode === "reserve lost unknown" && key(p) === key(other)
+          ? null
+          : world.block(p),
       context: () => ({
         ...world.context(),
         position,
-        health: mode.startsWith("healthy") ? 17 : 11,
-        food: starving ? 0 : mode.startsWith("healthy") ? 14 : 8,
+        health:
+          low || mode === "reserve lost fed"
+            ? 13
+            : mode.startsWith("healthy")
+              ? 17
+              : 11,
+        food: low
+          ? 6
+          : mode === "reserve lost fed"
+            ? 7
+            : starving
+              ? 0
+              : mode.startsWith("healthy")
+                ? 14
+                : 8,
         stock: {
           iron_pickaxe: 1,
           stone_hoe: 1,
-          wheat_seeds: 4,
+          wheat_seeds: lost && mode !== "reserve lost seeds" ? 0 : 4,
           raw_iron: 33,
           torch: 5,
         },
@@ -1380,7 +1420,7 @@ it.each([
       safeApproach: (p: Point) =>
         mode === "healthy unsafe"
           ? false
-          : mode !== "reserve unsafe" || key(p) !== key(pantry),
+          : !mode.endsWith("unsafe") || key(p) !== key(pantry),
     },
     agent,
   );
@@ -1446,7 +1486,15 @@ it.each([
       expect(action?.visitField).not.toBe(true);
     if (mode === "hunger" || mode === "no route" || mode === "protected soil")
       expect(action?.op).toEqual(first.op);
-    if (mode === "reserve")
+    if (mode === "reserve lost low bread")
+      expect(action?.take?.item).toBe("bread");
+    if (lost && mode !== "reserve lost" && mode !== "reserve lost low")
+      expect(action?.take?.item).not.toBe("rotten_flesh");
+    if (
+      mode === "reserve" ||
+      mode === "reserve lost" ||
+      mode === "reserve lost low"
+    )
       expect(action).toMatchObject({
         take: { item: "rotten_flesh", count: 1 },
         op: { kind: "move_to", position: { y: 68 } },

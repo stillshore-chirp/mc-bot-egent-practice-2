@@ -780,7 +780,8 @@ export async function fieldMealTrial(
   bot: string,
   owner: string,
   create: Create,
-  interruption?: "hurt" | "contact" | "starving" | "detour",
+  interruption?:
+    "hurt" | "contact" | "starving" | "detour" | "distant" | "depleted",
 ) {
   const store = CompanionStore.open(":memory:", { ownerUsername: owner });
   const w = client.survey;
@@ -788,10 +789,12 @@ export async function fieldMealTrial(
     crop = { ...anchor, y: 208 };
   const home = { x: 12, y: 208, z: -16 };
   const dimension = w.context().dimension;
-  const starving = interruption === "starving";
+  const depleted = interruption === "depleted";
+  const distant = interruption === "distant" || depleted;
+  const starving = interruption === "starving" || distant;
   const detour = interruption === "detour";
   const contact = interruption === "contact" || starving || detour;
-  const pantry = { x: 24, y: 208, z: -16 };
+  const pantry = { x: distant ? 54 : 24, y: 208, z: -16 };
   const work = { x: 7, y: 166, z: -16 };
   const relay = {
     dimension,
@@ -854,22 +857,25 @@ export async function fieldMealTrial(
       "fill -10 208 -20 18 212 -12 air",
       "fill 1 208 -17 1 210 -15 stone",
       "setblock -5 207 -15 water",
-      "setblock -5 207 -16 farmland[moisture=7]",
+      distant
+        ? "fill -5 207 -16 -5 207 -13 water"
+        : "setblock -5 207 -16 farmland[moisture=7]",
       ...(detour ? ["setblock -5 207 -13 farmland[moisture=7]"] : []),
-      "setblock -5 208 -16 wheat[age=6]",
+      ...(distant ? [] : ["setblock -5 208 -16 wheat[age=6]"]),
       "setblock -2 208 -14 crafting_table",
       ...(starving
         ? [
-            "fill 19 207 -20 26 207 -12 grass_block",
-            "fill 19 208 -20 26 212 -12 air",
-            "setblock 24 208 -16 chest",
-            "item replace block 24 208 -16 container.0 with rotten_flesh 27",
+            `fill 19 207 -20 ${pantry.x + 2} 207 -12 grass_block`,
+            `fill 19 208 -20 ${pantry.x + 2} 212 -12 air`,
+            `setblock ${pantry.x} 208 -16 chest`,
+            `item replace block ${pantry.x} 208 -16 container.0 with rotten_flesh 27`,
           ]
         : []),
       "tp " + bot + " 7.5 208 -15.5 90 0",
       "clear " + bot,
-      "give " + bot + " wheat 2",
-      "give " + bot + " wheat_seeds 1",
+      ...(distant
+        ? []
+        : ["give " + bot + " wheat 2", "give " + bot + " wheat_seeds 1"]),
       ...(starving
         ? []
         : [
@@ -877,16 +883,24 @@ export async function fieldMealTrial(
           ]),
       "effect give " +
         bot +
-        (starving ? " hunger 8 255 true" : " hunger 2 180 true"),
+        (depleted
+          ? " hunger 4 205 true"
+          : starving
+            ? " hunger 8 255 true"
+            : " hunger 2 180 true"),
     ])
       await r.command(cmd);
-    await delay(starving ? 8250 : 2250);
-    if (starving && w.context().food !== 0)
+    await delay(depleted ? 4250 : starving ? 8250 : 2250);
+    const initialFood = w.context().food;
+    if (
+      starving &&
+      (depleted ? initialFood < 1 || initialFood > 6 : initialFood !== 0)
+    )
       throw new SmokeError("WORLD_FIXTURE_FAILED");
     await r.command(
       "damage " +
         bot +
-        (detour ? " 3" : contact ? " 9" : " 4") +
+        (depleted ? " 7" : detour ? " 3" : contact ? " 9" : " 4") +
         " minecraft:generic",
     );
     await delay(600);
@@ -973,7 +987,21 @@ export async function fieldMealTrial(
           position: { x: 17.5, y: 208, z: -15.5 },
           range: 0.5,
         });
-        if (retreat.status !== "successful" || w.context().food !== 0)
+        const afterRetreat = w.context().food;
+        checkpoint(
+          "field-after-retreat-" +
+            retreat.status +
+            "-" +
+            String(w.context().health) +
+            "-" +
+            String(afterRetreat),
+        );
+        if (
+          retreat.status !== "successful" ||
+          (depleted
+            ? afterRetreat < 1 || afterRetreat > 6 || w.context().health !== 13
+            : afterRetreat !== 0)
+        )
           throw new SmokeError("MOVE_NOT_CONFIRMED");
         const plan = room.provision(
           await body.observe(),
@@ -1034,7 +1062,7 @@ export async function fieldMealTrial(
               " foodLevel",
           );
           await r.command(
-            "execute store result score #left fixture run data get block 24 208 -16 Items[0].count",
+            `execute store result score #left fixture run data get block ${pantry.x} 208 -16 Items[0].count`,
           );
           await r.command(
             "execute store result score #mob fixture run data get entity @e[tag=field_route,limit=1] Health 10",
@@ -1045,7 +1073,7 @@ export async function fieldMealTrial(
             "starving-fed-" + String(fed) + "-remaining-" + String(left),
           );
           return (
-            fed > 0 &&
+            fed > afterRetreat &&
             took >= 0 &&
             took < eaten &&
             left === 26 &&
