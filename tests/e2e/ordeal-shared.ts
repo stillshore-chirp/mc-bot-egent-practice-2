@@ -2,10 +2,13 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { inflateSync } from "node:zlib";
 import nbt from "prismarine-nbt";
-import type { Point } from "../../src/minecraft/survey.js";
+import { key, type Point } from "../../src/minecraft/survey.js";
 import { ControlRoom } from "../../src/control/room.js";
 import type { MineflayerClient } from "../../src/minecraft/mineflayer-client.js";
-import type { PlayerBody } from "../../src/minecraft/player-body.js";
+import type {
+  PlayerBody,
+  PlayerOperation,
+} from "../../src/minecraft/player-body.js";
 import type { CompanionRuntime } from "../../src/player/runtime.js";
 import type { CompanionStore } from "../../src/player/store.js";
 import { SmokeError } from "./server-checks.js";
@@ -73,6 +76,53 @@ export async function savedLight(serverDirectory: string, p: Point) {
   const i = ((p.y & 15) << 8) | ((p.z & 15) << 4) | (p.x & 15);
   const b = section?.BlockLight?.[i >> 1];
   return b == null ? 0 : (b >> ((i & 1) * 4)) & 15;
+}
+
+// A move can place a torch without producing a separate place outcome.
+// Observe only the callback made after the client sees the placement.
+// The callback alone is never evidence of the saved light level.
+export function observeRouteTorches(room: ControlRoom, dimension: string) {
+  const positions: Point[] = [];
+  const navigation = room.navigation.bind(room);
+  room.navigation = (d) => {
+    const access = navigation(d);
+    if (!access || d !== dimension) return access;
+    return {
+      ...access,
+      async lit(p, current) {
+        await access.lit(p, current);
+        if (current()) positions.push({ x: p.x, y: p.y, z: p.z });
+      },
+    };
+  };
+  return positions;
+}
+
+export function directTorches(
+  history: readonly { operation: PlayerOperation; status: string }[],
+) {
+  return history.flatMap(({ operation, status }) =>
+    operation.kind === "place" &&
+    operation.item === "torch" &&
+    status === "successful"
+      ? [operation.position]
+      : [],
+  );
+}
+
+export async function confirmDarkTorch(
+  dark: ReadonlySet<string>,
+  candidates: readonly Point[],
+  present: (p: Point) => Promise<boolean>,
+  readLight: (p: Point) => Promise<number>,
+) {
+  for (const p of candidates) {
+    if (!dark.has(key(p)) || !(await present(p))) continue;
+    const level = await readLight(p);
+    if (level !== 14) throw new SmokeError("SERVER_READBACK_MISMATCH");
+    return level;
+  }
+  return 0;
 }
 
 export function makeRoom(

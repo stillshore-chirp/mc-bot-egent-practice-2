@@ -171,6 +171,9 @@ import {
   checkpoint,
   makeRoom,
   savedLight,
+  observeRouteTorches,
+  confirmDarkTorch,
+  directTorches,
 } from "./ordeal-shared.js";
 import {
   continuedStairTrial,
@@ -1256,9 +1259,10 @@ export async function verifyOrdeal(
             s.blockLight(p) === 0 &&
             /^(grass_block|dirt)$/u.test(s.block({ x, y: y - 1, z }) ?? "")
           )
-            dark.add([x, y, z].join(" "));
+            dark.add(key(p));
         }
     if (!dark.size) throw new SmokeError("WORLD_FIXTURE_FAILED");
+    const placed = observeRouteTorches(room, s.context().dimension);
     const evening = s.context().day;
     let exceeded = false;
     checkpoint("homestead-start");
@@ -1331,26 +1335,20 @@ export async function verifyOrdeal(
           a.operation.target.position.x === -2,
       ).length;
       if (!stats.rested) stats.beforeRestVisits = stats.emptyVisits;
-      for (const a of history) {
-        if (
-          a.operation.kind !== "place" ||
-          a.operation.item !== "torch" ||
-          a.status !== "successful"
-        )
-          continue;
-        const { x, y, z } = a.operation.position;
-        const pos = [x, y, z].join(" ");
-        if (
-          !stats.torchLight &&
-          dark.has(pos) &&
-          (await score("if block " + pos + " torch"))
-        ) {
-          await delay(250);
-          await r.command("save-all flush", 30000);
-          stats.torchLight = await savedLight(serverDirectory, { x, y, z });
-          if (stats.torchLight !== 14)
-            throw new SmokeError("SERVER_READBACK_MISMATCH");
-        }
+      if (!stats.torchLight) {
+        placed.push(...directTorches(history));
+        // Drain before awaiting RCON so new placements survive for the next pass.
+        if (placed.length)
+          stats.torchLight = await confirmDarkTorch(
+            dark,
+            placed.splice(0),
+            ({ x, y, z }) => score(`if block ${x} ${y} ${z} torch`),
+            async (p) => {
+              await delay(250);
+              await r.command("save-all flush", 30000);
+              return savedLight(serverDirectory, p);
+            },
+          );
       }
       stats.failures += history.filter(
         (a) => a.operation.kind === "sleep" && a.status !== "successful",

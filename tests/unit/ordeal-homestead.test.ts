@@ -1,4 +1,5 @@
-import { expect, it } from "vitest";
+import { directTorches, confirmDarkTorch } from "../e2e/ordeal-shared.js";
+import { expect, it, vi } from "vitest";
 import {
   observeRest,
   homesteadOreProblem,
@@ -91,4 +92,57 @@ it("does not pair work before sleep with a later sleep in the same journal windo
     true,
   );
   expect(state).toEqual({ rested: true, woke: false });
+});
+
+it("verifies a successful direct placement and ignores other operations", async () => {
+  const p = { x: 14, y: 71, z: -1 };
+  const place = { kind: "place", item: "torch", position: p } as const;
+  const points = directTorches([
+    { operation: place, status: "failed" },
+    { operation: { ...place, item: "stone" }, status: "successful" },
+    { operation: place, status: "successful" },
+  ]);
+  expect(points).toEqual([p]);
+  const read = vi.fn(async () => 14);
+  expect(
+    await confirmDarkTorch(
+      new Set(["14,71,-1"]),
+      points,
+      async () => true,
+      read,
+    ),
+  ).toBe(14);
+  expect(read).toHaveBeenCalledWith(p);
+});
+
+it("requires a newly lit dark site, confirmed at the same coordinate", async () => {
+  const p = { x: 14, y: 71, z: -1 };
+  const dark = new Set(["14,71,-1"]);
+  const present = vi.fn(async () => false);
+  const read = vi.fn(async () => 14);
+  expect(await confirmDarkTorch(dark, [], present, read)).toBe(0);
+  expect(await confirmDarkTorch(dark, [{ ...p, x: 3 }, p], present, read)).toBe(
+    0,
+  );
+  expect(present).toHaveBeenCalledExactlyOnceWith(p);
+  expect(read).not.toHaveBeenCalled();
+  for (const level of [0, 13, 15])
+    await expect(
+      confirmDarkTorch(
+        dark,
+        [p],
+        async () => true,
+        async () => level,
+      ),
+    ).rejects.toThrow("SERVER_READBACK_MISMATCH");
+  await expect(
+    confirmDarkTorch(
+      dark,
+      [p],
+      async () => true,
+      async () => {
+        throw new Error("missing region");
+      },
+    ),
+  ).rejects.toThrow("missing region");
 });
