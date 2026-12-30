@@ -6,12 +6,19 @@ import { surfaceRoutes } from "./prospect.js";
 import type { Action } from "./provision-action.js";
 import type {
   Eligible,
+  FindDrop,
+  PlanDig,
   FindMaterial,
   FindSoil,
   SupplyMemory,
   TotalStock,
 } from "./provision-context.js";
-import { type SupplyContext } from "./provision-context.js";
+import { tool } from "./provision-needs.js";
+import {
+  equipPick,
+  protectedWall,
+  type SupplyContext,
+} from "./provision-context.js";
 import { range } from "./provision-policy.js";
 import { surfaceBase } from "./relay.js";
 import { canPatch, repairStep } from "./repair.js";
@@ -361,6 +368,99 @@ export function patchSearch(
     }
   };
   return patch;
+}
+
+// Use one free interval at a time. Never start a second firing or spend
+// reserved materials. Re-evaluate the original receipt before each step.
+export function pavingSupply(
+  {
+    s,
+    w,
+    c,
+    v,
+    stores,
+    now,
+    restricted,
+    risk,
+    threatened,
+    indoors,
+  }: SupplyContext,
+  free: Context["stock"],
+  drop: FindDrop,
+  dig: PlanDig,
+  eligible: Eligible,
+): Action | undefined {
+  const batch = s.smelting;
+  if (
+    !batch ||
+    threatened ||
+    indoors ||
+    s.firing ||
+    s.deferredBatch ||
+    s.locks.includes("place") ||
+    s.locks.includes("craft") ||
+    s.locks.includes("open_window") ||
+    restricted(batch.position) ||
+    w.block(batch.position) !== "furnace" ||
+    !s.repairs.length
+  )
+    return;
+  const left = batch.check - now;
+  const furnace = batch.position;
+  // Reserve time for harvesting and the return. Bound both legs by the
+  // furnace, not the last step, so consecutive searches cannot drift away.
+  const local = (p: Point) =>
+    range(p, furnace) <= 20 &&
+    !restricted(p) &&
+    !risk(p) &&
+    12000 + 1000 * (range(c.position, p) + range(p, furnace)) < left;
+  if (!local(c.position)) return;
+  const stored = stores.stock();
+  const total = (item: string) => (free[item] ?? 0) + (stored[item] ?? 0);
+  const available = total("stone") + total("cobblestone");
+  const bricks = total("stone_bricks");
+  const gaps = new Set<string>();
+  for (const r of s.repairs) {
+    if (
+      r.item !== "stone_bricks" ||
+      restricted(r.position) ||
+      !canPatch(s, w, c, r)
+    )
+      continue;
+    gaps.add(key(r.position));
+  }
+  if (
+    gaps.size <= bricks ||
+    available >= 4 * Math.ceil((gaps.size - bricks) / 4)
+  )
+    return;
+  const loose = drop(["stone", "cobblestone"], true, (d) => local(d.position));
+  if (eligible(loose)) return loose;
+  if (s.locks.includes("dig") || s.locks.includes("move_to")) return;
+  const pick = [...tool("pickaxe"), "stone_pickaxe", "wooden_pickaxe"].find(
+    (n) => free[n],
+  );
+  if (!pick) return;
+  for (const p of w.exposedStone?.() ?? []) {
+    if (!local(p) || protectedWall(s, c.dimension, p) || w.block(p) !== "stone")
+      continue;
+    const step = dig(p, "stone", "露出した自然石を採取");
+    if (!eligible(step)) continue;
+    if (
+      step.op?.kind === "move_to" &&
+      (!local(step.op.position) ||
+        !surfaceRoutes(
+          w,
+          c.position,
+          (q) => restricted(q) || risk(q),
+          24,
+        )(cell(step.op.position)))
+    )
+      continue;
+    if (v.self.equipment.hand?.name !== pick)
+      return { phase: "採石の準備", op: equipPick(pick) };
+    return step;
+  }
 }
 
 export function repairSearch(

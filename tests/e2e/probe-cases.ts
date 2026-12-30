@@ -16,6 +16,7 @@ export const cases = [
   "bank-inspection",
   "second-descent",
   "surface-spur",
+  "paving-while-smelting",
   "stacked-kiln",
   "outcrop-turn",
   "tread-turn",
