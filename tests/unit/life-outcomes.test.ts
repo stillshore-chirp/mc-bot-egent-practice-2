@@ -1017,6 +1017,75 @@ it("rechecks the last approach after reconnect and refuses a newly flooded cross
   expect(rememberedEntry(w, home, home, () => false, saved)).toBeUndefined();
 });
 
+it.each([3, 4, 5, 8])(
+  "breaks a repeated %i-stop timber route only after two full laps",
+  (size) => {
+    let e = initial("overworld", 0);
+    const stops = Array.from(
+      { length: size },
+      (_, i) => "timber/" + String(i) + "/90/0",
+    );
+    const path = ["timber/99/89/1", ...stops, ...stops];
+    for (const [i, stop] of path.entries()) {
+      expect(e.supply?.hold).toBeFalsy();
+      record(
+        e,
+        String(i),
+        stop,
+        "move_to",
+        b,
+        b,
+        true,
+        i * 4000,
+        i * 4000 + 1000,
+      );
+      e = experience.parse(JSON.parse(JSON.stringify(e)));
+      expect(e.supply?.moves.length).toBeLessThanOrEqual(4);
+    }
+    expect(e.supply?.hold).toBe(stops[0]);
+    expect(e.supply?.until).toBe(2 * size * 4000 + 121000);
+    record(
+      e,
+      "log",
+      "pickup/1/90/0",
+      "collect_item",
+      b,
+      { ...b, logs: 1 },
+      true,
+      70000,
+      71000,
+    );
+    expect(e.supply).toBeUndefined();
+  },
+);
+
+it.each(["different", "gap", "wood", "storage", "failed", "work"])(
+  "does not join separate timber routes across %s",
+  (mode) => {
+    const e = initial("overworld", 0);
+    for (const [i, x] of [1, 2, 3, 4, 1, 2, 3, 4].entries()) {
+      const split = i === 5;
+      const stop =
+        split && mode === "storage"
+          ? "storage/2/90/0"
+          : "timber/" + String(split && mode === "different" ? 9 : x) + "/90/0";
+      const start = i * 4000 + (i >= 5 && mode === "gap" ? 35000 : 0);
+      record(
+        e,
+        String(i),
+        stop,
+        split && mode === "work" ? "dig" : "move_to",
+        b,
+        split && mode === "wood" ? { ...b, logs: 1 } : b,
+        !(split && mode === "failed"),
+        start,
+        start + 1000,
+      );
+    }
+    expect(e.supply?.hold).toBeFalsy();
+  },
+);
+
 it("keeps both timber shuttles suppressed until their own expiry or log pickup", () => {
   const e = initial("overworld", 0);
   for (const [i, x] of [1, 2, 1, 2, 3, 4, 3, 4].entries()) {
