@@ -493,6 +493,7 @@ export interface FieldActionChecks {
     id: number,
     name: string,
     horizontal: number,
+    along: number,
   ) => boolean;
   readonly watchMeal?: FieldActionChecks["watchDig"];
   readonly watchDig?: {

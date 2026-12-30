@@ -451,7 +451,7 @@ export class ControlRoom {
     action: Parameters<Provisioner["run"]>[0],
     execute: Execute,
     current: () => boolean,
-    interruptedByThreat = () => false,
+    interruptedByThreat: () => boolean | { id: number } = () => false,
   ) {
     if (
       this.ready() ||

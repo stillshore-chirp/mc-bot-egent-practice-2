@@ -204,6 +204,7 @@ import {
   localTimberTrial,
   replantTreeTrial,
   spruceScreenTrial,
+  timberBlastTrial,
   timberReturnTrial,
 } from "./ordeal-timber.js";
 import {
@@ -857,6 +858,7 @@ export async function verifyOrdeal(
       "lava-resume": () =>
         sealedTrial(client, body, r, bot, owner, create, 89, true),
       "lava-step": () => lavaTrial(client, body, r, bot, owner, create, true),
+      "timber-blast": () => timberBlastTrial(client, body, r, bot, owner),
       "timber-return": () =>
         timberReturnTrial(client, body, r, bot, owner, create),
       "wounded-return": () =>

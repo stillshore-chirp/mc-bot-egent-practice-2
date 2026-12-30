@@ -7173,13 +7173,28 @@ it("passes the current horizontal distance to travelThreat for the same approach
   );
   mob.position.set(0, 65, -5.89);
   expect(travelThreat(fake.bot, goal, accept)).toBeUndefined();
-  expect(accept).toHaveBeenCalledWith(mob.id, "zombie", 5.89);
+  expect(accept).toHaveBeenCalledWith(
+    mob.id,
+    "zombie",
+    5.89,
+    expect.closeTo(5.89),
+  );
   mob.position.set(-2.1, 65, -2.8);
   expect(travelThreat(fake.bot, goal, accept)).toBe(mob.id);
-  expect(accept).toHaveBeenCalledWith(mob.id, "zombie", 3.5);
+  expect(accept).toHaveBeenCalledWith(
+    mob.id,
+    "zombie",
+    3.5,
+    expect.closeTo(2.8),
+  );
   mob.position.set(0, 65, -1.37);
   expect(travelThreat(fake.bot, goal, accept)).toBe(mob.id);
-  expect(accept).toHaveBeenCalledWith(mob.id, "zombie", 1.37);
+  expect(accept).toHaveBeenCalledWith(
+    mob.id,
+    "zombie",
+    1.37,
+    expect.closeTo(1.37),
+  );
 });
 
 it.each([1, -1])(

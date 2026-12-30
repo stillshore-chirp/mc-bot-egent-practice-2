@@ -810,7 +810,12 @@ function connectedFlight(bot: Bot, target: Vec3) {
 export function travelThreat(
   bot: Bot,
   goal: { x: number; z: number },
-  accept?: (id: number, name: string, horizontal: number) => boolean,
+  accept?: (
+    id: number,
+    name: string,
+    horizontal: number,
+    along: number,
+  ) => boolean,
 ): number | undefined {
   const { position: p, velocity: v } = bot.entity;
   const moving = Math.hypot(v.x, v.z) > 0.03;
@@ -844,7 +849,7 @@ export function travelThreat(
     )
       continue;
     if (
-      (!accept || accept(entity.id, name, Math.sqrt(squared))) &&
+      (!accept || accept(entity.id, name, Math.sqrt(squared), along)) &&
       isHostileEntity(name, entity.type, bot.registry, entity.metadata) &&
       unoccludedToEntity(bot, entity) &&
       (!differentLevel || connectedFlight(bot, entity.position))

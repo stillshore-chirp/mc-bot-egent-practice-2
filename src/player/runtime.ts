@@ -2608,7 +2608,7 @@ export class CompanionRuntime {
               return;
             }
           }
-          const route = { interruptedByThreat: false };
+          const route: { contact?: { id: number } } = {};
           const execute: Execute = async (
             op,
             phase,
@@ -2834,7 +2834,13 @@ export class CompanionRuntime {
                           travelContact: pursuer
                             ? (id: number, name: string) =>
                                 name === "creeper" || id !== pursuer.id
-                            : travelContact(latest, this.#ownerUsername),
+                            : travelContact(
+                                latest,
+                                this.#ownerUsername,
+                                stock?.op === op
+                                  ? stock.contactExit
+                                  : undefined,
+                              ),
                           onTravelThreat: (entityId: number) => {
                             if (
                               current() &&
@@ -2844,7 +2850,7 @@ export class CompanionRuntime {
                               this.#activeBody &&
                               sameOperation(this.#activeBody.operation, op)
                             ) {
-                              route.interruptedByThreat = true;
+                              route.contact = { id: entityId };
                               this.#fireWake({
                                 reason: "Reassess contact on supply route",
                                 travelThreat: entityId,
@@ -2918,7 +2924,7 @@ export class CompanionRuntime {
               stock,
               execute,
               current,
-              () => route.interruptedByThreat,
+              () => route.contact ?? false,
             );
           if (current())
             this.#setWakeTimer(

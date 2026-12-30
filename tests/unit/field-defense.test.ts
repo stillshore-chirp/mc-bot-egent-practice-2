@@ -3008,3 +3008,16 @@ it("keeps a cornered miner ready only while the same melee enemy closes", () => 
   expect(observe(2.8, 8100)).toBeUndefined();
   expect(observe(6.1, 8200)).toBeUndefined();
 });
+
+it("tracks the interrupted contact only while a retreat keeps opening the gap", () => {
+  const v = view([enemy("creeper", 4)]);
+  expect(travelContact(v, "Other")(2, "creeper", 4, -4)).toBe(true);
+  const leaving = travelContact(v, "Other", 2);
+  expect(leaving(2, "creeper", 4, -4)).toBe(false);
+  expect(leaving(2, "creeper", 5, 0)).toBe(false);
+  expect(leaving(2, "creeper", 4.7, -1)).toBe(true);
+  expect(leaving(2, "creeper", 5, 1)).toBe(true);
+  expect(leaving(3, "creeper", 5, -1)).toBe(true);
+  expect(leaving(2, "creeper", 5)).toBe(true);
+  expect(travelContact(view([]), "Other", 2)(2, "creeper", 4, -4)).toBe(true);
+});
