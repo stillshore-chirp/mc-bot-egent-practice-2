@@ -194,12 +194,14 @@ export async function fieldClimbTrial(
     | "unripe"
     | "margin"
     | "edge"
+    | "starving"
     | "flooded"
     | "washout"
     | "deficit"
     | "trampled" = "ripe",
 ) {
   const margin = stage === "margin",
+    starving = stage === "starving",
     trampled = stage === "trampled",
     deficit = stage === "deficit" || trampled,
     washout = stage === "washout" || stage === "flooded",
@@ -314,10 +316,14 @@ export async function fieldClimbTrial(
       ].map((i) => "give " + bot + " " + i),
       "effect give " +
         bot +
-        (margin ? " hunger 2 220 true" : " hunger 2 180 true"),
+        (starving
+          ? " hunger 5 255 true"
+          : margin
+            ? " hunger 2 220 true"
+            : " hunger 2 180 true"),
     ])
       await r.command(cmd);
-    await delay(2250);
+    await delay(starving ? 5250 : 2250);
     if (!margin) await r.command("damage " + bot + " 7 minecraft:generic");
     await delay(600);
     const start = w.context();
@@ -334,7 +340,7 @@ export async function fieldClimbTrial(
     if (
       (stage === "flooded" && w.block({ ...anchor, z: -14 }) !== "water") ||
       start.health !== (margin ? 20 : 13) ||
-      start.food !== (margin ? 14 : 16) ||
+      start.food !== (starving ? 0 : margin ? 14 : 16) ||
       (margin && sight.self.foodSaturation !== 0) ||
       (start.stock.wheat ?? 0) !== (deficit || stage === "unripe" ? 0 : 2) ||
       w.cropAge(crop) !==
@@ -364,6 +370,7 @@ export async function fieldClimbTrial(
       return false;
     const from = new Date().toISOString();
     await runtime.start();
+    let low = start.health;
     let last = 0,
       reached = 0,
       ripened = false,
@@ -410,6 +417,10 @@ export async function fieldClimbTrial(
         checkpoint(
           "field-climb-" + op.kind + "-" + a.status + "-y" + String(y),
         );
+        if (starving) {
+          low = Math.min(low, a.bodyEvidence.after.health ?? low);
+          if (op.kind === "move_to" && a.status === "interrupted") return false;
+        }
         if (a.status !== "successful") continue;
         if (op.kind === "move_to") {
           if (y < high - 2) return false;
@@ -475,6 +486,10 @@ export async function fieldClimbTrial(
           );
           const fed = await readScore(r, "#fed", "fixture");
           checkpoint("field-climb-fed-" + String(fed));
+          if (starving) {
+            checkpoint("field-low-" + String(low));
+            if (low > start.health - 2) return false;
+          }
           if (!crafted || fed <= start.food || w.cropAge(crop) === 7)
             return false;
           if (deficit) {

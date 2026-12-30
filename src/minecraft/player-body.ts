@@ -1,3 +1,4 @@
+import { consumeStarvation } from "./starvation-observer.js";
 import { isHostileEntity } from "../decision/hostile-classification.js";
 import { isFrame, wallSign } from "./chest-display.js";
 import type { Access } from "./terrain-route.js";
@@ -381,6 +382,7 @@ export type PlayerBodyEvent =
     }
   | {
       readonly type: "bot_damaged";
+      readonly starvation?: true;
       readonly at: string;
       readonly source: PlayerBodyDamageSource | null;
       readonly confidence: "observed" | "unknown";
@@ -2470,6 +2472,9 @@ export class MineflayerPlayerBody implements PlayerBody {
       };
       this.emit({
         type: "bot_damaged",
+        ...(consumeStarvation(bot) && !source
+          ? { starvation: true as const }
+          : {}),
         at,
         source: observedSource,
         confidence: observedSource === null ? "unknown" : "observed",

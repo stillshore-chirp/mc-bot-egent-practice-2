@@ -5516,6 +5516,9 @@ export class CompanionRuntime {
       return;
     }
     if (event.type === "bot_damaged") {
+      // Health changes still wake idle work through vitals. A confirmed
+      // hunger tick should not interrupt the journey to the next meal.
+      if (event.starvation && event.source === null) return;
       // The damage wake owns the entire walk, which can outlast the
       // initial knockback grace. A later hit needs a new observation.
       const now = Date.now();
