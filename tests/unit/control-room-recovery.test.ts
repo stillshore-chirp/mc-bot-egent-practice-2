@@ -1199,6 +1199,94 @@ it("descends toward a loss and shares a failed ledge across pickup sources", asy
   expect(open().contestedPickup(observe(food), food.position)).toBe(false);
 });
 
+it.each([
+  "same shallows",
+  "expired",
+  "automatic first",
+  "other pool",
+  "bank gear",
+  "closer",
+  "within reach",
+] as const)("shares shallow shore pickup failures (%s)", async (mode) => {
+  const { world, store, agent, blocks } = setup();
+  const dimension = "overworld";
+  const site = { ...origin, x: 6 };
+  const beside = { ...site, z: 1 };
+  const other = { ...origin, x: -6 };
+  const bank = { ...site, x: 5 };
+  for (const p of [site, beside, other]) blocks.set(key(p), "water");
+  let position = origin;
+  const room = new ControlRoom(
+    store,
+    {
+      ...world,
+      context: () => ({ ...world.context(), position }),
+      block: (p) => blocks.get(key(p)) ?? (p.y === 69 ? "stone" : "air"),
+      safeApproach: () => true,
+    },
+    agent,
+  );
+  const now = Date.now();
+  const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+  onTestFinished(() => clock.mockRestore());
+  room.life("死亡", true, {
+    dimension,
+    position: site,
+    carried: ["diamond_pickaxe", "iron_helmet"],
+    initial: undefined,
+    hostileDistance: 18,
+  });
+  const observeDrop = (id: number, name: string, p: Point) => {
+    const drop = {
+      id,
+      position: { ...p, dimension },
+      distance: Math.hypot(position.x - p.x, position.z - p.z),
+      droppedItem: { name, count: 1 },
+    };
+    const seen = {
+      ...view,
+      self: { ...view.self, position, health: 20, inWater: false },
+      perception: {
+        ...view.perception,
+        nearbyHostiles: { entities: [] },
+        nearbyDroppedItems: { entities: [drop] },
+      },
+    } as unknown as PlayerBodyObservation;
+    return seen;
+  };
+  clock.mockReturnValue(now + 45000);
+  const plan = (id: number, name: string, p: Point) =>
+    room.provision(observeDrop(id, name, p), () => false);
+  if (mode === "automatic first") {
+    const seen = observeDrop(81, "diamond_pickaxe", site);
+    room.noteStalledPickup(seen, seen, site);
+    expect(plan(82, "bread", beside)?.op?.kind).not.toBe("collect_item");
+    return;
+  }
+  const first = plan(81, "diamond_pickaxe", site);
+  if (!first || !("loss" in first)) throw Error("missing recovery pickup");
+  expect(first.op).toEqual({ kind: "collect_item", entityId: 81 });
+  const execute = vi.fn(async () => {
+    clock.mockReturnValue(now + 90000);
+    if (mode === "closer") position = { ...origin, x: 3 };
+    return null;
+  });
+  await room.supply(first, execute, () => true);
+  expect(execute).toHaveBeenCalledTimes(1);
+  clock.mockReturnValue(now + (mode === "expired" ? 301000 : 91000));
+  expect(room.contestedPickup(observeDrop(82, "bread", beside), beside)).toBe(
+    mode !== "expired" && mode !== "closer",
+  );
+  // A later approach from land differs from progress during the failed pickup.
+  if (mode === "within reach" || mode === "bank gear") position = bank;
+  const next =
+    mode === "bank gear"
+      ? plan(82, "iron_helmet", { ...bank, z: 1 })
+      : plan(82, "bread", mode === "other pool" ? other : beside);
+  if (mode === "same shallows") expect(next?.op?.kind).not.toBe("collect_item");
+  else expect(next?.op).toEqual({ kind: "collect_item", entityId: 82 });
+});
+
 it("does not re-enter a flooded pit via a second supply or an iron search", async () => {
   const { world, store, agent, blocks } = setup();
   const state = roomSchema.parse(store.readRoom());

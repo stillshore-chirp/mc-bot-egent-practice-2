@@ -25,6 +25,55 @@ export function nearLoss(s: RoomState, p: Point, dimension: string) {
   );
 }
 
+// The same pile is visible to the death, supply and automatic pickup
+// planners. Track a stalled approach by water position, not by item id.
+const wetMisses = new WeakMap<Loss, Point[]>();
+function atWater(w: World, p: Point) {
+  const q = cell(p);
+  return w.block(q) === "water" || w.block({ ...q, y: q.y - 1 }) === "water";
+}
+export function noteWetMiss(
+  s: RoomState,
+  w: World,
+  dimension: string,
+  from: Point,
+  end: Point,
+  target: Point,
+) {
+  const loss = s.losses.find(
+    (l) =>
+      l.dimension === dimension &&
+      Date.now() - l.at < 300000 &&
+      distance(l.site, target) <= 8,
+  );
+  if (
+    !loss ||
+    distance(from, target) - distance(end, target) > 1 ||
+    !atWater(w, target)
+  )
+    return;
+  const misses = wetMisses.get(loss) ?? [];
+  if (!misses.some((p) => distance(target, p) <= 1))
+    wetMisses.set(loss, [...misses, { ...target }]);
+}
+
+export function stalledWetPickup(
+  s: RoomState,
+  w: World,
+  dimension: string,
+  from: Point,
+  p: Point,
+) {
+  if (distance(from, p) <= 1.5 && !atWater(w, from)) return false;
+  return s.losses.some(
+    (loss) =>
+      loss.dimension === dimension &&
+      Date.now() - loss.at < 300000 &&
+      wetMisses.get(loss)?.some((q) => distance(p, q) <= 3) &&
+      atWater(w, p),
+  );
+}
+
 // A submerged item can float at the ceiling of a flooded gallery.
 // Check both the item and the column below it before committing a trip.
 export function submergedLoss(
@@ -198,6 +247,10 @@ export function recoveryView(
       return false;
     }
     if (!recent) return true;
+    if (stalledWetPickup(s, w, c.dimension, c.position, d.position)) {
+      checks.add("回収", "同じ水際で拾得も接近も進まず別の場所を優先");
+      return false;
+    }
     if (submergedLoss(s, w, d.position, c.dimension, c.position)) {
       checks.add("回収", "死亡地点の水没品を見送り");
       return false;
@@ -310,6 +363,7 @@ function descent(
 export interface Recovery extends Step {
   loss: Loss;
   pickupAt?: Point;
+  pickupName?: string;
 }
 
 // A failed trip still rules out walking back to the death site. Only a
@@ -468,6 +522,7 @@ export function recovery(
           loss,
           phase,
           pickupAt: { ...p },
+          pickupName: item.name,
           op: { kind: "collect_item", entityId: e.id },
         };
   }

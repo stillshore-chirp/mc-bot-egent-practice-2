@@ -27,6 +27,8 @@ import { questionHealth } from "./question-health.js";
 import { patrolWaypoint } from "./prospect.js";
 import {
   contestedLoss,
+  noteWetMiss,
+  stalledWetPickup,
   lossThreatRange,
   nearLoss,
   observeLossThreat,
@@ -2061,7 +2063,32 @@ export class ControlRoom {
     if (!prior && this.data.losses[0]?.contested) this.save();
   }
   contestedPickup(view: PlayerBodyObservation, p: Point) {
-    return contestedLoss(this.data, view, p);
+    return (
+      contestedLoss(this.data, view, p) ||
+      stalledWetPickup(
+        this.data,
+        this.world,
+        view.dimension,
+        view.self.position,
+        p,
+      )
+    );
+  }
+  noteStalledPickup(
+    before: PlayerBodyObservation,
+    after: PlayerBodyObservation,
+    target: Point,
+  ) {
+    if (before.dimension !== after.dimension || (after.self.health ?? 0) <= 0)
+      return;
+    noteWetMiss(
+      this.data,
+      this.world,
+      before.dimension,
+      before.self.position,
+      after.self.position,
+      target,
+    );
   }
   atLoss(p: Point, dimension: string) {
     return nearLoss(this.data, p, dimension);

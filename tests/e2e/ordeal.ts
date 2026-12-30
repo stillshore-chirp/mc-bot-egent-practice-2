@@ -29,6 +29,7 @@ import {
   lavaTrial,
   sealedTrial,
   travelBlastTrial,
+  wetLossTrial,
 } from "./ordeal-escape.js";
 import {
   fieldExitTrial,
@@ -653,6 +654,7 @@ export async function verifyOrdeal(
       "repair-retreat": () => contestedRepairTrial(client, body, r, bot),
       "repair-order": () => repairOrderTrial(client, body, r, bot),
       "recover-pickup": () => woundedPickupTrial(client, body, r, bot),
+      "wet-loss": () => wetLossTrial(client, body, r, bot),
       "recover-timber": () => hungryTimberTrial(client, body, r, bot),
       "split-floor": () => localTimberTrial(client, body, r, bot, "split"),
       "timber-reselect": () => localTimberTrial(client, body, r, bot, "miss"),

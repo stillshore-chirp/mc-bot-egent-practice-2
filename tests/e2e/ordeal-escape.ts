@@ -21,6 +21,202 @@ import {
 } from "./server-checks.js";
 import { type Create, checkpoint, makeRoom } from "./ordeal-shared.js";
 
+// Interrupt only the first pickup as the player steps off the lip. The
+// second wet item is food, so an ordinary shortage can bypass loss recovery.
+export async function wetLossTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+) {
+  const store = CompanionStore.open(":memory:");
+  const driver = client.requireBot();
+  const site = { x: 4, y: 207, z: -14 };
+  const distance = (a: Point, b: Point) =>
+    Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+  try {
+    for (const cmd of [
+      "difficulty peaceful",
+      "time set 3000",
+      "fill -7 206 -20 8 207 -8 stone",
+      "fill -7 208 -20 8 211 -8 air",
+      "fill 1 207 -19 7 207 -9 water",
+      "clear " + bot,
+      "tp " + bot + " 1.26 208 -13.5 -90 0",
+      ...[
+        ["4.25 207.8 -13.5", "diamond_pickaxe"],
+        ["4.5 207.8 -13", "bread"],
+        ["-3.5 208 -13.5", "iron_pickaxe"],
+      ].map(
+        ([p, item]) =>
+          `summon item ${p} {Tags:["wet_loss"],Item:{id:"minecraft:${item}",count:1},Motion:[0.0d,0.0d,0.0d]}`,
+      ),
+    ])
+      await r.command(cmd);
+    await delay(800);
+    const start = await body.observe();
+    const drops = start.perception.nearbyDroppedItems?.entities;
+    const pick = drops?.find((e) => e.droppedItem?.name === "diamond_pickaxe");
+    const meal = drops?.find((e) => e.droppedItem?.name === "bread");
+    const spare = drops?.find((e) => e.droppedItem?.name === "iron_pickaxe");
+    if (
+      !pick ||
+      !meal ||
+      !spare ||
+      start.self.inWater ||
+      start.self.health !== 20
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    store.writeRoom(
+      roomSchema.parse({
+        losses: [
+          {
+            site,
+            dimension: start.dimension,
+            at: Date.now() - 30000,
+            carried: ["diamond_pickaxe", "bread"],
+            failed: false,
+          },
+        ],
+      }),
+    );
+    const room = makeRoom(client, store);
+    const first = room.provision(start, () => false);
+    checkpoint("wet-loss-first-" + (first?.op?.kind ?? "idle"));
+    if (
+      !first ||
+      !("loss" in first) ||
+      first.op?.kind !== "collect_item" ||
+      first.op.entityId !== pick.id
+    )
+      return false;
+    const from = await readServerPosition(r, bot);
+    await room.supply(
+      first,
+      async (op) => {
+        if (op.kind !== "collect_item" || op.entityId !== pick.id)
+          throw new SmokeError("WORLD_FIXTURE_FAILED");
+        const stop = new AbortController();
+        const edge = () => {
+          if (driver.entity.position.x > 1.3) stop.abort();
+        };
+        driver.on("physicsTick", edge);
+        try {
+          const result = await body.execute(
+            op,
+            AbortSignal.any([stop.signal, AbortSignal.timeout(3000)]),
+          );
+          if (!stop.signal.aborted || result.status !== "interrupted")
+            throw new SmokeError("WORLD_FIXTURE_FAILED");
+          await delay(500);
+          if (!(await body.observe()).self.inWater)
+            throw new SmokeError("WORLD_FIXTURE_FAILED");
+          return null;
+        } finally {
+          driver.off("physicsTick", edge);
+        }
+      },
+      () => true,
+    );
+    await delay(650);
+    const wet = await body.observe();
+    const p = await readServerPosition(r, bot);
+    const target = wet.perception.nearbyDroppedItems?.entities.find(
+      (e) => e.id === pick.id,
+    )?.position;
+    if (!target) return false;
+    const travel = Math.hypot(p.x - from.x, p.z - from.z);
+    // Hundredths of a block: horizontal progress, range before/after,
+    // then target minus player on the three axes.
+    const delta = [
+      travel,
+      distance(from, pick.position),
+      distance(p, target),
+      target.x - p.x,
+      target.y - p.y,
+      target.z - p.z,
+    ];
+    checkpoint(
+      "wet-loss-cm-" + delta.map((n) => Math.round(n * 100)).join("-"),
+    );
+    if (
+      travel > 1 ||
+      !wet.self.inWater ||
+      client.survey.block({
+        x: Math.floor(p.x),
+        y: Math.floor(p.y),
+        z: Math.floor(p.z),
+      }) !== "water" ||
+      !roomSchema.parse(store.readRoom()).losses[0]?.failed
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    for (const stage of ["bank", "gear"]) {
+      const view = await body.observe();
+      const nearby = view.perception.nearbyDroppedItems?.entities ?? [];
+      if (
+        !nearby.some(
+          (e) => e.id === meal.id && distance(e.position, target) < 2,
+        ) ||
+        !nearby.some((e) => e.id === spare.id)
+      )
+        return false;
+      const step = room.provision(view, () => false);
+      const op = step?.op;
+      checkpoint("wet-loss-" + stage + "-" + (op?.kind ?? "idle"));
+      if (!step || !op) return false;
+      if (op.kind === "collect_item" && op.entityId !== spare.id) {
+        checkpoint(
+          op.entityId === meal.id ? "wet-loss-other-item" : "wet-loss-retry",
+        );
+        return false;
+      }
+      if (
+        stage === "bank"
+          ? op.kind !== "move_to" || op.position.x >= 1 || !step.guardSwim
+          : op.kind !== "collect_item" || op.entityId !== spare.id
+      )
+        return false;
+      await room.supply(
+        step,
+        async (action) => {
+          const result = await body.execute(
+            action,
+            undefined,
+            false,
+            step.guardSwim ? { surfaceSwim: step.guardSwim } : undefined,
+          );
+          if (result.status !== "successful" || !result.sameLife)
+            throw new SmokeError("SERVER_READBACK_MISMATCH");
+          return body.observe();
+        },
+        () => true,
+      );
+      await delay(600);
+      const at = await readServerPosition(r, bot);
+      if ((await body.observe()).self.inWater || at.y < 208 || at.x >= 1)
+        return false;
+    }
+    return (
+      (await readInventoryCount(r, bot, "iron_pickaxe", "#dry", "fixture")) ===
+        1 &&
+      (await readInventoryCount(r, bot, "bread", "#meal", "fixture")) === 0 &&
+      (await readInventoryCount(
+        r,
+        bot,
+        "diamond_pickaxe",
+        "#wet",
+        "fixture",
+      )) === 0
+    );
+  } finally {
+    store.close();
+    await r.command("kill @e[type=item,tag=wet_loss]");
+    await r.command("tp " + bot + " 0.5 70 0.5");
+    await r.command("clear " + bot);
+    await r.command("fill -7 206 -20 8 211 -8 air");
+  }
+}
+
 // A two-high sealed lane in the disposable Paper world. Read the live
 // position and server result before removing the fixture.
 export async function sealedTrial(
