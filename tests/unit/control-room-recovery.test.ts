@@ -1543,7 +1543,7 @@ it.each(fieldRoutes)(
     const next = () => room.provision(view, () => false);
     const step = next();
     if (mode === "contact" || mode === "hurt" || mode === "cancel") {
-      if (!step || step.visitField !== false || step.op?.kind !== "move_to")
+      if (step?.visitField !== false || step.op?.kind !== "move_to")
         throw Error("missing field waypoint");
       const now = Date.now(),
         clock = vi.spyOn(Date, "now").mockReturnValue(now);
@@ -1566,7 +1566,7 @@ it.each(fieldRoutes)(
       else expect(next()?.op).not.toEqual(step.op);
       clock.mockReturnValue(now + 11000);
       const retry = next();
-      if (hurt)
+      if (mode === "hurt")
         expect(retry).toMatchObject({
           visitField: true,
           op: { kind: "move_to", position: { y: 58 } },
