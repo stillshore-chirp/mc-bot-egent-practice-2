@@ -980,6 +980,9 @@ export function damageExit(
 const potionThreat = (m: Mob) => m.name === "witch" && m.distance <= 12;
 
 export const blastWatchRadius = 8;
+// A confirmed pursuit can outlast the initial work interruption. Keep
+// the same range for its first observation around a blind turn.
+export const blastPursuitRadius = 16;
 // Navigation scores every segment again, independently of the local
 // route search. Keep a nearer contact from lowering the blast clearance.
 export function escapeHazards(v: View, mobs: readonly Mob[]) {
@@ -1120,7 +1123,8 @@ export function continuingBlastPursuit(
   retreatActive: boolean,
 ) {
   return (
-    retreatActive && mobs.some((m) => m.name === "creeper" && m.distance <= 16)
+    retreatActive &&
+    mobs.some((m) => m.name === "creeper" && m.distance <= blastPursuitRadius)
   );
 }
 

@@ -672,6 +672,8 @@ export async function verifyOrdeal(
       "blast-crossing": () =>
         blastAlleyTrial(client, body, r, bot, owner, true),
       "blast-alley": () => blastAlleyTrial(client, body, r, bot, owner),
+      "blast-far": () =>
+        blastBendTrial(client, body, r, bot, owner, create, true),
       "blast-bend": () => blastBendTrial(client, body, r, bot, owner, create),
       "blast-pocket": () => blastPocketTrial(body, r, bot, owner),
       "armored-fixed": () =>

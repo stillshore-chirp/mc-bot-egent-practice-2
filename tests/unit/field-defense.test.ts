@@ -1210,8 +1210,9 @@ describe("defense decisions during ordinary fieldwork", () => {
     expect(sprintHome(v, home, home)).toBe(false);
   });
   it("does not turn back into a creeper at the edge of sight during a blast escape", () => {
-    for (const gap of [13, 14.4, 15.1, 16]) {
+    for (const gap of [8.6, 13, 14.4, 15.1, 16]) {
       const group = [enemy("spider", 9), enemy("creeper", gap)];
+      expect(blastThreat(group)).toBeUndefined();
       expect(continuingBlastPursuit(group, true)).toBe(true);
       expect(continuingBlastPursuit(group, false)).toBe(false);
     }
