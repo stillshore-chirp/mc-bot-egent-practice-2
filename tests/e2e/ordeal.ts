@@ -817,6 +817,7 @@ export async function verifyOrdeal(
       "blast-pickup": () =>
         blastPickupTrial(client, body, r, bot, owner, create),
       "blast-bend": () => blastBendTrial(client, body, r, bot, owner, create),
+      "blast-switch": () => blastPocketTrial(body, r, bot, owner, true),
       "blast-pocket": () => blastPocketTrial(body, r, bot, owner),
       "armored-fixed": () =>
         pursuitReturnTrial(client, body, r, bot, owner, create, "circuit"),

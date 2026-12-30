@@ -641,6 +641,7 @@ export async function blastPocketTrial(
   r: LocalRcon,
   bot: string,
   owner: string,
+  afterMelee = false,
 ) {
   for (const cmd of [
     "clear " + bot,
@@ -649,13 +650,21 @@ export async function blastPocketTrial(
     "fill 1 208 0 3 210 0 air",
     "fill 3 208 1 3 210 4 air",
     "fill 4 208 4 22 210 4 air",
-    "tp " + bot + " 0.5 208 -0.5 0 0",
+    ...(afterMelee
+      ? [
+          "fill -1 206 -4 1 211 -1 stone",
+          "fill 0 207 -3 0 210 -1 air",
+          "fill 1 208 0 5 210 0 air",
+          "tp " + bot + " 0.5 207 -2.5 0 0",
+        ]
+      : ["tp " + bot + " 0.5 208 -0.5 0 0"]),
     'summon creeper 0.5 208 6.5 {NoAI:1b,PersistenceRequired:1b,Tags:["pocket_pursuit"]}',
     'summon item 21.5 208 4.5 {Item:{id:"minecraft:iron_sword",count:1},PickupDelay:0s}',
   ])
     await r.command(cmd);
   await delay(600);
   const from = await readServerPosition(r, bot);
+  const before = await body.observe();
   if (
     (
       await body.execute({
@@ -673,7 +682,7 @@ export async function blastPocketTrial(
     !mob ||
     !map ||
     Math.abs(mob.distance - 6) > 0.4 ||
-    Math.abs(from.z + 0.5) > 0.2
+    Math.abs(from.z + (afterMelee ? 2.5 : 0.5)) > 0.2
   )
     throw new SmokeError("WORLD_FIXTURE_FAILED");
   const choose = (trail: (typeof from)[]) =>
@@ -692,7 +701,37 @@ export async function blastPocketTrial(
       trail,
     );
   const baseline = choose([]);
-  const step = choose([from]);
+  // The preceding melee encounter is simulated. Use the real departure
+  // observation, a three-block step up and the newly visible blast threat.
+  const firstBlast = () => {
+    const policy = new EscapePolicy();
+    const now = Date.now();
+    policy.begin(now - 1000, false);
+    policy.recordStep(before, now - 1000);
+    policy.recordContact(before, undefined, now - 1000);
+    const context = {
+      v: start,
+      mobs: [mob],
+      room: undefined,
+      map,
+      now,
+      hurt: false,
+      freshLife: false,
+      chase: true,
+      lava: undefined,
+      travelThreat: undefined,
+      permitted: () => true,
+    };
+    const danger = policy.assess(
+      context,
+      { knownFoodInventory: () => [], isRoutineFood: () => false },
+      false,
+      () => undefined,
+    );
+    if (!danger) throw new SmokeError("WORLD_FIXTURE_FAILED");
+    return policy.route(context, danger).exit().op;
+  };
+  const step = afterMelee ? firstBlast() : choose([from]);
   checkpoint(
     [
       "pocket",

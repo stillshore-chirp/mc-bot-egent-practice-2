@@ -231,6 +231,7 @@ export const cases = [
   "golem-sweep",
   "blast-crossing",
   "blast-elbow",
+  "blast-switch",
   "blast-pocket",
   "blast-far",
   "blast-step",
