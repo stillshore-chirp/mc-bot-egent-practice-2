@@ -39,6 +39,7 @@ export interface Walk extends Step {
   returning: boolean;
   via?: true;
   retrace?: true;
+  surveyRetreat?: boolean;
   gallery?: true;
   relayEntry?: Point;
   resumeFace?: true;
@@ -704,6 +705,8 @@ export class Prospect {
             ...move(mouth, "水平坑道から階段の踊り場へ戻る", 0.55),
             via: true as const,
             retrace: true as const,
+            // Only a prospecting return, never a retreat or a supply run.
+            surveyRetreat: seekIron,
           };
         }
       }

@@ -802,6 +802,14 @@ export function nearbyTip(
 ) {
   const p = localPassageEnd(c, e);
   if (!p) return;
+  // A deliberate return to the mouth is not a detour to collect ore.
+  const b = e.passage;
+  if (
+    b &&
+    same(cell(c.position), b.origin) &&
+    e.dryPassages?.some((d) => d.retry > Date.now() && d.key === passageKey(b))
+  )
+    return;
   const head = shift(p, 0, 1, 0),
     floor = shift(p, 0, -1, 0);
   if (

@@ -5260,22 +5260,34 @@ export class Provisioner {
             : row,
         );
       }
-      // A return to the relay ends a heading, not the expedition. Remember
-      // a fruitless approach here too, since there is no surface arrival.
+      // The workshop can be several legs away. A confirmed return
+      // from a dry tip to its own entrance already ends that heading.
       const e = s.experience;
       if (
         ok &&
         a.survey &&
-        s.relay &&
         e?.depart &&
         e.passage?.walked &&
         e.dimension === after.dimension &&
         e.passage.at >= e.depart &&
-        e.progress < e.passage.at &&
-        (a.retrace || a.relayEntry) &&
-        key(cell(after.position)) === key(s.relay.work)
+        e.passage.at <= Date.now() &&
+        e.progress < e.passage.at
       ) {
-        deferPassage(e, e.passage, Date.now());
+        const { origin, dx, dz, walkedTo } = e.passage;
+        const at = key(cell(after.position));
+        const toRelay =
+          s.relay && (a.retrace ?? a.relayEntry) && at === key(s.relay.work);
+        const toMouth =
+          a.surveyRetreat &&
+          before.health >= 14 &&
+          before.food >= 14 &&
+          (before.stock.torch ?? 0) > 4 &&
+          !a.refillStep &&
+          walkedTo &&
+          at === key(origin) &&
+          key(cell(before.position)) ===
+            key(offset(origin, dx * walkedTo, 0, dz * walkedTo));
+        if (toRelay || toMouth) deferPassage(e, e.passage, Date.now());
       }
       if (a.survey)
         this.prospect.recordResult(a, ok, s.prospect, after.dimension);
