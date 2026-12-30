@@ -394,6 +394,7 @@ export class Provisioner {
   >();
   private oreArrival: OreArrival | undefined;
   private fieldCheck = 0;
+  private fieldHadFertilizer = false;
   private breachCheck = 0;
   private lightCheck = 0;
   private recentTorches: Point[] = [];
@@ -1562,6 +1563,25 @@ export class Provisioner {
     }
     const miningJob = miningOrder(s, w, c, now);
     const free = availableStock(s, c, w);
+    // A new supply can turn an unproductive visit into a meal. Keep
+    // the interval for unchanged stock, including after crafting the bone.
+    if (commit && !free.bone && !free.bone_meal)
+      this.fieldHadFertilizer = false;
+    const fieldCheck =
+      now < this.fieldCheck &&
+      !this.fieldHadFertilizer &&
+      c.food < 18 &&
+      !food.some((item) => c.stock[item]) &&
+      !s.locks.some((lock) =>
+        ["move_to", "dig", "place", "use", "equip"].includes(lock),
+      ) &&
+      (free.bone_meal ||
+        (free.bone &&
+          !s.locks.includes("craft") &&
+          canReceive(v.self.inventory, "bone_meal", 3) &&
+          w.recipe("bone_meal", free)?.missing === 0))
+        ? 0
+        : this.fieldCheck;
     const retreat = retreatSearch(context, {
       free,
       weakened,
@@ -1665,7 +1685,7 @@ export class Provisioner {
       forage,
       recoveryBase,
       outsideRecovery,
-      fieldCheck: this.fieldCheck,
+      fieldCheck,
     });
     if (recoveryCropsAction) return recoveryCropsAction;
     // Ordinary food, including the remembered pantry and visible crops,
@@ -3799,7 +3819,7 @@ export class Provisioner {
       deferField: (reason) => {
         fieldWait = reason;
       },
-      fieldCheck: this.fieldCheck,
+      fieldCheck,
     });
     if (fieldRouteAction) return fieldRouteAction;
     if (forage) {
@@ -5088,7 +5108,11 @@ export class Provisioner {
         ok &&
         live.dimension === before.dimension &&
         range(cell(live.position), cell(op.position)) <= op.range;
-      if (ok) this.fieldCheck = Date.now() + 180000;
+      if (ok) {
+        this.fieldCheck = Date.now() + 180000;
+        const free = availableStock(s, live, w);
+        this.fieldHadFertilizer = (free.bone ?? 0) + (free.bone_meal ?? 0) > 0;
+      }
     }
     if (trip && op.kind === "move_to") {
       const live = w.context();

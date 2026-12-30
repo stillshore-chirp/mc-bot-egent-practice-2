@@ -22,6 +22,204 @@ import {
   makeRoom,
 } from "./ordeal-shared.js";
 
+// The plot was already visited before a bone was found behind a wall.
+// No more natural growth, teleports or inventory grants after departure.
+export async function fieldMealTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+  owner: string,
+  create: Create,
+) {
+  const store = CompanionStore.open(":memory:", { ownerUsername: owner });
+  const w = client.survey;
+  const anchor = { x: -5, y: 207, z: -16 },
+    crop = { ...anchor, y: 208 };
+  const home = { x: 12, y: 208, z: -16 };
+  const dimension = w.context().dimension;
+  store.writeRoom(
+    roomSchema.parse({
+      landmarks: { home },
+      garden: {
+        dimension,
+        anchor,
+        plots: [0, 1, 2, 3].map((n) => ({ ...anchor, z: anchor.z + n })),
+      },
+      repairs: [
+        {
+          dimension,
+          position: { x: 10, y: 211, z: -13 },
+          item: "cobblestone",
+          evidence: "blast",
+          at: Date.now(),
+        },
+      ],
+    }),
+  );
+  const room = makeRoom(client, store);
+  const runtime = create(body, owner, store, room);
+  try {
+    for (const cmd of [
+      "fill -10 207 -20 18 207 -12 grass_block",
+      "fill -10 208 -20 18 212 -12 air",
+      "fill 1 208 -17 1 210 -15 stone",
+      "setblock -5 207 -15 water",
+      "setblock -5 207 -16 farmland[moisture=7]",
+      "setblock -5 208 -16 wheat[age=6]",
+      "setblock -2 208 -14 crafting_table",
+      "tp " + bot + " 7.5 208 -15.5 90 0",
+      "clear " + bot,
+      "give " + bot + " wheat 2",
+      "give " + bot + " wheat_seeds 1",
+      'summon item 12.5 208 -15.5 {Item:{id:"minecraft:bone",count:1},Motion:[0.0d,0.0d,0.0d]}',
+      "effect give " + bot + " hunger 2 180 true",
+    ])
+      await r.command(cmd);
+    await delay(2250);
+    await r.command("damage " + bot + " 4 minecraft:generic");
+    await delay(600);
+    const first = room.provision(await body.observe(), () => false);
+    checkpoint(
+      "field-initial-" +
+        (first?.op?.kind ?? "none") +
+        "-" +
+        String(Number(first?.visitField === true)),
+    );
+    if (
+      !first?.visitField ||
+      first.op?.kind !== "move_to" ||
+      w.context().stock.bone ||
+      w.foodCrops().length
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    await executeRepairStep(room, body, dimension, first, "field");
+    if (
+      w.cropAge(crop) !== 6 ||
+      !w.foodCrops().some((p) => key(p) === key(crop))
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    // Dispatch the actual return leg so the prospect pause and field
+    // interval overlap before the autonomous planner resumes.
+    await executeRepairStep(
+      room,
+      body,
+      dimension,
+      {
+        phase: "return",
+        returning: true,
+        survey: home,
+        op: {
+          kind: "move_to",
+          position: { x: 12.5, y: 208, z: -15.5 },
+          range: 0.5,
+        },
+      },
+      "field-return",
+    );
+    await delay(600);
+    const before = w.context();
+    if (
+      Math.floor(before.position.x) !== home.x ||
+      Math.floor(before.position.z) !== home.z ||
+      before.stock.bone !== 1 ||
+      before.stock.wheat !== 2 ||
+      before.food >= 18 ||
+      w.foodCrops().length
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    const next = room.provision(await body.observe(), () => false, "preview");
+    checkpoint(
+      "field-revisit-" +
+        (next?.op?.kind ?? "none") +
+        "-" +
+        String(Number(next?.visitField === true)),
+    );
+    if (!next?.visitField) throw new SmokeError("MOVE_NOT_CONFIRMED");
+    const from = new Date().toISOString();
+    await runtime.start();
+    let last = 0;
+    for (let i = 0; i < 160; i++) {
+      await delay(250);
+      const moves = store
+        .readOutcomeHistory({ from, to: new Date().toISOString(), limit: 80 })
+        .records.filter((a) => a.status === "successful");
+      if (moves.length > last) {
+        checkpoint(
+          "field-" +
+            moves
+              .slice(last)
+              .map((a) => a.operation.kind)
+              .join("-") +
+            "-food-" +
+            String(w.context().food),
+        );
+        last = moves.length;
+      }
+      const eaten = moves.findIndex((a) => a.operation.kind === "consume");
+      if (eaten < 0) continue;
+      const follow = moves
+        .slice(eaten + 1)
+        .find((a) => !["look", "look_sweep"].includes(a.operation.kind));
+      if (!follow) continue;
+      const order = [
+        moves.findIndex((a) => a.operation.kind === "move_to"),
+        moves.findIndex(
+          (a) =>
+            a.operation.kind === "craft" && a.operation.item === "bone_meal",
+        ),
+        moves.findIndex(
+          (a) =>
+            a.operation.kind === "use" &&
+            a.operation.target.kind === "block" &&
+            key(a.operation.target.position) === key(crop),
+        ),
+        moves.findIndex(
+          (a) =>
+            a.operation.kind === "dig" &&
+            key(a.operation.position) === key(crop),
+        ),
+        moves.findIndex(
+          (a) =>
+            a.operation.kind === "place" &&
+            key(a.operation.position) === key(crop) &&
+            a.operation.item === "wheat_seeds",
+        ),
+        moves.findIndex(
+          (a) => a.operation.kind === "craft" && a.operation.item === "bread",
+        ),
+        eaten,
+      ];
+      await r.command(
+        "execute store result score #fed fixture run data get entity " +
+          bot +
+          " foodLevel",
+      );
+      const fed = await readScore(r, "#fed", "fixture");
+      checkpoint(
+        "field-meal-" +
+          order.join("-") +
+          "-fed-" +
+          String(fed) +
+          "-next-" +
+          follow.operation.kind,
+      );
+      return (
+        order.every((n, j) => n > (order[j - 1] ?? -1)) &&
+        fed > before.food &&
+        moves.every((a) => a.bodyEvidence.sameLife) &&
+        roomSchema.parse(store.readRoom()).repairs.length === 1 &&
+        (await readInventoryCount(r, bot, "bone", "#bones", "fixture")) === 0 &&
+        w.block(crop) === "wheat"
+      );
+    }
+    throw new SmokeError("JOURNEY_INCOMPLETE");
+  } finally {
+    await runtime.shutdown();
+    store.close();
+  }
+}
+
 // The crop lies outside the recovery radius and is not a saved field.
 // All supplies are present before dispatch. A blind return loses the meal.
 export async function recoveryCropTrial(
