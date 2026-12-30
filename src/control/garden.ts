@@ -282,6 +282,39 @@ export class Garden {
     this.retry = Date.now() + 10000;
   }
 
+  // A planned extension may have been washed away while the original
+  // row survived. Use a local view without discarding unobserved plots
+  // or moving the anchor each time a seed is planted.
+  recover(
+    s: RoomState,
+    w: World,
+    c: Context,
+    v: View,
+    free: Stock,
+    unsafe: (p: Point) => boolean,
+    eligible: (a: Step) => boolean,
+  ) {
+    const plan = s.garden;
+    if (
+      plan?.dimension !== c.dimension ||
+      (free.wheat_seeds ?? 0) < 2 ||
+      distance(plan.anchor, c.position) > 6 ||
+      w.block(plan.anchor) !== "farmland"
+    )
+      return;
+    const plots = [...plan.plots];
+    for (let x = -2; x <= 2; x++)
+      for (let z = -2; z <= 2; z++) {
+        const p = offset(plan.anchor, x, 0, z);
+        if (w.block(p) === "farmland" && !plots.some((q) => key(q) === key(p)))
+          plots.push(p);
+      }
+    return this.next(s, w, c, v, free, unsafe, eligible, true, {
+      ...plan,
+      plots,
+    });
+  }
+
   private check = 0;
   next(
     s: RoomState,

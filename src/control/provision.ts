@@ -3930,11 +3930,32 @@ export class Provisioner {
         const nearby = drop(food, true);
         if (workEligible(nearby))
           return choose(nearby, "食料の補充", "畑の近くの食料を回収");
-        const plot = grow(true);
+        const plot =
+          grow(true) ??
+          this.garden.recover(s, w, c, v, free, restricted, eligible);
         if (plot) return choose(plot, "食料の補充", "生育中に手元の種をまく");
         this.awaitingHarvest = true;
         return pause("前線で補給できず ・ 畑で小麦の生育を再確認");
       }
+    }
+    // At a damaged field the last visible crop may already be gone.
+    // Sow reachable soil before leaving empty-handed, even when food is
+    // too low for the ordinary expansion pass.
+    if (
+      field &&
+      upkeep &&
+      !growing.length &&
+      !s.replant &&
+      !s.smelting &&
+      !breakingOff &&
+      !threatened &&
+      !weakened &&
+      !stranded &&
+      !food.some((item) => c.stock[item]) &&
+      (free.wheat ?? 0) < 3
+    ) {
+      const plot = this.garden.recover(s, w, c, v, free, restricted, eligible);
+      if (plot) return choose(plot, "食料の補充", "畑に残った農地で栽培を再開");
     }
     if (forage) {
       const back = chooseRetreat();
