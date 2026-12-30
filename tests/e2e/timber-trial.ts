@@ -346,7 +346,9 @@ export async function edgeTrial(
   bot: string,
 ) {
   await pickupAtEdge(s, body, r, bot, false);
-  return pickupAtEdge(s, body, r, bot, true);
+  await pickupAtEdge(s, body, r, bot, true);
+  await pickupAtEdge(s, body, r, bot, false, "birch_leaves");
+  return pickupAtEdge(s, body, r, bot, true, "birch_leaves");
 }
 async function pickupAtEdge(
   s: Survey,
@@ -354,9 +356,13 @@ async function pickupAtEdge(
   r: LocalRcon,
   bot: string,
   secured: boolean,
+  cover: "birch_log" | "birch_leaves" = "birch_log",
 ) {
   try {
-    await r.command("setblock -18 71 -19 birch_log");
+    await r.command(
+      "setblock -18 71 -19 " +
+        (cover === "birch_log" ? cover : "birch_leaves[persistent=true]"),
+    );
     await r.command("tp " + bot + " -17.48 70 -17.33 180 35");
     await r.command(
       'summon item -17.81 70 -18.88 {Item:{id:"minecraft:birch_log",count:1},Motion:[0.0d,0.0d,0.0d]}',
@@ -388,6 +394,10 @@ async function pickupAtEdge(
           }
         : undefined,
     );
+    if (process.env.COMPANION_SMOKE_PROGRESS === "1")
+      process.stdout.write(
+        `ordeal-stage stump-${cover}-${result.itemCollectionOutcome ?? "none"}-held-${s.context().stock.birch_log ?? 0}\n`,
+      );
     if (secured && checked < 12)
       throw new SmokeError("ITEM_COLLECTION_NOT_CONFIRMED");
     if (process.env.COMPANION_SMOKE_PROGRESS === "1")
@@ -398,7 +408,7 @@ async function pickupAtEdge(
       s.context().stock.birch_log !== 1 ||
       (await readInventoryCount(r, bot, "birch_log", "#edge", "fixture")) !==
         1 ||
-      s.block({ x: -18, y: 71, z: -19 }) !== "birch_log"
+      s.block({ x: -18, y: 71, z: -19 }) !== cover
     )
       throw new SmokeError("ITEM_COLLECTION_NOT_CONFIRMED");
     // Use the same log without any resupply or reset between operations.
@@ -411,7 +421,7 @@ async function pickupAtEdge(
         0 ||
       (await readInventoryCount(r, bot, "birch_planks", "#edge", "fixture")) !==
         4 ||
-      s.block({ x: -18, y: 71, z: -19 }) !== "birch_log"
+      s.block({ x: -18, y: 71, z: -19 }) !== cover
     )
       throw new SmokeError("SERVER_READBACK_MISMATCH");
     process.stdout.write(

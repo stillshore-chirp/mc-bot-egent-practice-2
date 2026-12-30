@@ -57,9 +57,9 @@ function pickupCell(bot: Bot, position: BodyBlockCoordinates) {
   return cell;
 }
 
-// A log can drop under the next segment of the trunk. A path into that
+// A log can drop under the next log or the lowest leaves. A path into that
 // one-block-high gap cannot finish. Approach the edge of the current
-// supported cell once, with the trunk itself acting as the stop.
+// supported cell once, with the overhead block acting as the stop.
 export function trunkEdge(
   bot: Bot,
   target: BodyBlockCoordinates,
@@ -75,7 +75,7 @@ export function trunkEdge(
     Math.abs(feet.y - target.y) > 0.1 ||
     next.y !== here.y ||
     Math.abs(dx) + Math.abs(dz) !== 1 ||
-    !bot.blockAt(next.offset(0, 1, 0))?.name.endsWith("_log") ||
+    !/_(?:log|leaves)$/u.test(bot.blockAt(next.offset(0, 1, 0))?.name ?? "") ||
     ![here, next].every(
       (q) =>
         (!permits || [-1, 0, 1].every((dy) => permits(q.offset(0, dy, 0)))) &&
