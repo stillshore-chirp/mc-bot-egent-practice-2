@@ -183,6 +183,7 @@ export const cases = [
   "garden-sparse",
   "garden-recovery",
   "field-climb",
+  "field-blast",
   "field-margin",
   "field-unripe",
   "field-view",
