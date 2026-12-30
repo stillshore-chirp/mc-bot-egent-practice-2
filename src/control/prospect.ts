@@ -731,13 +731,17 @@ export class Prospect {
       );
     let attempts = 0;
     this.home = home;
-    const plan = (p: Point, returning: boolean): Walk => ({
+    const plan = (
+      p: Point,
+      returning: boolean,
+      range = returning ? 2.8 : 1.5,
+    ): Walk => ({
       ...move(
         p,
         returning
           ? "資材の探索を終え拠点に戻る"
           : "食料と鉄を探す・周辺の地表を確認",
-        returning ? 2.8 : 1.5,
+        range,
       ),
       survey: p,
       returning,
@@ -843,17 +847,35 @@ export class Prospect {
       distance(c.position, last) < 3 &&
       home.y - last.y >= 8
     ) {
+      // A relay return starts a fresh approach but can otherwise erase
+      // the dry stop that sent us back. Reuse the short survey history,
+      // never a permanent ban on the passage or the stairs beyond it.
+      const since =
+        this.relayEntry && switchRoute && experience.depart
+          ? Math.max(
+              experience.depart,
+              experience.progress,
+              experience.sites.find((s) => s.result === "新しい岩面")?.at ?? 0,
+            )
+          : Infinity;
       const gallery = litGallery(
         w,
         c.position,
         home,
         reject,
         switchRoute
-          ? recent.filter(
-              (p) =>
-                (experience.sites.find((s) => s.key === address("gallery", p))
-                  ?.retry ?? 0) > Date.now(),
-            )
+          ? recent.filter((p) => {
+              const key = address("gallery", p);
+              const site = experience.sites.find((s) => s.key === key);
+              return (
+                site &&
+                (site.retry > Date.now() ||
+                  (site.at >= since &&
+                    experience.loop.includes(key) &&
+                    (site.result === "初回到達" ||
+                      site.result === "再訪・目標差分なし")))
+              );
+            })
           : recent,
         Math.min(20, remaining),
       );
@@ -867,7 +889,13 @@ export class Prospect {
           );
         checks?.add("探索", "既設照明までの水平な通路を確認");
         return {
-          ...plan(gallery, false),
+          // Stopping one cell short of the marker leaves the wall out
+          // of the adjacent cut search and sends us back empty again.
+          ...plan(
+            gallery,
+            false,
+            this.relayEntry && switchRoute ? 0.45 : undefined,
+          ),
           gallery: true,
           phase: "鉄の探索・露出した岩場を調査・水平な坑道を確認",
         };
