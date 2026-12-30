@@ -1088,10 +1088,11 @@ export async function chaseTrial(
     await r.command(single ? "time set 4000" : "time set 12700");
     await r.command("tp " + bot + " 15.5 70 -15.5");
     if (blastExit) {
-      // This control starts without cargo or a pickup target. Drops left
-      // around the shared chest and field can win the return trip before
-      // the ore is reached. Never clear drops once the trial has begun.
-      const oldDrops = "@e[type=item,x=-8,y=68,z=-5,dx=14,dy=5,dz=17]";
+      // The body receives loose items through walls and below the yard.
+      // Match its initial observation sphere. It also covers the 24-block
+      // supply search at home and at the far end of this escape.
+      // Clear only this isolated fixture, before spawning the threat.
+      const oldDrops = "@e[type=item,x=15.5,y=70,z=-15.5,distance=..64]";
       await r.command("kill " + oldDrops);
       await r.command("scoreboard players set #debris fixture 0");
       await r.command(
@@ -1145,6 +1146,8 @@ export async function chaseTrial(
       throw new SmokeError("WORLD_FIXTURE_FAILED");
     // The blind iron return would run straight through the pursuit.
     const exposed = await body.observe();
+    if (blastExit && exposed.perception.nearbyDroppedItems?.entities.length)
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
     const [pursuer, bystander, third] = distant
       ? visibleThreats(exposed, owner)
       : [];

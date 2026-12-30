@@ -1000,10 +1000,12 @@ export async function verifyOrdeal(
       "blind-meal": () => blindMealTrial(client, body, r, bot, owner, create),
       wounded: () => woundedTrial(client, body, r, bot, owner, create),
       "blast-resume": async () => {
-        // Reproduce a prior harvest in the shared yard before setup.
+        // Include a prior harvest and a torch below the shared yard,
+        // within pickup range but outside the old surface-only cleanup.
         for (const [at, item] of [
           ["-1.5 70 7.5", "wheat_seeds"],
           ["-2.5 70 10.5", "wheat"],
+          ["-8.5 67 0.5", "torch"],
         ] as const)
           await expectRconSuccess(
             r,
