@@ -1,3 +1,4 @@
+import { watchStarvation } from "../../src/minecraft/starvation-observer.js";
 import { EventEmitter } from "node:events";
 import { Vec3 } from "vec3";
 import { describe, expect, it, vi } from "vitest";
@@ -2644,6 +2645,52 @@ describe("player body", () => {
     await expect(body.observe()).resolves.toMatchObject({
       self: { health: fake.bot.health },
     });
+  });
+
+  it("identifies only the current connection's source-free starvation packet", async () => {
+    const { bot } = makeFakeBot();
+    const client = bot._client as EventEmitter;
+    const body = new MineflayerPlayerBody(() => bot);
+    const events: boolean[] = [];
+    body.onEvent((event) => {
+      if (event.type === "bot_damaged") events.push(!!event.starvation);
+    });
+    const hurt = () =>
+      (bot as unknown as EventEmitter).emit(
+        "entityHurt",
+        bot.entity,
+        undefined,
+      );
+    client.on("damage_event", hurt);
+    watchStarvation(bot);
+    const packet = {
+      entityId: bot.entity.id,
+      sourceTypeId: 1,
+      sourceCauseId: 0,
+      sourceDirectId: 0,
+    };
+    const damage = (overrides: Partial<typeof packet> = {}) =>
+      client.emit("damage_event", { ...packet, ...overrides });
+    damage();
+    const id = "minecraft:damage_type";
+    const entries = [{ key: "minecraft:fall" }, { key: "minecraft:starve" }];
+    client.emit("registry_data", { id, entries });
+    damage();
+    hurt();
+    damage({ sourceTypeId: 0 });
+    damage({ sourceCauseId: 42 });
+    damage({ sourceDirectId: 2 });
+    damage({ entityId: 2 });
+    expect(events).toEqual([false, true, false, false, false, false, false]);
+    client.emit("registry_data", { id, entries: entries.reverse() });
+    damage();
+    damage({ sourceTypeId: 0 });
+    expect(events.slice(-2)).toEqual([false, true]);
+    client.off("damage_event", hurt);
+    damage({ sourceTypeId: 0 });
+    await Promise.resolve();
+    hurt();
+    expect(events.at(-1)).toBe(false);
   });
 
   it("emits self damage with Mineflayer's attributed source but no private identity or position", () => {

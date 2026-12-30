@@ -76,8 +76,18 @@ it.each(["moving", "recheck queued"] as const)(
     hit(body);
     await eventually(() => body.executed.length === 1);
     const active = store.snapshot().activeOperation;
+    // A concurrent hunger tick must not cancel a real escape or
+    // postpone a later hit from a different source.
+    await vi.advanceTimersByTimeAsync(2100);
+    body.emit({
+      type: "bot_damaged",
+      at: new Date().toISOString(),
+      source: null,
+      confidence: "unknown",
+      starvation: true,
+    });
+    expect(movement?.aborted).toBe(false);
     if (phase === "recheck queued") {
-      await vi.advanceTimersByTimeAsync(2100);
       hit(body);
     }
     const alreadyCancelled = movement?.aborted;

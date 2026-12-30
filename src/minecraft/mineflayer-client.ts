@@ -1,3 +1,4 @@
+import { watchStarvation } from "./starvation-observer.js";
 import { Survey } from "./survey.js";
 import { watchBlasts, type Blast } from "./blast-observer.js";
 import mineflayer, { type Bot, type BotOptions } from "mineflayer";
@@ -353,6 +354,7 @@ export class MineflayerClient {
           { ...this.options.bot, respawnPositionDelayMs: 0 }
         : this.options.bot;
     const bot = mineflayer.createBot({ ...botOptions, viewDistance: 18 });
+    watchStarvation(bot);
     this.survey.watch(bot);
     this.botInstance = bot;
     if (this.onBlast)
