@@ -342,3 +342,82 @@ it.each([
     else expect(op.position.z).toBeLessThan(-2);
   },
 );
+
+it.each([
+  "follow",
+  "stationary",
+  "new attacker",
+  "hungry",
+  "expired",
+  "new life",
+  "next turn",
+  "forbidden",
+  "no chase",
+] as const)(
+  "keeps sprinting on the turn only for the current closing pursuer (%s)",
+  (mode) => {
+    const policy = new EscapePolicy();
+    const initial = makeObservation();
+    Object.assign(initial.self.position, { x: 15.5, y: 64, z: -15.5 });
+    policy.begin(100, false);
+    policy.recordStep(initial, 100);
+    policy.recordContact(initial, undefined, 100, {
+      ...hostileEntity(1, 11.75),
+      distance: 3.75,
+    });
+    if (mode === "new life") policy.newLife(500);
+    const x = mode === "stationary" ? 11.75 : 14.41;
+    const attacker = {
+      ...hostileEntity(mode === "new attacker" ? 2 : 1, x),
+      distance: 22.5 - x,
+      position: { x, y: 64, z: -15.5, dimension: "overworld" },
+    };
+    const v = makeObservation({
+      food: mode === "hungry" ? 6 : 17,
+      nearbyHostiles: makeNearbyHostiles([attacker]),
+    });
+    Object.assign(v.self.position, { x: 22.5, y: 64, z: -15.5 });
+    if (mode === "next turn") policy.recordStep(v, 1200);
+    const context = {
+      v,
+      mobs: [attacker],
+      room: undefined,
+      now: mode === "expired" ? 7000 : 1800,
+      hurt: false,
+      freshLife: false,
+      chase: mode !== "no chase",
+      lava: undefined,
+      travelThreat: undefined,
+      permitted: () => true,
+      map: {
+        cell: ({ y }: { y: number }) => (y === 63 ? "stone" : "air"),
+        targets: () => [],
+      },
+    };
+    const danger = policy.assess(
+      context,
+      { knownFoodInventory: () => [], isRoutineFood: () => false },
+      false,
+      () => undefined,
+    );
+    if (!danger) {
+      expect(mode).toBe("no chase");
+      return;
+    }
+    const room = {
+      excludes: () => mode === "forbidden",
+      landmarks: { home: { x: -2, y: 64, z: 3 } },
+    } as unknown as NonNullable<Parameters<EscapePolicy["route"]>[0]["room"]>;
+    const result = policy.route({ ...context, room }, danger).exit();
+    if (mode === "forbidden") expect(result.op).toBeUndefined();
+    else expect(result.op?.kind).toBe("move_to");
+    if (mode === "follow" && result.op?.kind === "move_to") {
+      const { x, z } = result.op.position;
+      expect(
+        Math.hypot(x - attacker.position.x, z - attacker.position.z),
+      ).toBeGreaterThanOrEqual(10);
+      expect(Math.hypot(x + 2, z - 3)).toBeLessThan(Math.hypot(24.5, 18.5));
+    }
+    expect(result.sprint).toBe(mode === "follow");
+  },
+);

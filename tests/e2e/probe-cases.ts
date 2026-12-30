@@ -303,6 +303,7 @@ export const cases = [
   "light-meal-push",
   "counter-pursuit",
   "chase",
+  "moving-husk",
   "potion-wall",
   "potion-turn",
   "pinned-miner",

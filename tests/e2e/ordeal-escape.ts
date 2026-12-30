@@ -839,6 +839,14 @@ export function contactStage(
   return stationary ? "stationary-contact" : "moving-contact";
 }
 
+// Enabling AI also enables idle wandering. Wait for the same husk
+// to advance toward the player before timing the player's response.
+export function pursuitStarted(origin: Point, initial: Point, current: Point) {
+  const gap = (p: Point) =>
+    Math.hypot(origin.x - p.x, origin.y - p.y, origin.z - p.z);
+  return current.x > initial.x && gap(current) < gap(initial) - 0.05;
+}
+
 // Recreate closing speed by relocating only the same live husk after
 // each verified escape. The player always moves under runtime control.
 export async function counterPursuitTrial(
@@ -1181,11 +1189,33 @@ export async function chaseTrial(
       throw new SmokeError("SERVER_READBACK_MISMATCH");
     const from = new Date().toISOString();
     if (pursuit) {
-      if (!counter)
+      if (!counter) {
+        const target = "@e[tag=chase_fixture,limit=1]";
+        const initial = await readServerPosition(r, target);
         await expectRconSuccess(
           r,
-          "data merge entity @e[tag=chase_fixture,limit=1] {NoAI:0b}",
+          "data merge entity " + target + " {NoAI:0b}",
         );
+        let approaching = false;
+        for (let j = 0; j < 80; j++) {
+          await delay(50);
+          if (
+            pursuitStarted(
+              exposed.self.position,
+              initial,
+              await readServerPosition(r, target),
+            )
+          ) {
+            approaching = true;
+            break;
+          }
+        }
+        if (!approaching) {
+          checkpoint("pursuit-not-started");
+          throw new SmokeError("WORLD_FIXTURE_FAILED");
+        }
+        checkpoint("pursuit-started");
+      }
       checkpoint("pursuit-enabled");
       if (counter) {
         // Keep the pursuer in reach after a hit without moving it again.
@@ -1363,6 +1393,21 @@ export async function chaseTrial(
           const contact = record.safeParse(metadata);
           return contact.success ? [contact.data.melee] : [];
         });
+        if (process.env.COMPANION_SMOKE_PROGRESS === "1") {
+          const enemy = client.survey
+            .live()
+            .entities.find((e) => e.name === "husk");
+          for (const { before, after, toOrigin } of contacts)
+            checkpoint(
+              [
+                "contact-range",
+                before,
+                after,
+                toOrigin,
+                enemy?.x.toFixed(2) ?? "absent",
+              ].join("-"),
+            );
+        }
         const stage = contactStage(contacts, shieldOnly);
         checkpoint(stage);
         if (stage !== (shieldOnly ? "stationary-contact" : "moving-contact"))
@@ -1387,8 +1432,9 @@ export async function chaseTrial(
         if (tracked.x <= 11.75) mismatch("pursuit-no-advance");
         if (a.x < 20) mismatch("pursuit-first-leg-short");
         if (client.survey.context().health <= 0) mismatch("pursuit-defeated");
-        if (Math.hypot(b.x - tracked.x, b.z - tracked.z) < 7)
-          mismatch("pursuit-too-close");
+        const remainingGap = Math.hypot(b.x - tracked.x, b.z - tracked.z);
+        checkpoint("pursuit-gap-" + remainingGap.toFixed(2));
+        if (remainingGap < 7) mismatch("pursuit-too-close");
         checkpoint("pursuit-cleared");
         // Stop the loop to compare the same drop before and after the
         // pursuit window, with no other work changing the inventory.

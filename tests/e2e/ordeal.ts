@@ -1037,6 +1037,21 @@ export async function verifyOrdeal(
           );
         return chaseTrial(client, body, r, bot, owner, create, true, "creeper");
       },
+      "moving-husk": async () => {
+        for (let j = 0; j < 5; j++)
+          await chaseTrial(
+            client,
+            body,
+            r,
+            bot,
+            owner,
+            create,
+            true,
+            "husk",
+            true,
+          );
+        return true;
+      },
       chase: () => chaseTrial(client, body, r, bot, owner, create),
       creeper: () => digContactTrial("creeper", client, body, r, bot, owner),
       "armored-ore": () => armoredOreTrial(client, body, r, bot, owner),
