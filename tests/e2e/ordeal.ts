@@ -748,6 +748,8 @@ export async function verifyOrdeal(
         blastAlleyTrial(client, body, r, bot, owner, true),
       "stair-contact": () => stairContactTrial(client, body, r, bot, owner),
       crossfire: () => shooterReturnTrial(client, body, r, bot, owner, true),
+      "witch-return": () =>
+        shooterReturnTrial(client, body, r, bot, owner, "witch"),
       "shooter-return": () => shooterReturnTrial(client, body, r, bot, owner),
       "blast-alley": () => blastAlleyTrial(client, body, r, bot, owner),
       "blast-far": () =>

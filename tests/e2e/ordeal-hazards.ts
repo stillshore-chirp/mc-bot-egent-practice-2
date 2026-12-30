@@ -125,8 +125,10 @@ export async function shooterReturnTrial(
   r: LocalRcon,
   bot: string,
   owner: string,
-  crossfire = false,
+  scenario: boolean | "witch" = false,
 ) {
+  const crossfire = scenario === true;
+  const witch = scenario === "witch";
   const enemy = "@e[tag=lane_archer,limit=1]";
   const store = CompanionStore.open(":memory:");
   const dimension = client.survey.context().dimension;
@@ -154,16 +156,26 @@ export async function shooterReturnTrial(
             'summon zombie 5.5 208 3.5 {NoAI:1b,IsBaby:0b,PersistenceRequired:1b,Tags:["lane_chaser"]}',
           ]
         : ["tp " + bot + " -0.33 208 0.5 90 0"]),
-      'summon skeleton -9.0 208 0.5 {NoAI:1b,PersistenceRequired:1b,Tags:["lane_archer"]}',
-      "item replace entity " + enemy + " weapon.mainhand with bow",
-      "effect give " + enemy + " slowness infinite 10 true",
+      ...(witch
+        ? [
+            'summon witch -9.0 208 0.5 {NoAI:1b,PersistenceRequired:1b,Tags:["lane_archer"]}',
+          ]
+        : [
+            'summon skeleton -9.0 208 0.5 {NoAI:1b,PersistenceRequired:1b,Tags:["lane_archer"]}',
+            "item replace entity " + enemy + " weapon.mainhand with bow",
+            "effect give " + enemy + " slowness infinite 10 true",
+          ]),
     ])
       await r.command(cmd);
     await delay(750);
     store.writeRoom(
       roomSchema.parse({
         landmarks: {
-          home: crossfire ? { x: 18, y: 208, z: 0 } : { x: 2, y: 208, z: 14 },
+          home: witch
+            ? { x: -6, y: 208, z: 10 }
+            : crossfire
+              ? { x: 18, y: 208, z: 0 }
+              : { x: 2, y: 208, z: 14 },
         },
         repairs: [
           {
@@ -190,7 +202,7 @@ export async function shooterReturnTrial(
         mobs,
         room,
         now,
-        hurt: false,
+        hurt: witch,
         chase: true,
         freshLife: false,
         lava: undefined,
@@ -227,9 +239,16 @@ export async function shooterReturnTrial(
       policy.recordContact(first, undefined, now);
       await delay(250);
     }
+    // Fix the damage source and timing independently of potion RNG.
+    if (witch) {
+      await expectRconSuccess(r, `damage ${bot} 4 minecraft:magic by ${enemy}`);
+      await delay(200);
+    }
     const start = await body.observe();
+    if (witch && (start.self.health ?? 20) >= 20)
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
     const archer = visibleThreats(start, owner).find(
-      (m) => m.name === "skeleton",
+      (m) => m.name === (witch ? "witch" : "skeleton"),
     );
     const map = body.worksite?.();
     checkpoint(
@@ -253,7 +272,8 @@ export async function shooterReturnTrial(
       throw new SmokeError("WORLD_FIXTURE_FAILED");
     let minimum: number | undefined;
     const hazards = [archer.position];
-    const turn = crossfire ? flee(start, Date.now()).exit() : undefined;
+    const turn =
+      crossfire || witch ? flee(start, Date.now()).exit() : undefined;
     const step = turn
       ? turn.op
       : escapeRoute(
@@ -276,19 +296,21 @@ export async function shooterReturnTrial(
           : "none"),
     );
     if (step?.kind !== "move_to") throw new SmokeError("MOVE_NOT_CONFIRMED");
-    await expectRconSuccess(r, "data merge entity " + enemy + " {NoAI:0b}");
-    let fired = false;
-    for (let i = 0; i < 60; i++) {
-      await delay(50);
-      await r.command(
-        "execute store success score #shot fixture positioned -9.0 208 0.5 if entity @e[type=arrow,distance=..8]",
-      );
-      if ((await readScore(r, "#shot", "fixture")) === 1) {
-        fired = true;
-        break;
+    if (!witch) {
+      await expectRconSuccess(r, "data merge entity " + enemy + " {NoAI:0b}");
+      let fired = false;
+      for (let i = 0; i < 60; i++) {
+        await delay(50);
+        await r.command(
+          "execute store success score #shot fixture positioned -9.0 208 0.5 if entity @e[type=arrow,distance=..8]",
+        );
+        if ((await readScore(r, "#shot", "fixture")) === 1) {
+          fired = true;
+          break;
+        }
       }
+      if (!fired) throw new SmokeError("WORLD_FIXTURE_FAILED");
     }
-    if (!fired) throw new SmokeError("WORLD_FIXTURE_FAILED");
     const move = await body.execute(
       step,
       undefined,

@@ -439,6 +439,18 @@ export function escapeRoute(
     hazards.every((h) =>
       shooters.some((m) => m.position.x === h.x && m.position.z === h.z),
     );
+  // A potion is not an arrow. Only share the alternative to a short
+  // hop, not bow defence, meal cover or the option to cross open ground.
+  const single = contacts.length === 1 ? contacts[0] : undefined;
+  const loneThrower =
+    view.perception.nearbyHostiles?.source ===
+      "client_received_unoccluded_nearby_hostiles" &&
+    single &&
+    potionThreat(single) &&
+    hazards.every((h) => h.x === single.position.x && h.z === single.position.z)
+      ? single
+      : undefined;
+  const avoidShortHop = rangedOnly || !!loneThrower;
   const seekMealCover =
     rangedOnly &&
     (view.self.health ?? 20) < 20 &&
@@ -492,6 +504,8 @@ export function escapeRoute(
       ...h,
       gap: Math.hypot(h.x - p.x, h.z - p.z),
     }));
+  let potionCover: PlayerOperation | undefined;
+  let potionScore = -Infinity;
   let clearExit: PlayerOperation | undefined;
   let clearScore = -Infinity;
   // A succession of locally optimal exits can lead ever farther into the
@@ -577,7 +591,8 @@ export function escapeRoute(
           x,
           y,
           z,
-          (!!home || shooters.length > 0) && closest >= minimumGap,
+          (!!home || shooters.length > 0 || !!loneThrower) &&
+            closest >= minimumGap,
           !!crossing && closest >= cornerGap,
           blastSafe,
         ].join(",");
@@ -703,15 +718,24 @@ export function escapeRoute(
           // side exit after a recent turn or a step up. Keep a real
           // escape that does not cut across another threat.
           if (
-            (blasts.length || rangedOnly) &&
+            (blasts.length || avoidShortHop) &&
             blastSafe &&
             Math.hypot(ux, uz) >= 1.5 &&
             closest >= minimumGap &&
-            risk <= 0.6 &&
-            score > clearScore
+            risk <= 0.6
           ) {
-            clearScore = score;
-            clearExit = exit(x, y, z);
+            if (score > clearScore) {
+              clearScore = score;
+              clearExit = exit(x, y, z);
+            }
+            if (
+              loneThrower &&
+              score > potionScore &&
+              behindCover(map, loneThrower, x + 0.5, y, z + 0.5)
+            ) {
+              potionScore = score;
+              potionCover = exit(x, y, z);
+            }
           }
         }
         if (
@@ -793,8 +817,8 @@ export function escapeRoute(
   if (preferred?.step.kind === "move_to") {
     const target = preferred.step.position;
     const short =
-      Math.hypot(target.x - p.x, target.z - p.z) < (rangedOnly ? 1.5 : 1);
-    const alternative = rangedOnly ? (shelter ?? clearExit) : clearExit;
+      Math.hypot(target.x - p.x, target.z - p.z) < (avoidShortHop ? 1.5 : 1);
+    const alternative = (rangedOnly ? shelter : potionCover) ?? clearExit;
     if (alternative && (!preferred.blastSafe || short)) {
       preserveClearance?.(minimumGap);
       return alternative;
