@@ -2146,3 +2146,164 @@ export async function woundedTrial(
     await r.command("fill -27 230 -27 27 230 27 air");
   }
 }
+
+// Only part of the field is visible from the irrigation water. Freeze
+// growth so moving to a better observation point is necessary.
+export async function fieldViewTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+  owner: string,
+  create: Create,
+) {
+  const store = CompanionStore.open(":memory:", { ownerUsername: owner });
+  const w = client.survey,
+    dimension = w.context().dimension;
+  const anchor = { x: -3, y: 207, z: 1 },
+    crop = { x: -4, y: 208, z: 1 };
+  const plots = [-3, -4].flatMap((x) =>
+    [1, 2, 3].map((z) => ({ x, y: 207, z })),
+  );
+  store.writeRoom(
+    roomSchema.parse({
+      landmarks: { home: { x: 9, y: 225, z: -22 } },
+      relay: {
+        dimension,
+        work: { x: -25, y: 171, z: -19 },
+        entry: { x: -24, y: 171, z: -19 },
+        chest: { x: -25, y: 171, z: -18 },
+        crafting_table: { x: -25, y: 171, z: -20 },
+        placed: ["chest", "crafting_table"],
+        visits: 1,
+      },
+      garden: { dimension, anchor, plots },
+    }),
+  );
+  const room = makeRoom(client, store);
+  const runtime = create(body, owner, store, room);
+  try {
+    for (const cmd of [
+      "time set 3000",
+      "fill -8 206 -4 3 207 7 grass_block",
+      "fill -8 208 -4 3 214 7 air",
+      "fill -26 170 -20 -24 170 -18 stone",
+      "setblock -25 171 -18 chest",
+      "setblock -25 171 -20 crafting_table",
+      "fill -6 208 0 -4 210 0 dirt",
+      "fill -6 208 1 -5 209 1 dirt",
+      "setblock -5 208 2 grass_block",
+      "fill -1 208 0 -1 210 3 dirt",
+      "fill -3 208 -1 -3 211 -1 dirt",
+      "fill -2 208 2 -2 210 2 dirt",
+      "fill -2 209 -2 -2 210 -1 dirt",
+      "setblock -2 208 -2 dirt",
+      "fill -2 207 -1 -2 207 1 water",
+      "setblock -3 208 0 crafting_table",
+      "fill -3 210 0 -3 210 1 grass_block",
+      "setblock -2 210 1 grass_block",
+      "fill -4 207 4 -3 207 6 air",
+      "fill -4 207 1 -3 207 3 farmland[moisture=7]",
+      "fill -4 208 1 -3 208 3 wheat[age=5]",
+      "setblock -3 208 1 wheat[age=6]",
+      "setblock -4 208 1 wheat[age=7]",
+      "clear " + bot,
+      "tp " + bot + " -1.6 207.25 0.49 90 0",
+      "give " + bot + " wheat 2",
+      "give " + bot + " wheat_seeds 5",
+      "give " + bot + " stone_pickaxe",
+      "give " + bot + " torch 8",
+      "give " + bot + " wooden_hoe",
+      "give " + bot + " raw_iron 13",
+    ])
+      await r.command(cmd);
+    await delay(850);
+    const visible = w.foodCrops(),
+      start = w.context();
+    checkpoint(
+      "view-seen-" +
+        String(visible.length) +
+        "-ripe-" +
+        String(visible.some((p) => w.cropAge(p) === 7)),
+    );
+    if (
+      visible.length !== 3 ||
+      visible.some((p) => w.cropAge(p) === 7) ||
+      w.cropAge(crop) !== 7 ||
+      start.stock.wheat !== 2
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    const first = room.provision(await body.observe(), () => false, "preview");
+    checkpoint("view-first-" + (first?.op?.kind ?? "idle"));
+    if (first?.op?.kind === "move_to")
+      checkpoint(
+        "view-dest-" +
+          [first.op.position.x, first.op.position.y, first.op.position.z].join(
+            "-",
+          ),
+      );
+    if (
+      first?.op?.kind !== "move_to" ||
+      first.op.position.y !== 208 ||
+      !first.walkOnly
+    )
+      return false;
+    const from = new Date().toISOString();
+    await runtime.start();
+    let last = 0,
+      moved = false,
+      cut = false,
+      sown = false;
+    for (let i = 0; i < 80; i++) {
+      await delay(250);
+      const ops = store.readOutcomeHistory({
+        from,
+        to: new Date().toISOString(),
+        limit: 60,
+      }).records;
+      for (const entry of ops.slice(last)) {
+        const op = entry.operation;
+        checkpoint("view-" + op.kind + "-" + entry.status);
+
+        if (!entry.bodyEvidence.sameLife || entry.status !== "successful")
+          return false;
+        if (op.kind === "move_to" && !cut) {
+          const at = entry.bodyEvidence.after.position;
+          if (
+            moved ||
+            !at ||
+            !plots.some(
+              (p) =>
+                p.x === Math.floor(at.x) &&
+                p.z === Math.floor(at.z) &&
+                p.y + 15 / 16 === at.y,
+            )
+          )
+            return false;
+          moved = true;
+        }
+        if (op.kind === "dig") {
+          if (!moved || key(op.position) !== key(crop)) return false;
+          cut = true;
+        }
+        if (cut && op.kind === "place" && op.item === "wheat_seeds")
+          sown = true;
+        if (sown && op.kind === "craft" && op.item === "bread") {
+          await r.command(
+            "execute store success score #row fixture if block -4 208 1 wheat[age=0] if block -3 208 1 wheat[age=6]",
+          );
+          return (
+            (await readScore(r, "#row", "fixture")) === 1 &&
+            (await readInventoryCount(r, bot, "bread", "#loaf", "fixture")) ===
+              1
+          );
+        }
+      }
+      last = ops.length;
+    }
+    return false;
+  } finally {
+    await runtime.shutdown();
+    store.close();
+  }
+}

@@ -942,7 +942,7 @@ function operationEvidence(
     case "dismount":
     case "move_vehicle":
     case "elytra_fly":
-      return confirmTravel(operation, before, after);
+      return confirmTravel(operation, before, after, bot);
     case "look":
     case "look_sweep":
     case "scan_home":

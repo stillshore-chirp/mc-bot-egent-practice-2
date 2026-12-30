@@ -626,6 +626,8 @@ function fieldClimb(
 
 export function fieldRoute(
   {
+    v,
+    threatened,
     s,
     eligible,
     choose,
@@ -740,6 +742,52 @@ export function fieldRoute(
         : (take(["bone_meal"], 3) ??
           (total("bone") ? materials("bone_meal", 1) : undefined));
       if (eligible(boost)) return choose(boost, "食料の補充", "小麦を育てる");
+    }
+    // From the water even adjacent wheat may be obscured.
+    // Step onto one visible plant's soil, then let normal sight and age
+    // checks decide what to harvest. Never infer yield from the plot list.
+    if (
+      plot &&
+      v.self.inWater &&
+      !threatened &&
+      !s.locks.includes("move_to") &&
+      !s.locks.includes("dig") &&
+      !s.locks.includes("place") &&
+      s.garden?.dimension === c.dimension
+    ) {
+      const seen = new Set(plots.map(key));
+      const known = s.garden.plots;
+      const edge = plots
+        .filter(
+          (p) =>
+            w.cropAge?.(p) !== 7 &&
+            p.y === Math.floor(c.position.y) + 1 &&
+            range(c.position, p) <= 4 &&
+            known.some((q) => key(offset(q)) === key(p)) &&
+            known.some(
+              (q) =>
+                q.y === p.y - 1 &&
+                Math.abs(q.x - p.x) + Math.abs(q.z - p.z) === 1 &&
+                !seen.has(key(offset(q))) &&
+                !restricted(q) &&
+                !restricted(offset(q)),
+            ) &&
+            w.block(offset(p)) === "air" &&
+            ![offset(p, 0, -1), p, offset(p)].some(
+              (q) => reservedSite(s, c.dimension, q) || restricted(q),
+            ) &&
+            w.safeApproach?.(p, "supply") !== false,
+        )
+        .sort((a, b) => range(a, c.position) - range(b, c.position))[0];
+      if (edge) {
+        const inspect: Action = {
+          ...move(edge, "用水から畑に上がり隣の列を確認", 0.55),
+          visitField: false,
+          walkOnly: true,
+        };
+        if (eligible(inspect))
+          return choose(inspect, "食料の補充", "隣の畝を確認");
+      }
     }
     if (plot) return "immature";
     // Remember a plot the companion actually tended. Its current yield
