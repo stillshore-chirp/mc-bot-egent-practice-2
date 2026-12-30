@@ -641,14 +641,16 @@ export async function galleryRetraceTrial(
   body: PlayerBody,
   r: LocalRcon,
   bot: string,
+  deadEnd = false,
 ) {
+  const trial = deadEnd ? "gallery-dead-end" : "gallery-retrace";
   const store = CompanionStore.open(":memory:");
   const w = client.survey;
-  const a = { x: 0, y: 17, z: -18 };
+  const a = { x: 0, y: deadEnd ? 16 : 17, z: -18 };
   const b = { x: 0, y: 16, z: -17 };
   const home = { x: 0, y: 80, z: -24 };
   const work = { ...home, y: 26 };
-  const face = { x: -3, y: 18, z: -18 };
+  const face = { x: -3, y: a.y + 1, z: -18 };
   const at = async () => cell(await readServerPosition(r, bot));
   try {
     for (const cmd of [
@@ -656,18 +658,32 @@ export async function galleryRetraceTrial(
       "time set 3000",
       "setblock -2 70 3 air",
       "fill -5 14 -22 9 22 -8 cobblestone",
-      "fill 0 17 -18 0 19 -18 air",
-      "fill 0 16 -17 0 19 -17 air",
-      "setblock 0 16 -18 stone",
-      "setblock 0 15 -17 stone",
-      "fill 0 18 -19 0 20 -19 air",
-      "fill 0 19 -20 0 21 -20 air",
-      "fill -2 17 -18 -1 19 -18 air",
-      "fill -2 16 -18 -1 16 -18 stone",
-      // An existing torch also confirms the lit route if the network
-      // light section has not arrived after the terrain update.
-      "setblock -1 17 -18 torch",
-      "fill -4 17 -18 -3 19 -18 stone",
+      ...(deadEnd
+        ? [
+            // The repaired cobblestone tread at B is level with landing A.
+            // The side face is visible from A but gravel hides it from B.
+            "fill -2 15 -18 0 15 -18 stone",
+            "fill -2 16 -18 0 18 -18 air",
+            "fill 0 16 -17 0 18 -17 air",
+            "fill 0 17 -19 0 19 -19 air",
+            "fill 0 18 -20 0 20 -20 air",
+            "setblock -1 16 -18 torch",
+            "fill -4 16 -18 -3 18 -18 stone",
+          ]
+        : [
+            "fill 0 17 -18 0 19 -18 air",
+            "fill 0 16 -17 0 19 -17 air",
+            "setblock 0 16 -18 stone",
+            "setblock 0 15 -17 stone",
+            "fill 0 18 -19 0 20 -19 air",
+            "fill 0 19 -20 0 21 -20 air",
+            "fill -2 17 -18 -1 19 -18 air",
+            "fill -2 16 -18 -1 16 -18 stone",
+            // An existing torch also confirms the lit route if the network
+            // light section has not arrived after the terrain update.
+            "setblock -1 17 -18 torch",
+            "fill -4 17 -18 -3 19 -18 stone",
+          ]),
       "fill -1 16 -17 -1 17 -17 gravel",
       // Two terminal flows at level seven keep the lower landing dry.
       "fill 0 16 -16 0 16 -9 air",
@@ -687,7 +703,7 @@ export async function galleryRetraceTrial(
       ...["stone_pickaxe", "torch 8", "cooked_beef 12", "cobblestone 6"].map(
         (item) => "give " + bot + " " + item,
       ),
-      "tp " + bot + " 0.5 16 -16.5 0 0",
+      "tp " + bot + (deadEnd ? " 0.5 16 -17.5 0 0" : " 0.5 16 -16.5 0 0"),
     ])
       await r.command(cmd);
     for (let i = 0; i < 40; i++) {
@@ -702,7 +718,8 @@ export async function galleryRetraceTrial(
     const side = { ...a, x: -1 };
     const lights = () =>
       checkpoint(
-        "gallery-retrace-light-" +
+        trial +
+          "-light-" +
           [a, b, side, { ...a, x: -2 }]
             .map((p) => w.blockLight(p) ?? "unknown")
             .join("-"),
@@ -711,7 +728,7 @@ export async function galleryRetraceTrial(
     const c = w.context();
     const { dimension } = c;
     if (
-      key(await at()) !== key(b) ||
+      key(await at()) !== key(deadEnd ? a : b) ||
       c.stock.stone_pickaxe !== 2 ||
       c.stock.torch !== 8 ||
       c.stock.cooked_beef !== 12 ||
@@ -724,7 +741,7 @@ export async function galleryRetraceTrial(
       w.block({ ...b, x: 1 }) !== "water" ||
       w.block({ ...b, x: -1 }) !== "gravel" ||
       w.block(face) !== "stone" ||
-      w.visibleFloor({ ...face, y: face.y + 1 })
+      w.visibleFloor({ ...face, y: face.y + 1 }) !== deadEnd
     )
       throw new SmokeError("WORLD_FIXTURE_FAILED");
     const now = Date.now();
@@ -732,7 +749,8 @@ export async function galleryRetraceTrial(
     experience.depart = now - 60000;
     experience.descended = true;
     const reading = observe(c, await body.observe());
-    for (const y of [18, 17, 19, 16]) {
+    const cuts = deadEnd ? [17, 16, 18] : [18, 17, 19, 16];
+    for (const y of cuts) {
       const t = now - (5 - experience.probes) * 1000;
       record(
         experience,
@@ -747,17 +765,22 @@ export async function galleryRetraceTrial(
       );
     }
     experience.alarm = "無収穫の調査が継続";
-    experience.passage = {
-      origin: b,
-      dx: 0,
-      dz: 1,
-      walked: true,
-      turns: [a],
-      at: now - 500,
-    };
-    const back = retrace(w, c, experience, () => false);
-    if (!back || key(back) !== key(a) || experience.probes !== 4)
-      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    if (deadEnd) {
+      // The cut is known but neither the advance nor the return is seeded.
+      experience.passage = { origin: a, dx: 0, dz: 1, at: now - 500 };
+    } else {
+      experience.passage = {
+        origin: b,
+        dx: 0,
+        dz: 1,
+        walked: true,
+        turns: [a],
+        at: now - 500,
+      };
+      const back = retrace(w, c, experience, () => false);
+      if (!back || key(back) !== key(a) || experience.probes !== 4)
+        throw new SmokeError("WORLD_FIXTURE_FAILED");
+    }
     store.writeRoom(
       roomSchema.parse({
         landmarks: { home },
@@ -778,18 +801,32 @@ export async function galleryRetraceTrial(
     );
     const room = makeRoom(client, store);
     let returns = 0;
-    checkpoint("gallery-retrace-lower");
+    let advanced = false;
+    checkpoint(trial + (deadEnd ? "-landing" : "-lower"));
     for (let i = 0; i < 9; i++) {
       const step = room.provision(await body.observe(), () => false);
       const op = step?.op;
-      checkpoint("gallery-retrace-" + (op?.kind ?? "idle"));
+      checkpoint(trial + "-" + (op?.kind ?? "idle"));
       if (!step || !op) return false;
+      if (deadEnd && op.kind === "move_to") {
+        const target = key(cell(op.position));
+        if (returns && target === key(b)) {
+          checkpoint("gallery-dead-end-reentry");
+          return false;
+        }
+        if (
+          !returns &&
+          (target !== key(advanced ? a : b) ||
+            (advanced ? !("retrace" in step && step.retrace) : !step.branch))
+        )
+          return false;
+      }
       if (op.kind === "place") {
         const { x, y, z } = op.position;
         const item = ["torch", "cobblestone"].includes(op.item)
           ? op.item
           : "other";
-        checkpoint(`gallery-retrace-place-${item}-${x}-${y}-${z}`);
+        checkpoint(`${trial}-place-${item}-${x}-${y}-${z}`);
         lights();
         return false;
       }
@@ -842,27 +879,47 @@ export async function galleryRetraceTrial(
       await delay(350);
       const here = await at();
       if (op.kind === "move_to") {
-        if (key(here) === key(a)) {
+        if (deadEnd && !returns) {
+          if (!advanced) {
+            const passage = roomSchema.parse(store.readRoom()).experience
+              ?.passage;
+            if (
+              key(here) !== key(b) ||
+              passage?.walkedTo !== 1 ||
+              key(passage.origin) !== key(a)
+            )
+              return false;
+            advanced = true;
+            checkpoint("gallery-dead-end-advanced");
+          } else {
+            if (key(here) !== key(a)) return false;
+            returns++;
+            checkpoint("gallery-dead-end-retraced");
+          }
+        } else if (deadEnd && key(here) === key(b)) {
+          return false;
+        } else if (key(here) === key(a)) {
           returns++;
-          checkpoint("gallery-retrace-upper");
+          checkpoint(trial + "-upper");
         } else if (key(here) === key(b)) {
-          checkpoint("gallery-retrace-lower");
+          checkpoint(trial + "-lower");
           if (returns >= 2) {
-            checkpoint("gallery-retrace-loop");
+            checkpoint(trial + "-loop");
             return false;
           }
-        } else checkpoint("gallery-retrace-other");
+        } else checkpoint(trial + "-other");
       }
       if (op.kind === "dig") {
         await r.command(
-          `execute store success score #retrace fixture run execute if block -3 18 -18 air if block 0 16 -18 stone if block 0 15 -17 stone if items entity ${bot} weapon.mainhand stone_pickaxe[damage=1]`,
+          `execute store success score #retrace fixture run execute if block -3 ${face.y} -18 air if block 0 ${a.y - 1} -18 stone if block 0 15 -17 ${deadEnd ? "cobblestone" : "stone"} if items entity ${bot} weapon.mainhand stone_pickaxe[damage=1]`,
         );
         if (
           (await readScore(r, "#retrace", "fixture")) !== 1 ||
-          roomSchema.parse(store.readRoom()).experience?.probes !== 5
+          roomSchema.parse(store.readRoom()).experience?.probes !==
+            cuts.length + 1
         )
           throw new SmokeError("SERVER_READBACK_MISMATCH");
-        checkpoint("gallery-retrace-cut");
+        checkpoint(trial + "-cut");
         return true;
       }
     }

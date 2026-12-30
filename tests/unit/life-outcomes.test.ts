@@ -18,6 +18,7 @@ import {
   observe,
   experience,
   address,
+  passageKey,
   initial,
   assess,
   record,
@@ -39,7 +40,9 @@ import {
 } from "../../src/control/gallery.js";
 import type { Context, World } from "../../src/control/planning.js";
 import { CompanionStore } from "../../src/player/store.js";
-import type { Provisioner } from "../../src/control/provision.js";
+import { Provisioner } from "../../src/control/provision.js";
+import { Stores } from "../../src/control/storage.js";
+import { view as fieldView } from "./control-room-fixture.js";
 
 const b = {
   health: 20,
@@ -1367,6 +1370,107 @@ it("rechecks the entire mined corridor after reconnect and separates the landing
   saved.depart = 30;
   expect(check()).toBeUndefined();
 });
+
+it.each([
+  "arrived",
+  "unconfirmed",
+  "missed",
+  "refill",
+  "iron",
+  "hungry",
+  "no light",
+  "return home",
+] as const)(
+  "gallery dead end defers only a confirmed horizontal return (%s)",
+  async (mode) => {
+    const origin = { x: 0, y: 16, z: 0 };
+    const tip = { ...origin, x: 1 };
+    const home = { ...origin, y: 80 };
+    const branch = { origin, dx: 1, dz: 0 };
+    const s = fieldRoom.parse({ landmarks: { home } });
+    const e = initial("overworld", 1);
+    e.depart = 1;
+    e.descended = true;
+    e.alarm = "無収穫の調査が継続";
+    s.experience = e;
+    const at = (position: typeof origin): Context => ({
+      position,
+      dimension: "overworld",
+      health: 20,
+      food: mode === "hungry" ? 6 : 20,
+      tick: 500,
+      day: 1,
+      rain: false,
+      away: true,
+      stock: {
+        torch: mode === "no light" ? 0 : 8,
+        cooked_beef: 11,
+        stone_pickaxe: 2,
+      },
+    });
+    let position = tip;
+    let sideVisible = false;
+    const w: World = {
+      context: () => at(position),
+      recipe: () => undefined,
+      blockLight: () => 10,
+      visibleFloor: (p) => p.z === 0 || (sideVisible && p.z === 1),
+      block: ({ x, y, z }) => {
+        if (z === 0 && (x === 0 || x === 1)) {
+          if (y === 15) return x === 1 ? "cobblestone" : "stone";
+          if (y === 16 || y === 17) return "air";
+        }
+        return x === 0 && z === 1 ? "stone" : "cobblestone";
+      },
+    };
+    const clear = () => false;
+    expect(recordPassageWalk(e, branch, at(origin), at(tip), tip)).toBe(true);
+    expect(segment(w, at(tip), branch, clear, e)).toBeUndefined();
+    const trip = new Prospect();
+    if (mode === "iron") e.progress = Date.now();
+    const back = trip.plan(
+      w,
+      at(tip),
+      home,
+      clear,
+      [],
+      undefined,
+      mode !== "return home",
+      e,
+    );
+    expect(back).toMatchObject({ survey: origin, retrace: true });
+    if (!back) throw Error("missing return to the gallery mouth");
+    if (mode === "refill") Object.assign(back, { refillStep: "back" });
+    const execute = vi.fn(async () => {
+      if (mode !== "missed") position = origin;
+      return mode === "unconfirmed" ? null : fieldView;
+    });
+    await new Provisioner().run(back, s, w, new Stores(), execute, () => true);
+    expect(execute).toHaveBeenCalledTimes(1);
+    if (mode !== "arrived") {
+      expect(e.dryPassages).toBeUndefined();
+      if (mode === "refill")
+        expect(refillTarget(w, at(origin), e, clear, home)).toEqual({
+          to: tip,
+          step: "out",
+        });
+      return;
+    }
+    const saved = experience.parse(e);
+    expect(saved.dryPassages?.map((d) => d.key)).toEqual([passageKey(branch)]);
+    expect(saved.dryPassages?.[0]?.retry).toBeGreaterThan(Date.now());
+    trip.resumeLevel(at(origin), home);
+    const next = () => trip.branchStep(w, at(origin), clear, saved);
+    expect(next()).toBeUndefined();
+    expect(nearbyTip(w, at(origin), saved, clear)).toBeUndefined();
+    sideVisible = true;
+    expect(next()).toMatchObject({ kind: "dig", branch: { dx: 0, dz: 1 } });
+    sideVisible = false;
+    for (const d of saved.dryPassages ?? []) d.retry = Date.now() - 1;
+    expect(next()).toMatchObject({ kind: "walk", p: tip });
+    expect(nearbyTip(w, at(origin), saved, clear)).toEqual(tip);
+  },
+);
 
 it("revalidates floor, headroom and protection on every return after an interruption", () => {
   const e = initial("overworld", 1);
