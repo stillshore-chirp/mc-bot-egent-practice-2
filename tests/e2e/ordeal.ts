@@ -94,6 +94,7 @@ import {
   localCharcoalTrial,
   plankBankTrial,
   relayBankTrial,
+  masonryTrial,
   pavingWhileSmeltingTrial,
   reservedKilnTrial,
   kilnTrial,
@@ -484,6 +485,7 @@ export async function verifyOrdeal(
       junction: () => diamondSupplyTrial(client, body, r, bot, "junction"),
       traffic: () => trafficTrial(client, body, r, bot),
       "relay-exit": () => relayExitTrial(client, body, r, bot),
+      masonry: () => masonryTrial(client, body, r, bot, owner),
       "paving-while-smelting": () =>
         pavingWhileSmeltingTrial(client, body, r, bot, owner),
       "stacked-kiln": () => stackedKilnTrial(client, body, r, bot, owner),

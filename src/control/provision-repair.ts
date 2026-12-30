@@ -463,8 +463,34 @@ export function pavingSupply(
   }
 }
 
+// The two jobs share cobblestone. Count unique, buildable gaps in whole
+// recipe batches, crediting finished stock before stone already fired.
+function shortOfMasonry(
+  { s, w, c, restricted, risk }: SupplyContext,
+  total: TotalStock,
+) {
+  const paving = new Set<string>();
+  const walls = new Set<string>();
+  for (const r of s.repairs) {
+    if (
+      (r.item !== "stone_bricks" && r.item !== "cobblestone_wall") ||
+      range(c.position, r.position) > 48 ||
+      restricted(r.position) ||
+      risk(r.position) ||
+      !canPatch(s, w, c, r)
+    )
+      continue;
+    (r.item === "stone_bricks" ? paving : walls).add(key(r.position));
+  }
+  const bricks = paving.size - total("stone_bricks");
+  const wall = walls.size - total("cobblestone_wall");
+  if (bricks <= 0 || wall <= 0) return false;
+  const firing = 4 * Math.ceil(bricks / 4) - total("stone");
+  return firing > 0 && total("cobblestone") < firing + 6 * Math.ceil(wall / 6);
+}
+
 export function repairSearch(
-  { s, c, restricted, w, choose }: SupplyContext,
+  context: SupplyContext,
   {
     upkeep,
     free,
@@ -487,6 +513,7 @@ export function repairSearch(
     unavailable: string[];
   },
 ): () => Action | undefined {
+  const { s, c, restricted, w, choose } = context;
   const prepareRepair = () => {
     if (
       upkeep &&
@@ -537,8 +564,36 @@ export function repairSearch(
           }
         }
         const found = materials(r.item, count, [], r.item);
-        if (workEligible(found))
+        if (workEligible(found)) {
+          // Only delay a trip to process the first batch for an immediate
+          // cut. Never walk to another quarry or postpone a local craft.
+          if (
+            found.op?.kind === "move_to" &&
+            ((r.item === "stone_bricks" &&
+              "input" in found &&
+              found.input.ore === "cobblestone") ||
+              (r.item === "cobblestone_wall" &&
+                w.block(cell(found.op.position)) === "crafting_table")) &&
+            !context.threatened &&
+            !s.deferredBatch &&
+            !s.firing &&
+            !s.locks.includes("dig") &&
+            !s.locks.includes("craft") &&
+            !s.locks.includes("open_window") &&
+            shortOfMasonry(context, total)
+          ) {
+            const cut = materials("cobblestone", 1);
+            if (
+              workEligible(cut) &&
+              cut.op?.kind === "dig" &&
+              cut.expectedBlock === "stone" &&
+              !context.risk(cut.op.position) &&
+              !protectedWall(s, c.dimension, cut.op.position)
+            )
+              return choose(cut, "拠点の修繕", "舗装と塀の丸石をまとめて確保");
+          }
           return choose(found, "拠点の修繕", "資材を用意");
+        }
         if (r.item !== "dirt" || !base || s.locks.includes("dig")) continue;
         const step = bank(40);
         if (step) return choose(step, "拠点の修繕", "土を用意");
