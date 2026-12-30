@@ -1,4 +1,7 @@
-import { visibleThreats } from "../../src/player/field-defense.js";
+import {
+  travelContact,
+  visibleThreats,
+} from "../../src/player/field-defense.js";
 import type { Execute } from "../../src/control/room.js";
 import { timberStep } from "../../src/control/planning.js";
 import { setTimeout as delay } from "node:timers/promises";
@@ -622,7 +625,7 @@ export async function fieldMealTrial(
   bot: string,
   owner: string,
   create: Create,
-  hurtOnApproach = false,
+  interruption?: "hurt" | "contact",
 ) {
   const store = CompanionStore.open(":memory:", { ownerUsername: owner });
   const w = client.survey;
@@ -685,34 +688,58 @@ export async function fieldMealTrial(
       w.foodCrops().length
     )
       throw new SmokeError("WORLD_FIXTURE_FAILED");
-    if (hurtOnApproach) {
-      const dispatch = { live: true };
+    if (interruption) {
+      const dispatch = { live: true, contact: false };
       await room.supply(
         first,
         async (operation) => {
           if (operation.kind !== "move_to")
             throw new SmokeError("WORLD_FIXTURE_FAILED");
           const cancel = new AbortController();
-          const walking = body.execute(operation, cancel.signal);
           const hp = w.context().health;
-          try {
-            for (let i = 0; i < 24 && w.context().position.x > 6.5; i++)
-              await delay(50);
-            if (w.context().position.x > 6.5)
-              throw new SmokeError("MOVE_NOT_CONFIRMED");
-            await r.command("damage " + bot + " 2 minecraft:generic");
-            for (let i = 0; i < 10 && w.context().health >= hp; i++)
-              await delay(50);
-          } finally {
-            dispatch.live = false;
-            cancel.abort();
-          }
-          const interrupted = await walking;
-          checkpoint("field-hurt-" + interrupted.status);
+          const interrupted = await (async () => {
+            if (interruption === "contact") {
+              const watch = travelContact(await body.observe(), owner);
+              await expectRconSuccess(
+                r,
+                'summon husk 3.5 208 -14.5 {NoAI:1b,IsBaby:0b,PersistenceRequired:1b,DeathLootTable:"minecraft:empty",Tags:["field_route"]}',
+              );
+              try {
+                await delay(400);
+                return await body.execute(operation, cancel.signal, false, {
+                  travelContact: watch,
+                  onTravelThreat: () => {
+                    dispatch.contact = true;
+                    dispatch.live = false;
+                    cancel.abort();
+                  },
+                });
+              } finally {
+                await r.command("kill @e[tag=field_route]");
+              }
+            }
+            const walking = body.execute(operation, cancel.signal);
+            try {
+              for (let i = 0; i < 24 && w.context().position.x > 6.5; i++)
+                await delay(50);
+              if (w.context().position.x > 6.5)
+                throw new SmokeError("MOVE_NOT_CONFIRMED");
+              await r.command("damage " + bot + " 2 minecraft:generic");
+              for (let i = 0; i < 10 && w.context().health >= hp; i++)
+                await delay(50);
+            } finally {
+              dispatch.live = false;
+              cancel.abort();
+            }
+            return walking;
+          })();
+          checkpoint("field-" + interruption + "-" + interrupted.status);
           if (
             interrupted.status !== "interrupted" ||
             !interrupted.sameLife ||
-            w.context().health >= hp ||
+            (interruption === "contact"
+              ? !dispatch.contact || w.context().health !== hp
+              : w.context().health >= hp) ||
             w.context().health <= 0 ||
             w.foodCrops().length
           )
@@ -720,6 +747,7 @@ export async function fieldMealTrial(
           return null;
         },
         () => dispatch.live,
+        () => dispatch.contact,
       );
       await delay(1000);
       if (
@@ -727,7 +755,7 @@ export async function fieldMealTrial(
         room.provision(await body.observe(), () => false, "preview")?.visitField
       )
         throw new SmokeError("MOVE_NOT_CONFIRMED");
-      checkpoint("field-hurt-deferred");
+      checkpoint("field-" + interruption + "-deferred");
       await delay(60500);
       const retry = room.provision(
         await body.observe(),
@@ -736,7 +764,7 @@ export async function fieldMealTrial(
       );
       if (!retry?.visitField || retry.op?.kind !== "move_to")
         throw new SmokeError("MOVE_NOT_CONFIRMED");
-      checkpoint("field-hurt-retried");
+      checkpoint("field-" + interruption + "-retried");
       await executeRepairStep(room, body, dimension, retry, "field");
     } else await executeRepairStep(room, body, dimension, first, "field");
     if (

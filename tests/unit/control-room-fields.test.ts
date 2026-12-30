@@ -1205,6 +1205,7 @@ it.each(["bone", "bone_meal"])(
 it.each([
   "hurt",
   "undamaged",
+  "contact",
   "starving",
   "death",
   "dimension",
@@ -1256,18 +1257,21 @@ it.each([
     first,
     async () => {
       current = false;
-      if (mode !== "undamaged") health = mode === "death" ? 0 : 11;
+      if (mode !== "undamaged" && mode !== "contact")
+        health = mode === "death" ? 0 : 11;
       if (mode === "dimension") dimension = "the_nether";
       return mode === "reported" ? view : null;
     },
     () => current,
+    () => mode === "contact",
   );
   current = true;
   dimension = "overworld";
   health = 11;
   clock.mockReturnValue(start + 3000);
   const retry = next();
-  if (mode === "hurt") expect(retry?.visitField).not.toBe(true);
+  if (mode === "hurt" || mode === "contact")
+    expect(retry?.visitField).not.toBe(true);
   else expect(retry?.visitField).toBe(true);
   clock.mockReturnValue(start + 61000);
   expect(next()?.visitField).toBe(true);

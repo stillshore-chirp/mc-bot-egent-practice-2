@@ -4630,6 +4630,7 @@ export class Provisioner {
     execute: Execute,
     current: () => boolean,
     settledCraftMiss = () => false,
+    interruptedByThreat = () => false,
   ) {
     if (
       !current() ||
@@ -5232,7 +5233,7 @@ export class Provisioner {
               a.timberWater,
             ).then((v) => !!v && (op.kind !== "sleep" || v.self.sleeping)));
     if (!current()) {
-      // Damage can replace the active dispatch before normal move failure
+      // Contact or damage can replace dispatch before normal move failure
       // handling. Remember only this unconfirmed approach, never a field
       // visit. Death discards this planner. Hunger damage at zero food
       // must not keep the only route to food on cooldown.
@@ -5248,7 +5249,7 @@ export class Provisioner {
           live.dimension === before.dimension &&
           live.food > 0 &&
           live.health > 0 &&
-          live.health < before.health
+          (live.health < before.health || interruptedByThreat())
         )
           this.failures.set(JSON.stringify(op), Date.now() + failureRetryMs);
       }

@@ -2604,6 +2604,7 @@ export class CompanionRuntime {
               return;
             }
           }
+          const route = { interruptedByThreat: false };
           const execute: Execute = async (
             op,
             phase,
@@ -2838,11 +2839,13 @@ export class CompanionRuntime {
                               !this.#damageReflexPending &&
                               this.#activeBody &&
                               sameOperation(this.#activeBody.operation, op)
-                            )
+                            ) {
+                              route.interruptedByThreat = true;
                               this.#fireWake({
                                 reason: "Reassess contact on supply route",
                                 travelThreat: entityId,
                               });
+                            }
                           },
                         }
                       : {}),
@@ -2906,7 +2909,13 @@ export class CompanionRuntime {
             return latest;
           };
           if (job) await room.run(job, observation, execute, current);
-          else if (stock) await room.supply(stock, execute, current);
+          else if (stock)
+            await room.supply(
+              stock,
+              execute,
+              current,
+              () => route.interruptedByThreat,
+            );
           if (current())
             this.#setWakeTimer(
               240,
