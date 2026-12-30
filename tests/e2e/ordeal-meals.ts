@@ -189,15 +189,16 @@ export async function fieldClimbTrial(
   bot: string,
   owner: string,
   create: Create,
-  stage: "ripe" | "unripe" | "margin" = "ripe",
+  stage: "ripe" | "unripe" | "margin" | "edge" = "ripe",
 ) {
   const margin = stage === "margin",
-    delayed = stage !== "ripe";
+    edge = stage === "edge",
+    delayed = stage === "margin" || stage === "unripe";
   const store = CompanionStore.open(":memory:", { ownerUsername: owner });
   const w = client.survey,
     dimension = w.context().dimension;
-  const anchor = { x: 17, y: 207, z: -13 },
-    crop = { ...anchor, y: 208 },
+  const anchor = { x: edge ? 20 : 17, y: 207, z: -13 },
+    crop = { ...anchor, x: 17, y: 208 },
     work = { x: 6, y: 176, z: -16 };
   // The first turn crosses the 56-block surface retreat boundary.
   const home = { x: 34, y: 230, z: -13 };
@@ -248,6 +249,14 @@ export async function fieldClimbTrial(
         (_, i) => `setblock ${i - 9} ${192 + i} -13 stone`,
       ),
       "fill 6 207 -15 20 207 -10 grass_block",
+      // The remembered anchor survives across an impassable gap.
+      // Wheat on the near bank must be observed and harvested locally.
+      ...(edge
+        ? [
+            "fill 18 207 -15 19 207 -10 air",
+            "setblock 20 207 -13 farmland[moisture=7]",
+          ]
+        : []),
       "setblock 17 207 -14 water",
       "setblock 17 207 -13 farmland[moisture=7]",
       ...(margin

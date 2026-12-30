@@ -669,6 +669,10 @@ export async function verifyOrdeal(
         withFixedGround(r, () =>
           fieldClimbTrial(client, body, r, bot, owner, create, "unripe"),
         ),
+      "field-edge": () =>
+        withFixedGround(r, () =>
+          fieldClimbTrial(client, body, r, bot, owner, create, "edge"),
+        ),
       "field-climb": () =>
         withFixedGround(r, () =>
           fieldClimbTrial(client, body, r, bot, owner, create),
