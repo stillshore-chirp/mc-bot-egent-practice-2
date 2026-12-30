@@ -3143,8 +3143,8 @@ export class CompanionRuntime {
           return;
         }
       }
-      // With no indoor supply, meal, equipment or pickup left, an empty
-      // decision otherwise starts a fresh outdoor exploration immediately.
+      // A brief recheck of the crop or shelter must survive an empty
+      // decision. Otherwise free exploration takes the player away.
       if (
         wake.mode === undefined &&
         !wake.ownerMessage &&
@@ -3155,11 +3155,15 @@ export class CompanionRuntime {
         !observation.window &&
         this.#room?.mode === "auto" &&
         (this.#indoorSupplies(observation) ||
+          this.#room.awaitingHarvest ||
           this.#meals.recovering(observation, Date.now()))
       ) {
         this.#setWakeTimer(
           2500,
-          { reason: "reassess local tasks after retreat or a meal" },
+          {
+            reason:
+              "reassess local tasks after retreat, a meal or a field visit",
+          },
           true,
         );
         return;

@@ -189,6 +189,13 @@ export class ControlRoom {
   get dailyTask() {
     return this.supplying;
   }
+  get awaitingHarvest() {
+    return (
+      this.mode === "auto" &&
+      this.provisioner.awaitingHarvest &&
+      !this.provisionDue
+    );
+  }
   get awaitingSmelt() {
     return (
       this.mode === "auto" &&

@@ -231,6 +231,12 @@ it.each([
   "irrigation",
   "wet at camp",
   "empty at surface",
+  "unripe",
+  "unripe with bread below",
+  "unripe with wheat",
+  "unripe with empty plot",
+  "unripe with drop",
+  "unripe under attack",
   "bread",
   "ripe",
   "locked",
@@ -243,9 +249,13 @@ it.each([
   "prioritizes a recovery meal over preparing tools at the relay (%s)",
   (mode) => {
     const { store, world, blocks, agent, state } = setup();
+    const unripe = mode.startsWith("unripe");
     const below = mode === "underground" || mode === "fed";
     const above =
-      mode === "return" || mode === "irrigation" || mode === "empty at surface";
+      mode === "return" ||
+      mode === "irrigation" ||
+      mode === "empty at surface" ||
+      unripe;
     const s = state(),
       chest = { ...origin, z: mode === "remote" ? 15 : -1 },
       crop = { ...origin, z: 2, y: below ? 96 : 70 },
@@ -268,8 +278,9 @@ it.each([
       plots: [0, 1, 2, 3].map((z) => ({ ...anchor, z })),
     };
     const pantry: Record<string, number> = { rotten_flesh: 23 };
-    if (mode === "bread") pantry.bread = 2;
-    if (mode === "no reserve" || mode === "empty at surface")
+    if (mode === "bread" || mode === "unripe with bread below")
+      pantry.bread = 2;
+    if (mode === "no reserve" || mode === "empty at surface" || unripe)
       delete pantry.rotten_flesh;
     s.storageMemory = [
       {
@@ -298,6 +309,18 @@ it.each([
       oak_planks: 6,
     };
     if (mode === "unchanged") stock.rotten_flesh = 1;
+    if (unripe)
+      Object.assign(stock, {
+        rotten_flesh: 4,
+        stone_pickaxe: 2,
+        torch: 11,
+        wheat_seeds: 7,
+      });
+    if (mode === "unripe with wheat") stock.wheat = 3;
+    if (mode === "unripe with empty plot") {
+      blocks.set(key({ ...anchor, z: 1 }), "farmland");
+      blocks.set(key({ ...anchor, x: 1 }), "water");
+    }
     const survey = new Survey(
       () => ({ registry: minecraftData("1.21.11") }) as unknown as Bot,
       "test",
@@ -321,8 +344,8 @@ it.each([
                 : mode === "landing" || mode === "grounded"
                   ? { ...origin, y: 70.23 }
                   : origin,
-          health: mode === "healthy" ? 20 : 4,
-          food: mode === "fed" ? 19 : 15,
+          health: mode === "healthy" ? 20 : unripe ? 13 : 4,
+          food: mode === "fed" ? 19 : unripe ? 8 : 15,
           stock,
         }),
         recipe: survey.recipe.bind(survey),
@@ -336,14 +359,75 @@ it.each([
           ...view.self,
           inWater: mode === "irrigation" || mode === "wet at camp",
         },
-        perception: { ...view.perception, blocks: [], entities: [] },
-      },
+        perception: {
+          ...view.perception,
+          blocks: [],
+          entities: [],
+          ...(mode === "unripe under attack"
+            ? {
+                nearbyHostiles: {
+                  entities: [
+                    {
+                      name: "zombie",
+                      distance: 4,
+                      health: 20,
+                      position: { ...origin, z: 4, dimension: "overworld" },
+                    },
+                  ],
+                },
+              }
+            : {}),
+          ...(mode === "unripe with drop"
+            ? {
+                nearbyDroppedItems: {
+                  entities: [
+                    {
+                      id: 5,
+                      distance: 1,
+                      position: { ...origin, z: 1, dimension: "overworld" },
+                      droppedItem: { name: "bread", count: 1 },
+                    },
+                  ],
+                },
+              }
+            : {}),
+        },
+      } as unknown as PlayerBodyObservation,
       () => false,
       "selection",
       undefined,
       mode === "unchanged",
     );
-    if (mode === "roof" || mode === "furnace")
+    if (mode === "unripe") {
+      expect(action).toBeUndefined();
+      expect(room.decisions[0]?.reason).toContain("小麦の生育");
+      expect(room.awaitingHarvest).toBe(true);
+      vi.useFakeTimers();
+      try {
+        vi.advanceTimersByTime(5001);
+        expect(room.awaitingHarvest).toBe(false);
+      } finally {
+        vi.useRealTimers();
+      }
+    } else if (mode === "unripe under attack") {
+      expect(room.awaitingHarvest).toBe(false);
+      expect(room.decisions[0]?.reason).not.toContain("小麦の生育");
+    } else if (mode === "unripe with empty plot")
+      expect(action?.op).toMatchObject({
+        kind: "place",
+        item: "wheat_seeds",
+        position: { ...crop, z: 1 },
+      });
+    else if (mode === "unripe with drop")
+      expect(action?.op).toMatchObject({ kind: "collect_item", entityId: 5 });
+    else if (mode === "unripe with bread below")
+      expect(action).toMatchObject({
+        take: { item: "bread" },
+        op: { kind: "move_to", position: { y: 34 } },
+      });
+    else if (mode === "unripe with wheat")
+      expect(action?.op).toMatchObject({ kind: "craft", item: "bread" });
+    else if (mode === "roof" || mode === "furnace")
       expect(action).toMatchObject({
         op: {
           kind: "move_to",

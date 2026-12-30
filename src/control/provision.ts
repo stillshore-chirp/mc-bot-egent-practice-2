@@ -471,6 +471,7 @@ export class Provisioner {
   // A recovery pause may outlive the meal's effect. Reconsider pending
   // work before free exploration starts, without clearing operation retries.
   private resting = false;
+  awaitingHarvest = false;
   due(w: World) {
     return (
       Date.now() >= this.after ||
@@ -490,6 +491,7 @@ export class Provisioner {
   ): Action | undefined {
     if (!this.due(w)) return;
     this.resting = false;
+    this.awaitingHarvest = false;
     delete this.assessment;
     const now = Date.now();
     const checks = new SupplyChecks();
@@ -2810,7 +2812,7 @@ export class Provisioner {
       const ready = patch();
       if (ready) return ready;
     }
-    const grow = () =>
+    const grow = (nearby = local) =>
       upkeep && !growing.length && !s.replant
         ? this.garden.next(
             s,
@@ -2820,7 +2822,7 @@ export class Provisioner {
             free,
             restricted,
             eligible,
-            local,
+            nearby,
             undefined,
             reversesWork,
           )
@@ -3893,10 +3895,19 @@ export class Provisioner {
     if (fieldRouteAction && fieldRouteAction !== "immature")
       return fieldRouteAction;
     const checkedField = fieldCheck > now || fieldRouteAction === "immature";
+    // Work needs both health and hunger. Once at the field, a return
+    // to an empty relay cannot restore either. Do not infer unripe crops
+    // from a revisit timer or a distant garden marker.
+    const awaitingHarvest =
+      fieldRouteAction === "immature" &&
+      field &&
+      !fedForWork &&
+      !food.some((item) => c.stock[item]) &&
+      !s.replant &&
+      !s.smelting;
     if (
       checkedField &&
-      needMeal &&
-      forage &&
+      ((needMeal && forage) || awaitingHarvest) &&
       front &&
       c.position.y > front.work.y + 5 &&
       !breakingOff &&
@@ -3911,6 +3922,15 @@ export class Provisioner {
           "食料の補充",
           "収穫できなかったため前線の食料を使う",
         );
+      if (awaitingHarvest && !weakened && !stranded && !v.self.inWater) {
+        const nearby = drop(food, true);
+        if (workEligible(nearby))
+          return choose(nearby, "食料の補充", "畑の近くの食料を回収");
+        const plot = grow(true);
+        if (plot) return choose(plot, "食料の補充", "生育中に手元の種をまく");
+        this.awaitingHarvest = true;
+        return pause("前線で補給できず ・ 畑で小麦の生育を再確認");
+      }
     }
     if (forage) {
       const back = chooseRetreat();
