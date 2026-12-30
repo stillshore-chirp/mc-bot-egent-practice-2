@@ -457,6 +457,10 @@ export class Stores {
         if (
           box.dimension !== c.dimension ||
           (configured.length &&
+            !(
+              s.relay?.dimension === c.dimension &&
+              key(s.relay.chest) === key(box.anchor)
+            ) &&
             !configured.some((q) => key(q.position) === key(box.anchor))) ||
           this.locations.some((q) => key(q.position) === key(box.position)) ||
           w.block(box.position) !== "chest"
@@ -840,6 +844,49 @@ export class Stores {
       );
       if (stale) return this.trip(c, stale);
     }
+  }
+  // Never infer a full workshop from a remote or evicted snapshot.
+  // Check a newly placed upper box before considering another build.
+  relayCapacity(
+    c: Context,
+    site: NonNullable<RoomState["relay"]>,
+    free: Stock,
+  ) {
+    const loads = Object.entries(stoneReserve).filter(
+      ([item, reserve]) => (free[item] ?? 0) - reserve >= 64,
+    );
+    if (!loads.length) return;
+    const nearby = this.accessible.filter(
+      (q) => distance(q.position, site.work) <= 16,
+    );
+    // A full memory cannot prove the capacity of more boxes than it can retain.
+    if (nearby.length >= 20) return;
+    const unseen = nearby.find((q) => !this.fresh(q.position));
+    if (unseen) return this.trip(c, unseen);
+    if (!this.fresh(site.chest)) return this.trip(c, { position: site.chest });
+    const space = this.cargoSpace(site.chest, c.dimension);
+    if (
+      !space ||
+      loads.some(
+        ([name]) =>
+          space[name] === undefined ||
+          freesSlot(c.stock[name] ?? 0, Math.min(64, space[name] ?? 0)),
+      ) ||
+      Date.now() < this.expandAfter ||
+      (this.state?.extraChests?.length ?? 0) >= 12 ||
+      this.locations.some(
+        (q) =>
+          distance(q.position, site.work) <= 16 &&
+          key(q.position) !== key(site.chest) &&
+          !nearby.some(
+            (a) =>
+              a === q ||
+              this.snapshot(a.position) === this.snapshot(q.position),
+          ),
+      )
+    )
+      return;
+    return "full" as const;
   }
   // An inaccessible, unchecked or stale chest is not a full chest.
   // Include a partially filled stack in the available space before building.

@@ -1416,6 +1416,130 @@ it.each([
   }
 });
 
+it.each([
+  "full",
+  "spare slots",
+  "andesite",
+  "logs",
+  "boards",
+  "craft locked",
+  "one log",
+  "other chest",
+  "room below",
+  "unknown",
+  "stale",
+  "place locked",
+  "no materials",
+  "occupied",
+  "lid blocked",
+  "no support",
+])("relay expansion above a confirmed full chest (%s)", (mode) => {
+  const { store, state, stock, w, agent, v, blocks } = relayWorkshop();
+  if (!state.relay) throw Error("missing relay");
+  const { chest, work, entry, crafting_table: table } = state.relay;
+  const upper = { ...chest, y: chest.y + 1 };
+  for (const p of [work, entry, chest, table])
+    blocks.set(key({ ...p, y: p.y - 1 }), "stone");
+  if (mode !== "no support")
+    blocks.set(key({ ...upper, z: upper.z - 1 }), "stone");
+  if (mode === "occupied") blocks.set(key(upper), "stone");
+  if (mode === "lid blocked")
+    blocks.set(key({ ...upper, y: upper.y + 1 }), "stone");
+  if (mode !== "other chest") blocks.delete(key(target));
+  if (mode === "place locked") state.locks.push("place");
+  if (mode === "craft locked") state.locks.push("craft");
+  const now = Date.now();
+  const cache = {
+    at: mode === "stale" ? now - 180000 : now,
+    // Seventeen stacks of cobblestone and ten of stone fill all 27 slots.
+    stock: { cobblestone: 1088, stone: mode === "room below" ? 576 : 640 },
+  };
+  state.storageMemory = [];
+  if (mode !== "unknown") {
+    state.relay.cache = cache;
+    state.storageMemory.push({
+      ...cache,
+      dimension: "overworld",
+      position: chest,
+      space: { cobblestone: mode === "room below" ? 64 : 0, andesite: 0 },
+    });
+  }
+  if (mode === "other chest")
+    state.storageMemory.push({
+      dimension: "overworld",
+      position: target,
+      at: now,
+      stock: {},
+      space: { cobblestone: 64 },
+    });
+  store.writeRoom(state);
+  Object.assign(stock, {
+    raw_iron: 4,
+    [mode === "andesite" ? "andesite" : "cobblestone"]: 662,
+  });
+  if (mode === "logs" || mode === "one log")
+    Object.assign(stock, {
+      spruce_log: mode === "logs" ? 5 : 1,
+      spruce_planks: 2,
+    });
+  else if (mode === "boards" || mode === "craft locked")
+    stock.spruce_planks = 10;
+  else if (mode !== "no materials")
+    Object.assign(stock, { chest: 1, spruce_log: 5 });
+  const registry = minecraftData("1.21.11");
+  const survey = new Survey(() => ({ registry }) as unknown as Bot, "test");
+  const inventory = Object.entries(stock).flatMap(([name, count]) => {
+    const size = name === "stone_pickaxe" || name === "iron_sword" ? 1 : 64;
+    return Array.from({ length: Math.ceil(count / size) }, (_, i) => ({
+      name,
+      count: Math.min(size, count - i * size),
+      durability: 100,
+    }));
+  });
+  stock.saddle = (mode === "spare slots" ? 30 : 34) - inventory.length;
+  for (let i = 0; i < stock.saddle; i++)
+    inventory.push({ name: "saddle", count: 1, durability: 100 });
+  const room = new ControlRoom(
+    store,
+    {
+      ...w,
+      recipe: survey.recipe.bind(survey),
+      baseChests: () => (mode === "other chest" ? [target] : []),
+    },
+    agent,
+  );
+  const step = room.provision(
+    {
+      ...v,
+      self: {
+        ...v.self,
+        inventory: inventory.map((item, i) => ({ ...item, slot: i + 9 })),
+      },
+    } as unknown as PlayerBodyObservation,
+    () => false,
+  );
+  const place = { kind: "place", item: "chest" };
+  if (mode === "full" || mode === "andesite")
+    expect(step?.op).toMatchObject({
+      ...place,
+      position: upper,
+      face: "south",
+    });
+  else expect(step?.op ?? {}).not.toMatchObject(place);
+  if (mode === "logs" || mode === "boards")
+    expect(step?.op).toMatchObject({
+      kind: "craft",
+      item: mode === "logs" ? "spruce_planks" : "chest",
+    });
+  if (mode === "craft locked" || mode === "one log" || mode === "no materials")
+    expect(step?.op ?? {}).not.toMatchObject({ kind: "craft", item: "chest" });
+  if (mode === "other chest")
+    expect(step).toMatchObject({
+      storage: { position: target },
+      deposit: { item: "cobblestone", count: 64 },
+    });
+});
+
 it("chooses workshop overflow when the relay cannot take a complete stack", () => {
   const { store, state, stock, w, agent, v } = relayWorkshop();
   if (!state.relay) throw Error();

@@ -5027,8 +5027,10 @@ export class Provisioner {
         op.kind === "place" &&
         (op.item === "chest" || op.item === "crafting_table")
       ) {
-        ok = w.block(r[op.item]) === op.item;
-        if (ok && !r.placed.includes(op.item)) r.placed.push(op.item);
+        ok = w.block(op.position) === op.item;
+        if (op.item === "chest" && key(op.position) === key(offset(r.chest)))
+          stores.placed(s, before, r.chest, op.position, ok);
+        else if (ok && !r.placed.includes(op.item)) r.placed.push(op.item);
       } else if (op.kind === "dig")
         ok = ["air", "cave_air"].includes(w.block(op.position) ?? "");
       else if (op.kind === "craft")

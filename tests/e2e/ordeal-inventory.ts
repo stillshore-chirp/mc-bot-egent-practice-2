@@ -27,14 +27,18 @@ export async function homeUnloadTrial(
   body: PlayerBody,
   r: LocalRcon,
   bot: string,
-  mode: boolean | "sort" = false,
+  mode: boolean | "sort" | "expand" = false,
 ) {
   const sort = mode === "sort";
+  const expand = mode === "expand";
   const underground = !!mode;
   const store = CompanionStore.open(":memory:");
   const home = { x: 0, y: 208, z: 5 };
   const work = { x: 0, y: underground ? 154 : 184, z: 0 };
   const box = underground ? { ...work, z: -1 } : home;
+  const upper = { ...box, y: box.y + 1 };
+  const furnace = { ...work, x: -1, z: 1 };
+  const bed = { x: -1, y: 208, z: -1 };
   const dimension = "overworld";
   const count = (item: string) =>
     readInventoryCount(r, bot, item, "#held", "fixture");
@@ -44,8 +48,17 @@ export async function homeUnloadTrial(
     ).length;
   const dispatch: Execute = async (op) => {
     const result = await body.execute(op);
-    if (result.status !== "successful")
+    if (result.status !== "successful") {
+      if (expand)
+        checkpoint(
+          result.detail?.includes("occluded")
+            ? "expand-occluded"
+            : result.detail?.includes("field of view")
+              ? "expand-view"
+              : "expand-failed-" + op.kind,
+        );
       throw new SmokeError("SERVER_READBACK_MISMATCH");
+    }
     return body.observe();
   };
   try {
@@ -56,14 +69,26 @@ export async function homeUnloadTrial(
       "setblock 0 208 5 chest",
       ...(underground
         ? [
-            // No furnace bay: the two recesses contain only the box and table.
+            // Only the expansion case has a furnace and room for a second lid.
             "fill -6 153 -2 26 157 2 stone",
             "fill -5 154 0 25 156 0 air",
             "fill 0 154 -1 0 155 1 air",
-            "setblock 0 154 -1 chest",
+            ...(expand
+              ? [
+                  "setblock 0 156 -1 air",
+                  "setblock -1 154 1 furnace[facing=north]",
+                  "setblock 2 155 0 iron_ore",
+                  "setblock -1 208 0 red_bed[facing=north,part=foot] strict",
+                  "setblock -1 208 -1 red_bed[facing=north,part=head] strict",
+                  `setblock 0 154 -1 chest{Items:[${Array.from(
+                    { length: 27 },
+                    (_, i) => `{Slot:${i}b,id:cobblestone,count:64}`,
+                  ).join(",")}]}`,
+                ]
+              : ["setblock 0 154 -1 chest"]),
             "setblock 0 154 1 crafting_table",
             ...[-1, 6, 14, 22].map((x) => `setblock ${x} 154 0 torch`),
-            ...[0, 1, 2, 3].map(
+            ...(expand ? [] : [0, 1, 2, 3]).map(
               (i) => `item replace block 0 154 -1 container.${i} with saddle`,
             ),
             `tp ${bot} 0.5 154 0.5 180 35`,
@@ -90,9 +115,11 @@ export async function homeUnloadTrial(
         "iron_shovel",
         "bread 12",
         "torch 64",
-        ...(sort
-          ? ["raw_iron 39", "gravel", "saddle 23"]
-          : ["raw_iron 40", "cobblestone 214", "saddle 24"]),
+        ...(expand
+          ? ["raw_iron", "oak_planks 16", "cobblestone 256", "saddle 21"]
+          : sort
+            ? ["raw_iron 39", "gravel", "saddle 23"]
+            : ["raw_iron 40", "cobblestone 214", "saddle 24"]),
       ].map((item) => `give ${bot} ${item}`),
       // Keep the full stack first: a partial transfer from it alone
       // changes the totals without making room for a new drop.
@@ -115,7 +142,7 @@ export async function homeUnloadTrial(
     }
     store.writeRoom(
       roomSchema.parse({
-        landmarks: { home },
+        landmarks: expand ? { home, bed } : { home },
         experience,
         relay: {
           dimension,
@@ -126,7 +153,15 @@ export async function homeUnloadTrial(
           placed: ["chest", "crafting_table"],
           visits: 1,
           stay: { depart: Date.now() - 60000, probes: 0 },
-          cache: { at: Date.now(), stock: underground ? { saddle: 4 } : {} },
+          ...(expand ? { furnace } : {}),
+          cache: {
+            at: Date.now(),
+            stock: expand
+              ? { cobblestone: 27 * 64 }
+              : underground
+                ? { saddle: 4 }
+                : {},
+          },
         },
       }),
     );
@@ -138,7 +173,7 @@ export async function homeUnloadTrial(
     if (!open?.window) throw new SmokeError("WORLD_FIXTURE_FAILED");
     room.noteInspection(box, open);
     await dispatch({ kind: "window_close" }, "close");
-    if (!sort)
+    if (!sort && !expand)
       await r.command(
         underground
           ? `tp ${bot} 24.5 154 0.5 90 0`
@@ -152,7 +187,9 @@ export async function homeUnloadTrial(
       !!state.experience?.depart !== underground ||
       (underground &&
         (!state.experience?.descended ||
-          state.relay.furnace ||
+          (expand
+            ? client.survey.block(furnace) !== "furnace"
+            : state.relay.furnace) ||
           state.storageMemory?.some((m) => m.position.y === home.y) ||
           client.survey.block(home) !== "chest" ||
           client.survey.block(state.relay.crafting_table) !==
@@ -162,21 +199,164 @@ export async function homeUnloadTrial(
           m.position.x === box.x &&
           m.position.y === box.y &&
           m.position.z === box.z &&
-          (underground
-            ? m.space.cobblestone === 23 * 64
-            : (m.space.cobblestone ?? 0) >= 64),
+          (expand
+            ? m.space.cobblestone === 0 && m.stock.cobblestone === 27 * 64
+            : underground
+              ? m.space.cobblestone === 23 * 64
+              : (m.space.cobblestone ?? 0) >= 64),
       ) ||
       start.y !== box.y ||
       (underground
-        ? Math.hypot(start.x - (sort ? 0.5 : 24.5), start.z - 0.5) > 0.1
+        ? Math.hypot(start.x - (sort || expand ? 0.5 : 24.5), start.z - 0.5) >
+          0.1
         : Math.abs(start.z + 1.5) > 0.1) ||
-      (await used()) !== (sort ? 34 : 36) ||
-      (await count("cobblestone")) !== (sort ? 69 : 214) ||
-      (await count("raw_iron")) !== (sort ? 39 : 40) ||
+      (await used()) !== (sort || expand ? 34 : 36) ||
+      (await count("cobblestone")) !== (expand ? 256 : sort ? 69 : 214) ||
+      (await count("raw_iron")) !== (expand ? 1 : sort ? 39 : 40) ||
       (await count("raw_gold")) !== 0
     )
       throw new SmokeError("WORLD_FIXTURE_FAILED");
     const next = async () => room.provision(await body.observe(), () => false);
+    if (expand) {
+      const ore = { x: 2, y: 155, z: 0 };
+      const survey = client.survey;
+      if (
+        survey.block(upper) !== "air" ||
+        survey.block({ ...upper, y: 156 }) !== "air" ||
+        survey.block({ ...upper, z: -2 }) !== "stone" ||
+        survey.block(ore) !== "iron_ore" ||
+        (await count("oak_planks")) !== 16
+      )
+        throw new SmokeError("WORLD_FIXTURE_FAILED");
+      const same = (p: typeof box, q: typeof box) =>
+        p.x === q.x && p.y === q.y && p.z === q.z;
+      let crafted = false;
+      let placed = false;
+      let stored = 0;
+      for (let i = 0; i < 15; i++) {
+        const step = await next();
+        const op = step?.op;
+        checkpoint("expand-" + (op?.kind ?? "idle"));
+        if (!step || !op || step.returning) return false;
+        if (op.kind === "craft" && op.item === "chest" && !crafted) {
+          await executeRepairStep(room, body, dimension, step, "expand-craft");
+          if ((await count("chest")) !== 1) return false;
+          crafted = true;
+        } else if (
+          op.kind === "place" &&
+          crafted &&
+          !placed &&
+          op.item === "chest" &&
+          same(op.position, upper)
+        ) {
+          await executeRepairStep(room, body, dimension, step, "expand-place");
+          await delay(350);
+          if (survey.block(upper) !== "chest" || (await count("chest")) !== 0)
+            return false;
+          const fresh = roomSchema.parse(store.readRoom());
+          if (
+            !fresh.extraChests?.some(
+              (q) => same(q.position, upper) && same(q.anchor, box),
+            )
+          )
+            return false;
+          placed = true;
+        } else if (
+          op.kind === "open_window" &&
+          placed &&
+          op.target.kind === "block" &&
+          same(op.target.position, upper) &&
+          (!step.deposit || step.deposit.item === "cobblestone")
+        ) {
+          await executeRepairStep(room, body, dimension, step, "expand-store");
+          await delay(350);
+          if ((await body.observe()).window) return false;
+          await r.command(
+            "execute store result score #upper fixture run execute if items block 0 155 -1 container.* cobblestone",
+          );
+          const total = await readScore(r, "#upper", "fixture");
+          const held = await count("cobblestone");
+          checkpoint(`expand-stored-${total}-held-${held}`);
+          if (
+            (step.deposit && total <= stored) ||
+            held < 32 ||
+            total + held !== 256
+          )
+            return false;
+          stored = total;
+        } else if (
+          op.kind === "equip" &&
+          ["iron_sword", "iron_pickaxe"].includes(op.item)
+        ) {
+          await executeRepairStep(room, body, dimension, step, "expand-equip");
+        } else if (op.kind === "dig" && same(op.position, ore)) {
+          if (
+            stored < 128 ||
+            (await used()) > 32 ||
+            (await count("raw_iron")) !== 1 ||
+            (await count("bread")) !== 12 ||
+            (await count("torch")) !== 64 ||
+            (await count("oak_planks")) !== 8
+          )
+            return false;
+          await room.supply(
+            step,
+            async (action, phase, _expected, guard) => {
+              if (action.kind !== "dig") return dispatch(action, phase);
+              await dispatch(
+                { kind: "look", target: { x: 2.5, y: 155.5, z: 0.5 } },
+                "aim",
+              );
+              const result = await body.execute(
+                action,
+                undefined,
+                false,
+                guard ? { confirmDig: guard } : undefined,
+              );
+              return result.status === "successful" ? body.observe() : null;
+            },
+            () => true,
+          );
+          await r.command(
+            `execute store success score #expand fixture run execute if block 2 155 0 air if block 0 154 -1 chest if block 0 155 -1 chest if block 0 156 -1 air if block 0 155 -2 stone if block -1 154 1 furnace if block 0 154 1 crafting_table if items entity ${bot} weapon.mainhand iron_pickaxe[damage=1]`,
+          );
+          if ((await readScore(r, "#expand", "fixture")) !== 1) return false;
+          // Probe both lids only after the autonomous work has finished.
+          checkpoint("expand-mined");
+          for (const position of [box, upper]) {
+            await dispatch(
+              {
+                kind: "look",
+                target: {
+                  x: position.x + 0.5,
+                  y: position.y + 0.5,
+                  z: position.z + 0.5,
+                },
+              },
+              "look at chest",
+            );
+            checkpoint(position === box ? "expand-lower" : "expand-upper");
+            const view = await dispatch(
+              { kind: "open_window", target: { kind: "block", position } },
+              "verify",
+            );
+            const win = view?.window;
+            if (win?.inventoryStart !== 27) return false;
+            const slots = win.slots.slice(0, win.inventoryStart);
+            const amount = slots.reduce((n, item) => n + (item?.count ?? 0), 0);
+            await dispatch({ kind: "window_close" }, "close");
+            if (
+              slots.some((item) => item && item.name !== "cobblestone") ||
+              amount !== (position === box ? 27 * 64 : stored)
+            )
+              return false;
+          }
+          checkpoint("expand-mined-both-opened");
+          return !!roomSchema.parse(store.readRoom()).relay;
+        } else return false;
+      }
+      return false;
+    }
     if (sort) {
       const stacks = (await body.observe()).self.inventory
         .filter((i) => i.name === "cobblestone")
