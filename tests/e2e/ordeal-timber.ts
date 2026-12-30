@@ -1,5 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { visibleThreats } from "../../src/player/field-defense.js";
+import {
+  travelContact,
+  visibleThreats,
+} from "../../src/player/field-defense.js";
 import type { Execute } from "../../src/control/room.js";
 import {
   address,
@@ -32,6 +35,143 @@ import {
   executeRepairStep,
   makeRoom,
 } from "./ordeal-shared.js";
+
+// Keep the original return, actual movement interrupt and subsequent
+// detour in the same life. The obstacle is not removed to clear the path.
+export async function timberBlastTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+  owner: string,
+) {
+  const store = CompanionStore.open(":memory:", { ownerUsername: owner });
+  const w = client.survey;
+  const work = { x: 30, y: 208, z: 0 };
+  const tree = { x: 0, y: 208, z: 0 };
+  try {
+    for (const cmd of [
+      "difficulty peaceful",
+      "time set 1000",
+      "fill -14 207 -15 36 207 15 grass_block",
+      "fill -14 208 -15 36 211 15 air",
+      "setblock 30 208 1 chest",
+      "setblock 30 208 -1 crafting_table",
+
+      "clear " + bot,
+      "give " + bot + " birch_log 4",
+      "scoreboard objectives add losses deathCount",
+      "scoreboard players set " + bot + " losses 0",
+      "scoreboard objectives add harm minecraft.custom:minecraft.damage_taken",
+      "scoreboard players set " + bot + " harm 0",
+      "tp " + bot + " -0.5 208 0.5 -90 0",
+      "difficulty normal",
+    ])
+      await r.command(cmd);
+    await delay(850);
+    const dimension = w.context().dimension;
+    store.writeRoom(
+      roomSchema.parse({
+        landmarks: { home: { x: 30, y: 226, z: 0 } },
+        relay: {
+          dimension,
+          work,
+          entry: { ...work, x: 29 },
+          chest: { ...work, z: 1 },
+          crafting_table: { ...work, z: -1 },
+          placed: ["chest", "crafting_table"],
+          visits: 1,
+        },
+      }),
+    );
+    const room = makeRoom(client, store);
+    // Begin on the return leg, after the logs were picked up. Both
+    // inventory and the mob remain under the server's control from here.
+    // End an outward leg with no further tree. Use the normal transition
+    // to the return leg, without changing the planner's private state.
+    await room.supply(
+      {
+        phase: "採木",
+        timber: tree,
+        op: { kind: "move_to", position: tree, range: 1 },
+      },
+      async () => null,
+      () => true,
+    );
+    const wood = () =>
+      readInventoryCount(r, bot, "birch_log", "#wood", "fixture");
+    if ((await wood()) !== 4) throw new SmokeError("WORLD_FIXTURE_FAILED");
+    const initial = w.context().health;
+    const back = room.provision(await body.observe(), () => false);
+    if (!back?.timberReturn || back.op?.kind !== "move_to")
+      throw new SmokeError("JOURNEY_INCOMPLETE");
+    checkpoint("blast-log-ready");
+    await expectRconSuccess(
+      r,
+      'summon creeper 4.5 208 0.5 {NoAI:1b,PersistenceRequired:1b,Tags:["log_guard"]}',
+    );
+    await delay(500);
+    let interrupted = 0;
+    for (let i = 0; i < 9; i++) {
+      const v = await body.observe();
+      const a = i ? room.provision(v, () => false) : back;
+      if (!a || a.op?.kind !== "move_to") return false;
+      const leg: { contact?: { id: number }; stopped: boolean } = {
+        stopped: false,
+      };
+      const stop = new AbortController();
+      await room.supply(
+        a,
+        async (op) => {
+          const res = await body.execute(op, stop.signal, false, {
+            travelContact: travelContact(v, owner, a.contactExit),
+            onTravelThreat: (id) => {
+              if (leg.contact) return;
+              leg.contact = { id };
+              if (
+                visibleThreats(v, owner).some(
+                  (m) => m.id === id && m.name === "creeper",
+                )
+              )
+                interrupted++;
+              stop.abort();
+            },
+          });
+          leg.stopped = res.status === "interrupted";
+          checkpoint("blast-log-" + res.status);
+          return res.status === "successful" ? body.observe() : null;
+        },
+        () => !leg.contact,
+        () => leg.contact ?? false,
+      );
+      const c = w.context();
+      const gap = Math.hypot(c.position.x - 4.5, c.position.z - 0.5);
+      checkpoint(`blast-log-gap-${Math.floor(gap)}`);
+      if (
+        c.health < initial ||
+        interrupted !== 1 ||
+        (await wood()) !== 4 ||
+        (!i && (!leg.contact || !leg.stopped)) ||
+        (i > 0 && !!leg.contact)
+      )
+        return false;
+      if (i === 1 && gap <= 6) return false;
+      if (i > 1 && Math.hypot(c.position.x - 30.5, c.position.z - 0.5) <= 3) {
+        const pos = await readServerPosition(r, bot);
+        return (
+          Math.hypot(pos.x - 30.5, pos.z - 0.5) <= 3 &&
+          Math.abs(pos.y - work.y) < 1 &&
+          (await readScore(r, bot, "losses")) === 0 &&
+          (await readScore(r, bot, "harm")) === 0
+        );
+      }
+    }
+    return false;
+  } finally {
+    store.close();
+    await r.command("kill @e[tag=log_guard]");
+  }
+}
 
 export async function timberReturnTrial(
   client: MineflayerClient,

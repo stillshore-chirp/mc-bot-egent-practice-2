@@ -233,7 +233,13 @@ export {
   type ApproachCounts,
 } from "./provision-context.js";
 
+import {
+  avoidContact,
+  routineWalk,
+  type RouteContact,
+} from "./provision-contact.js";
 export class Provisioner {
+  private lastContact?: RouteContact;
   private readonly memory = new SupplyMemory();
   private readonly bank = new FurnaceBank();
   // Preserve the destination, never a button or permission, across the two
@@ -680,6 +686,10 @@ export class Provisioner {
             ? returnThrough(leg, result.survey)
             : leg;
     }
+    if (result && this.lastContact && now < this.lastContact.until)
+      result = avoidContact(this.lastContact, result, w, s, c, v, (step) =>
+        this.failures.has(JSON.stringify(step.op)),
+      );
     if (result && surveyStep(result) && remoteSurvey(s, c, result)) {
       const kit = supplies(availableStock(s, c, w), true);
       if (!kit.ready) {
@@ -4866,7 +4876,7 @@ export class Provisioner {
     execute: Execute,
     current: () => boolean,
     settledCraftMiss = () => false,
-    interruptedByThreat = () => false,
+    interruptedByThreat: () => boolean | { id: number } = () => false,
   ) {
     if (
       !current() ||
@@ -5470,13 +5480,36 @@ export class Provisioner {
             ).then((v) => !!v && (op.kind !== "sleep" || v.self.sleeping)));
     if (!current()) {
       const journey = this.memory.timberTrip;
+      const contact = !ok && op.kind === "move_to" && interruptedByThreat();
+      if (typeof contact === "object" && routineWalk(a)) {
+        let live: Context;
+        try {
+          live = w.context();
+        } catch {
+          return;
+        }
+        if (
+          live.dimension === before.dimension &&
+          live.health > 0 &&
+          (!a.timberReturn ||
+            Object.keys(live.stock).some(
+              (k) => k.endsWith("_log") && live.stock[k],
+            ))
+        )
+          this.lastContact = {
+            id: contact.id,
+            at: { ...live.position },
+            dimension: live.dimension,
+            until: Date.now() + 15000,
+          };
+      }
       if (
         !ok &&
         op.kind === "move_to" &&
         journey?.returning &&
         a.timberReturn &&
         key(a.timberReturn) === key(journey.target) &&
-        interruptedByThreat()
+        contact
       ) {
         // An interrupted empty return has no cargo to deliver. Release the
         // stale destination, retaining the missed tree's cooldown.
@@ -5525,7 +5558,6 @@ export class Provisioner {
           return;
         }
         if (live.dimension === before.dimension && live.health > 0) {
-          const contact = interruptedByThreat();
           if (a.fieldDestination) {
             // A waypoint is not a visit. Avoid the interrupted corridor
             // briefly, without putting the only staircase on a minute timer.

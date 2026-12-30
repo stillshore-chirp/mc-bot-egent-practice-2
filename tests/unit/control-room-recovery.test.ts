@@ -1,3 +1,5 @@
+import { avoidContact } from "../../src/control/provision-contact.js";
+import { move } from "../../src/control/planning.js";
 import { initial } from "../../src/control/outcomes.js";
 import type { Bot } from "mineflayer";
 import minecraftData from "minecraft-data";
@@ -3286,3 +3288,158 @@ it.each([
     expect(room.contestedPickup(observed, point, name)).toBe(defer);
   },
 );
+
+it.each(["contact", "cancel", "gone", "other", "expired", "realm"] as const)(
+  "keeps the loaded return and redirects only a live travel contact (%s)",
+  async (mode) => {
+    const { store, world, state, agent } = setup();
+    const s = state();
+    const home = { ...origin, x: 30 },
+      position = { ...origin, x: 0.5, z: 0.5 };
+    s.landmarks = { home: { ...home, y: 88 } };
+    const chest = { ...home, z: 1 },
+      table = { ...home, z: -1 };
+    s.relay = {
+      dimension: "overworld",
+      work: home,
+      entry: { ...home, x: 29 },
+      chest,
+      crafting_table: table,
+      placed: ["chest", "crafting_table"],
+      visits: 1,
+    };
+    store.writeRoom(s);
+    const w = {
+      ...world,
+      context: () => ({
+        ...world.context(),
+        position,
+        stock: { birch_log: 4 },
+      }),
+      block: (p: Point) =>
+        key(p) === key(chest)
+          ? "chest"
+          : key(p) === key(table)
+            ? "crafting_table"
+            : p.y === 69
+              ? "stone"
+              : "air",
+    };
+    const room = new ControlRoom(store, w, agent);
+    await room.supply(
+      { ...move(origin, "採木"), timber: origin },
+      async () => null,
+      () => true,
+    );
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 1000);
+    onTestFinished(() => {
+      clock.mockRestore();
+    });
+    const first = room.provision(view, () => false);
+    if (!first?.timberReturn || first.op?.kind !== "move_to")
+      throw Error("missing return");
+    let active = true;
+    await room.supply(
+      first,
+      async () => {
+        active = false;
+        return null;
+      },
+      () => active,
+      () => (mode === "cancel" ? false : { id: 2 }),
+    );
+    const next = contactView();
+    if (mode === "expired") clock.mockReturnValue(Date.now() + 16000);
+    const retry = room.provision(
+      mode === "gone"
+        ? view
+        : mode === "other"
+          ? contactView(3)
+          : mode === "realm"
+            ? contactView(2, "nether")
+            : next,
+      () => false,
+    );
+    if (mode === "contact") {
+      expect(retry?.contactExit).toBe(2);
+      expect(retry?.timberReturn).toBeUndefined();
+      expect(retry?.op).not.toEqual(first.op);
+      expect(room.provision(view, () => false)?.timberReturn).toEqual(origin);
+    } else {
+      expect(retry?.contactExit).toBeUndefined();
+      expect(retry?.timberReturn).toEqual(origin);
+    }
+  },
+);
+
+function contactView(id = 2, dimension = "overworld") {
+  const mob = {
+    id,
+    name: "creeper",
+    health: 20,
+    kind: "mob",
+    isPlayer: false,
+    position: { ...origin, x: 4.5, z: 0.5, dimension },
+    distance: 4,
+  };
+  return {
+    ...view,
+    perception: {
+      ...view.perception,
+      nearbyHostiles: {
+        source: "client_received_unoccluded_nearby_hostiles",
+        entities: [mob],
+      },
+    },
+  } as unknown as PlayerBodyObservation;
+}
+
+it("uses only connected permitted ground when a relay path crosses the same mob", () => {
+  const { world, state } = setup();
+  const s = state(),
+    dimension = "overworld";
+  const at = { ...origin, x: 0.5, z: 0.5 },
+    work = { ...origin, x: 28 };
+  const contact = { id: 2, at, dimension, until: Date.now() + 15000 };
+  const route = {
+    ...move(work, "前線へ"),
+    survey: work,
+    gallery: true as const,
+    relayEntry: work,
+    returning: false,
+  };
+  const w = {
+    ...world,
+    block: (p: Point) => (p.y === 69 && p.x === 0 ? "stone" : "air"),
+  };
+  const c = { ...world.context(), position: at };
+  const redirect = () =>
+    avoidContact(contact, route, w, s, c, contactView(), () => false);
+  const barrier = (z: number) => ({ x: 0, y: 70, z });
+  s.zones = [
+    { dimension, kind: "protect", id: 1, a: barrier(1), b: barrier(1) },
+  ];
+  const step = redirect();
+  expect(step.contactExit).toBe(2);
+  if (step.op?.kind !== "move_to") throw Error();
+  expect(step.op.position.z).toBeLessThan(0);
+  s.locks = ["move_to"];
+  expect(redirect()).toBe(route);
+  s.locks = [];
+  s.zones.push({
+    dimension,
+    kind: "deny",
+    id: 2,
+    a: barrier(-1),
+    b: barrier(-1),
+  });
+  expect(redirect()).toBe(route);
+  s.zones = [];
+  expect(avoidContact(contact, route, w, s, c, contactView(), () => true)).toBe(
+    route,
+  );
+  const away = move({ ...origin, x: -10 }, "離脱");
+  expect(avoidContact(contact, away, w, s, c, contactView(), () => false)).toBe(
+    away,
+  );
+});

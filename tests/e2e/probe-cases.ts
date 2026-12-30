@@ -239,6 +239,7 @@ export const cases = [
   "blast-cover",
   "blast-bridge",
   "lava-resume",
+  "timber-blast",
   "timber-return",
   "wounded-return",
   "distant-return",

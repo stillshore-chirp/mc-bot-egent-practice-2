@@ -1283,7 +1283,7 @@ export function sprintHome(
 
 // Filter before the one-shot travel interrupt. Ignoring a familiar contact
 // must not consume the monitor or hide another mob on the same route.
-export function travelContact(v: View, owner: string) {
+export function travelContact(v: View, owner: string, exitId?: number) {
   const exposed = exposedToMelee(v) || badlyHurt(v);
   const watchNew = !exposed && unarmed(v);
   // With a pick in hand the carried sword is not yet defending us.
@@ -1300,16 +1300,38 @@ export function travelContact(v: View, owner: string) {
           ]),
         )
       : undefined;
-  return (id: number, name: string, horizontal?: number) =>
-    name === "creeper" ||
-    name === "enderman" ||
-    exposed ||
-    (watchNew && !known?.has(id)) ||
-    (!!mining &&
-      meleeGroup.has(name) &&
+  // Only the observed contact on an explicit escape leg may stay beside
+  // us. A turn back towards it or an enemy catching up ends the exemption.
+  const exit =
+    exitId === undefined
+      ? undefined
+      : visibleThreats(v, owner).find((m) => m.id === exitId);
+  let gap = exit
+    ? Math.hypot(exit.position.x - start.x, exit.position.z - start.z)
+    : 0;
+  return (id: number, name: string, horizontal?: number, along?: number) => {
+    if (
+      id === exit?.id &&
+      name === exit.name &&
       horizontal !== undefined &&
-      horizontal <= 3.5 &&
-      (known?.get(id) ?? Infinity) - horizontal >= 0.25);
+      along !== undefined
+    ) {
+      if (along > 0 || horizontal < gap - 0.1) return true;
+      gap = Math.max(gap, horizontal);
+      return false;
+    }
+    return (
+      name === "creeper" ||
+      name === "enderman" ||
+      exposed ||
+      (watchNew && !known?.has(id)) ||
+      (!!mining &&
+        meleeGroup.has(name) &&
+        horizontal !== undefined &&
+        horizontal <= 3.5 &&
+        (known?.get(id) ?? Infinity) - horizontal >= 0.25)
+    );
+  };
 }
 
 function closeMeleeContact(name: string, distance: number, dy: number) {
