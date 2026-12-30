@@ -23,7 +23,13 @@ import {
   readServerPosition,
   SmokeError,
 } from "./server-checks.js";
-import { checkpoint, makeRoom, savedLight } from "./ordeal-shared.js";
+import {
+  checkpoint,
+  makeRoom,
+  savedLight,
+  observeRouteTorches,
+  confirmDarkTorch,
+} from "./ordeal-shared.js";
 
 export async function reserveFaceTrial(
   client: MineflayerClient,
@@ -1734,6 +1740,13 @@ export async function routeLightingTrial(
       throw new SmokeError("WORLD_FIXTURE_FAILED");
     const room = makeRoom(client, store);
     const dimension = w.context().dimension;
+    const dark = new Set<string>();
+    for (let x = -20; x <= 20; x++)
+      for (let z = -20; z <= -14; z++) {
+        const p = { x, y: 74, z };
+        if (w.block(p) === "air" && w.blockLight(p) === 0) dark.add(key(p));
+      }
+    const placed = observeRouteTorches(room, dimension);
     let outward: Point[] = [];
     for (const x of [17, -17]) {
       checkpoint(x === 17 ? "route-out" : "route-back");
@@ -1783,6 +1796,17 @@ export async function routeLightingTrial(
       // A client may receive the placement before the updated light array.
       checkpoint("route-light");
       await r.command("save-all flush", 30000);
+      // Every coordinate in torches was checked by the server above.
+      if (x === 17) {
+        const level = await confirmDarkTorch(
+          dark,
+          placed.splice(0),
+          async (p) => torches.some((q) => key(q) === key(p)),
+          (p) => savedLight(serverDirectory, p),
+        );
+        checkpoint("route-source-" + String(level));
+        if (level !== 14) return false;
+      } else if (placed.length) return false;
       let minimum = 15;
       for (const p of line)
         minimum = Math.min(minimum, await savedLight(serverDirectory, p));
