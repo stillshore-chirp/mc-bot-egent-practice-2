@@ -468,8 +468,14 @@ export class Provisioner {
     // Individual failed operations remain on their own cooldown.
     this.after = 0;
   }
-  get due() {
-    return Date.now() >= this.after;
+  // A recovery pause may outlive the meal's effect. Reconsider pending
+  // work before free exploration starts, without clearing operation retries.
+  private resting = false;
+  due(w: World) {
+    return (
+      Date.now() >= this.after ||
+      (this.resting && w.context().health >= recoveryHealth)
+    );
   }
   next(
     s: RoomState,
@@ -482,7 +488,8 @@ export class Provisioner {
     indoors?: (point: Point) => boolean,
     checkEmergencyMeal = false,
   ): Action | undefined {
-    if (!this.due) return;
+    if (!this.due(w)) return;
+    this.resting = false;
     delete this.assessment;
     const now = Date.now();
     const checks = new SupplyChecks();
@@ -4317,7 +4324,6 @@ export class Provisioner {
       landing,
       noFoodLead,
       workEligible,
-      atWork,
       shelter,
       canProbe,
       workshopReturn,
@@ -4475,6 +4481,7 @@ export class Provisioner {
     else if (s.locks.includes("move_to"))
       checks.reject("探索", "移動の禁止設定");
     this.steps = 0;
+    this.resting = weakened && c.food >= 18;
     return pause(
       weakened
         ? (fieldWait ??

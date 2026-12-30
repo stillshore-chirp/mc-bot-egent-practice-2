@@ -2479,6 +2479,9 @@ it.each([
 
 it.each([
   "work",
+  "raised entry",
+  "blocked lid",
+  "approaching",
   "on chest",
   "above chest",
   "blocked",
@@ -2522,15 +2525,56 @@ it.each([
     if (mode === "move_to" || mode === "open_window" || mode === "craft")
       s.locks.push(mode);
     if (mode === "blocked") blocks.set(key({ ...work, y: 27 }), "stone");
+    if (mode === "raised entry") {
+      s.experience.depart = Date.now();
+      blocks.set(key(entry), "cobblestone");
+      blocks.set(key({ ...entry, y: 25 }), "air");
+      blocks.set(key(work), "torch");
+      const upper = { ...chest, y: 27 };
+      s.storageMemory.push({
+        dimension: "overworld",
+        position: upper,
+        at: Date.now(),
+        stock: {},
+        space: {},
+      });
+      blocks.set(key(upper), "chest");
+      s.extraChests = [
+        { dimension: "overworld", anchor: chest, position: upper },
+      ];
+    }
+    const returning = mode === "blocked lid" || mode === "approaching";
+    if (returning) {
+      blocks.set(key({ ...chest, y: 27 }), "stone");
+      s.experience.depart = Date.now() - 10000;
+      s.experience.sites = [
+        {
+          key: "home/return",
+          at: Date.now(),
+          visits: 1,
+          dry: 1,
+          cost: 1,
+          food: 0,
+          wear: 0,
+          gained: 0,
+          retry: 0,
+          result: "未到達",
+        },
+      ];
+    }
     store.writeRoom(s);
-    const stock: Record<string, number> = {
-      stick: mode === "one stick" ? 1 : 2,
-      spruce_log: 2,
-      cooked_beef: 3,
-      torch: 8,
-    };
+    const stock: Record<string, number> = returning
+      ? { wooden_pickaxe: 1, torch: 8 }
+      : {
+          stick: mode === "one stick" ? 1 : 2,
+          spruce_log: 2,
+          cooked_beef: 3,
+          torch: 8,
+        };
     if (mode === "craft") stock.cobblestone = 3;
-    if (mode === "wooden pick") stock.wooden_pickaxe = 1;
+    if (mode === "raised entry") delete stock.cooked_beef;
+    if (mode === "wooden pick" || mode === "raised entry")
+      stock.wooden_pickaxe = 1;
     const center = { x: 0.5, y: 26, z: 0.5 };
     const above =
       mode === "on chest" ||
@@ -2540,6 +2584,7 @@ it.each([
     let position = above
       ? { x: 0.5, y: mode === "above chest" ? 27.766 : 26.875, z: -0.5 }
       : center;
+    if (mode === "approaching") position = { ...center, x: -2.5 };
     const registry = minecraftData("1.21.11");
     const survey = new Survey(() => ({ registry }) as unknown as Bot, "test");
     const room = new ControlRoom(
@@ -2570,6 +2615,19 @@ it.each([
         },
       }) as unknown as PlayerBodyObservation;
     const plan = () => room.provision(observe(), () => false);
+    if (returning) {
+      const step = plan();
+      const destination = {
+        kind: "move_to",
+        position: center,
+      };
+      if (mode === "approaching") expect(step?.op).toMatchObject(destination);
+      else {
+        expect(step?.op).not.toEqual(expect.objectContaining(destination));
+        expect(step?.op?.kind).not.toBe("open_window");
+      }
+      return;
+    }
     if (mode === "move_to" || mode === "open_window" || mode === "craft") {
       expect(plan()?.op?.kind).not.toBe(mode);
       return;

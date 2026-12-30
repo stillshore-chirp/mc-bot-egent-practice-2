@@ -127,6 +127,13 @@ export function inspectRelay(
   const block = (p: Point) => w.block(p) ?? "";
   const safe = (p: Point) =>
     ![offset(p, 0, -1), p, offset(p), offset(p, 0, 2)].some(veto);
+  // A player already standing between the fixtures need not traverse
+  // the old corridor again. Keep the reservation and hazard checks.
+  const onSite =
+    fromEntry === "approach" &&
+    r.visits > 0 &&
+    here(cell(c.position), r.work) &&
+    relayStand(w, r.work);
   let direct = 0;
   let workLight = 0;
   for (let i = 0; i <= d; i++) {
@@ -134,12 +141,9 @@ export function inspectRelay(
     direct = block(p) === "torch" ? 14 : Math.max(0, direct - 1);
     workLight = Math.max(direct, w.blockLight?.(p) ?? 0);
     if (workLight < 3) report?.("退路の光量不足");
-    if (fromEntry === "approach" && i === d) {
-      if (!safe(p)) return false;
-      break;
-    }
+    if (!safe(p)) return stop("通路の障害・保護");
+    if (fromEntry === "approach" && (i === d || onSite)) continue;
     if (
-      !safe(p) ||
       !(empty.test(block(p)) || block(p) === "torch") ||
       !empty.test(block(offset(p))) ||
       (i > 0 && !stone.test(block(offset(p, 0, -1))))

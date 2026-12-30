@@ -177,6 +177,9 @@ it.each([
     blocks.set(key(target), "crafting_table");
     blocks.set(key(anchor), "farmland");
     blocks.set(key({ ...anchor, x: x + 1 }), "water");
+    const now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+    onTestFinished(() => clock.mockRestore());
     let hp: number = health;
     const room = new ControlRoom(
       store,
@@ -198,10 +201,16 @@ it.each([
         op: { kind: x > 3 ? "move_to" : "place" },
       });
     else {
-      expect(step).not.toHaveProperty("garden");
-      if (step?.op?.kind === "move_to")
-        expect(step.op.position.x).toBeLessThan(8);
+      // Already at the work cell with no other local task. Recovery
+      // must not require a no-op return to keep the garden pending.
+      expect(step).toBeUndefined();
+      expect(room.provisionDue).toBe(false);
+      clock.mockReturnValue(now + 1000);
+      hp = 11;
+      expect(room.provisionDue).toBe(false);
+      // Resume on recovery even while the ordinary idle timer is pending.
       hp = 12;
+      expect(room.provisionDue).toBe(true);
       expect(room.provision(view, () => false, "selection")).toMatchObject({
         garden: anchor,
         op: { kind: "move_to" },

@@ -221,6 +221,7 @@ export async function relayRekitTrial(
   body: PlayerBody,
   r: LocalRcon,
   bot: string,
+  arrived = false,
 ) {
   const store = CompanionStore.open(":memory:");
   const work = { x: 0, y: 208, z: 0 };
@@ -242,16 +243,25 @@ export async function relayRekitTrial(
       "setblock 0 208 1 chest",
       "setblock 0 208 -1 crafting_table",
       "setblock 1 208 1 furnace",
+      ...(arrived
+        ? [
+            "setblock 1 207 0 air",
+            "setblock 1 208 0 cobblestone",
+            "setblock 0 209 1 chest",
+            "setblock -1 209 0 stone",
+          ]
+        : []),
       ...Array.from(
         { length: 17 },
         (_, i) =>
           `item replace block 0 208 1 container.${i} with cobblestone ${i < 16 ? 64 : 46}`,
       ),
       "clear " + bot,
-      "tp " + bot + " 0.5 209.1 1.5 180 45",
-      ...["stick 2", "spruce_log 2", "cooked_beef 3", "torch 8"].map(
-        (item) => "give " + bot + " " + item,
-      ),
+      "tp " + bot + (arrived ? " 0.38 208 0.5 90 0" : " 0.5 209.1 1.5 180 45"),
+      ...(arrived
+        ? ["stick 3", "spruce_log 3", "wooden_pickaxe", "torch 8", "raw_iron 8"]
+        : ["stick 2", "spruce_log 2", "cooked_beef 3", "torch 8"]
+      ).map((item) => "give " + bot + " " + item),
     ])
       await r.command(cmd);
     await delay(900);
@@ -263,8 +273,30 @@ export async function relayRekitTrial(
     store.writeRoom(
       roomSchema.parse({
         landmarks: { home: { ...work, y: 262 } },
-        experience: initialExperience(dimension, at),
-        storageMemory: [{ dimension, position: chest, at, stock, space: {} }],
+        experience: arrived
+          ? {
+              ...initialExperience(dimension, at),
+              depart: at - 30000,
+              descended: true,
+            }
+          : initialExperience(dimension, at),
+        extraChests: arrived
+          ? [{ dimension, anchor: chest, position: { ...chest, y: 209 } }]
+          : [],
+        storageMemory: [
+          { dimension, position: chest, at, stock, space: {} },
+          ...(arrived
+            ? [
+                {
+                  dimension,
+                  position: { ...chest, y: 209 },
+                  at,
+                  stock: {},
+                  space: {},
+                },
+              ]
+            : []),
+        ],
         relay: {
           dimension,
           work,
@@ -286,18 +318,26 @@ export async function relayRekitTrial(
     if (
       !site?.stay ||
       site.cache?.stock.cobblestone !== 1070 ||
-      state.experience?.depart ||
+      !!state.experience?.depart !== arrived ||
       w.block(table) !== "crafting_table" ||
-      Math.hypot(start.x - 0.5, start.y - 208.875, start.z - 1.5) > 0.05 ||
-      Object.keys(c.stock).length !== 4 ||
-      c.stock.spruce_log !== 2 ||
-      c.stock.cooked_beef !== 3 ||
-      c.stock.stick !== 2 ||
+      (arrived
+        ? Math.hypot(start.x - 0.38, start.y - 208, start.z - 0.5) > 0.05 ||
+          w.block(site.entry) !== "cobblestone" ||
+          w.block({ ...chest, y: 209 }) !== "chest" ||
+          c.stock.wooden_pickaxe !== 1 ||
+          c.stock.raw_iron !== 8 ||
+          c.stock.stick !== 3 ||
+          c.stock.spruce_log !== 3
+        : Math.hypot(start.x - 0.5, start.y - 208.875, start.z - 1.5) > 0.05 ||
+          Object.keys(c.stock).length !== 4 ||
+          c.stock.spruce_log !== 2 ||
+          c.stock.cooked_beef !== 3 ||
+          c.stock.stick !== 2) ||
       c.stock.torch !== 8 ||
       (await stored()) !== 1070
     )
       throw new SmokeError("WORLD_FIXTURE_FAILED");
-    checkpoint("relay-rekit-on-chest");
+    checkpoint(arrived ? "relay-rekit-raised-entry" : "relay-rekit-on-chest");
     let supplied = false;
     for (let i = 0; i < 6; i++) {
       const step = room.provision(await body.observe(), () => false);
@@ -305,6 +345,7 @@ export async function relayRekitTrial(
       checkpoint("relay-rekit-" + (op?.kind ?? "idle"));
       if (!step || !op) return false;
       if (op.kind === "move_to") {
+        if (arrived) return false;
         const { x, y, z } = op.position;
         if (Math.hypot(x - 0.5, y - 208, z - 0.5) > 3) {
           checkpoint("relay-rekit-away");
@@ -325,7 +366,7 @@ export async function relayRekitTrial(
         if (
           (await stored()) !== 1067 ||
           (await held("cobblestone")) !== 3 ||
-          (await held("stick")) !== 2
+          (await held("stick")) !== (arrived ? 3 : 2)
         )
           throw new SmokeError("SERVER_READBACK_MISMATCH");
         supplied = true;
@@ -338,13 +379,47 @@ export async function relayRekitTrial(
           (await stored()) !== 1067 ||
           (await held("stone_pickaxe")) !== 1 ||
           (await held("cobblestone")) !== 0 ||
-          (await held("stick")) !== 0 ||
+          (await held("stick")) !== (arrived ? 1 : 0) ||
           (await held("torch")) !== 8 ||
-          (await held("spruce_log")) !== 2
+          (await held("spruce_log")) !== (arrived ? 3 : 2)
         )
           throw new SmokeError("SERVER_READBACK_MISMATCH");
         checkpoint("relay-rekit-crafted");
-        return true;
+        if (!arrived) return true;
+        // Reveal a vein only after the player has prepared the tool.
+        await r.command("setblock -1 209 0 iron_ore");
+        await delay(350);
+        for (let turn = 0; turn < 3; turn++) {
+          const next = room.provision(await body.observe(), () => false);
+          const action = next?.op;
+          checkpoint("relay-resume-" + (action?.kind ?? "idle"));
+          if (!next || !action) return false;
+          if (action.kind === "equip" && action.item === "stone_pickaxe") {
+            await executeRepairStep(
+              room,
+              body,
+              dimension,
+              next,
+              "relay-resume",
+            );
+            continue;
+          }
+          if (
+            action.kind !== "dig" ||
+            key(action.position) !== key({ x: -1, y: 209, z: 0 })
+          )
+            return false;
+          await executeRepairStep(room, body, dimension, next, "relay-resume");
+          await r.command(
+            "execute store success score #ore fixture run execute if block -1 209 0 air if block 1 208 0 cobblestone if items entity " +
+              bot +
+              " weapon.mainhand minecraft:stone_pickaxe",
+          );
+          if ((await readScore(r, "#ore", "fixture")) !== 1) return false;
+          checkpoint("relay-resume-cut");
+          return true;
+        }
+        return false;
       }
     }
     return false;

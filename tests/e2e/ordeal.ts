@@ -485,6 +485,7 @@ export async function verifyOrdeal(
       "pickaxe-space": () => pickaxeSpaceTrial(client, body, r, bot),
       "relay-meals": () => relayMealsTrial(client, body, r, bot),
       "relay-rekit": () => relayRekitTrial(client, body, r, bot),
+      "relay-step": () => relayRekitTrial(client, body, r, bot, true),
       "packed-bench": () => pickaxeSpaceTrial(client, body, r, bot, true),
       "iron-depth": () => reserveFaceTrial(client, body, r, bot, true),
       "return-progress": () => returnProgressTrial(client, body, r, bot),
