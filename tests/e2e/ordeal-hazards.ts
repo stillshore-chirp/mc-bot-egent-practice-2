@@ -123,7 +123,7 @@ export async function blastAlleyTrial(
   r: LocalRcon,
   bot: string,
   owner: string,
-  crossing = false,
+  crossing: boolean | "elbow" = false,
 ) {
   const store = CompanionStore.open(":memory:");
   const dimension = client.survey.context().dimension;
@@ -149,6 +149,13 @@ export async function blastAlleyTrial(
             "fill -1 208 -8 1 211 -1 stone",
             "fill 0 208 -7 0 210 -1 air",
             "setblock 0 207 3 iron_block",
+            ...(crossing === "elbow"
+              ? [
+                  "fill 1 206 -2 7 207 0 dirt",
+                  "fill 1 208 -2 7 211 0 stone",
+                  "fill 1 208 -1 6 210 -1 air",
+                ]
+              : []),
             "tp " + bot + " 0.5 208 0.5 90 0",
           ]
         : ["tp " + bot + " 0.03 208 0.5 90 0"]),

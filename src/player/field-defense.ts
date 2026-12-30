@@ -459,7 +459,11 @@ export function escapeRoute(
       name ?? "",
     );
   let best = -Infinity;
-  let result: PlayerOperation | undefined;
+  interface Route {
+    step: PlayerOperation;
+    blastSafe: boolean;
+  }
+  let result: Route | undefined;
   const blasts = contacts
     .filter((m) => m.name === "creeper" && m.distance <= blastWatchRadius)
     .map(({ position: h }) => ({
@@ -487,11 +491,11 @@ export function escapeRoute(
     : spawnPursuit && !shooters.length && (view.self.health ?? 20) < 16
       ? 16
       : 0;
-  let breakaway: PlayerOperation | undefined;
+  let breakaway: Route | undefined;
   let breakawayScore = -Infinity;
-  let returnExit: PlayerOperation | undefined;
+  let returnExit: Route | undefined;
   let returnScore = -Infinity;
-  let flank: PlayerOperation | undefined;
+  let flank: Route | undefined;
   let flankScore = -Infinity;
   const exit = (x: number, y: number, z: number): PlayerOperation => ({
     kind: "move_to",
@@ -668,7 +672,7 @@ export function escapeRoute(
         if (gap > start + 0.4) {
           if (score > best) {
             best = score;
-            result = exit(x, y, z);
+            result = { step: exit(x, y, z), blastSafe };
           }
           // At the edge of a block, centring in place can outscore a
           // side exit after a recent turn or a step up. Keep a real
@@ -710,7 +714,7 @@ export function escapeRoute(
             Math.hypot(home.x - x - 0.5, home.z - z - 0.5) >= 12 &&
             score + gain > breakawayScore
           ) {
-            breakaway = exit(x, y, z);
+            breakaway = { step: exit(x, y, z), blastSafe };
             breakawayScore = score + gain;
           }
           const screened =
@@ -726,7 +730,7 @@ export function escapeRoute(
             Math.hypot(ux, uz) >= 5 &&
             score + gain > flankScore
           ) {
-            flank = exit(x, y, z);
+            flank = { step: exit(x, y, z), blastSafe };
             flankScore = score + gain;
           }
           const value = gain + score * 0.3 + (screened ? 4 : 0);
@@ -738,7 +742,7 @@ export function escapeRoute(
             value > returnScore
           ) {
             returnScore = value;
-            returnExit = exit(x, y, z);
+            returnExit = { step: exit(x, y, z), blastSafe };
           }
         }
         break;
@@ -753,13 +757,13 @@ export function escapeRoute(
   }
   returnExit = breakaway ?? returnExit ?? flank;
   const preferred = returnExit ?? result;
-  if (blastExit && preferred?.kind === "move_to") {
-    const target = preferred.position;
-    // The nearest contact may be a zombie. A larger minimum distance
-    // can still send us directly toward a second, explosive threat.
+  if (blastExit && preferred?.step.kind === "move_to") {
+    const target = preferred.step.position;
+    // A distant endpoint can hide an approach to a creeper before a
+    // bend. Only replace that route when a clear alternative exists.
     if (
-      Math.hypot(target.x - p.x, target.z - p.z) < 1 ||
-      blasts.some((h) => Math.hypot(target.x - h.x, target.z - h.z) < h.gap)
+      !preferred.blastSafe ||
+      Math.hypot(target.x - p.x, target.z - p.z) < 1
     ) {
       preserveClearance?.(minimumGap);
       return blastExit;
@@ -767,7 +771,7 @@ export function escapeRoute(
   }
   if (returnExit || (!result && shelter) || (blastExit && hazards.length > 1))
     preserveClearance?.(minimumGap);
-  if (returnExit || result || shelter) return returnExit ?? result ?? shelter;
+  if (preferred || shelter) return preferred?.step ?? shelter;
   if (turn) preserveClearance?.(cornerGap);
   if (!turn && offBed) preserveClearance?.(Math.max(2.6, start - 1.5));
   return turn ?? offBed;
