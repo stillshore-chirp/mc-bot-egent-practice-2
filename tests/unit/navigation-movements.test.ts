@@ -309,6 +309,21 @@ describe("companion pathfinder movements", () => {
     );
     release();
     expect(direct()).toEqual(normal);
+    // A closer melee contact must not lower the cost of a shortcut
+    // that cuts inside a more distant explosive threat's clearance.
+    const clear = moves.maintainGap({
+      hazards: [
+        { x: 0.5, z: -2.5 },
+        { x: 6.5, z: 0.5, minimum: 5.75 },
+      ],
+      minimum: 2.75,
+    });
+    expect(direct()).toBeGreaterThan(normal ?? Infinity);
+    expect(step(0, 0).find((m) => m.x === 0 && m.z === 1)?.cost).toEqual(
+      normal,
+    );
+    clear();
+    expect(direct()).toEqual(normal);
     expect(moves.exclusionAreasStep).toHaveLength(0);
   });
 

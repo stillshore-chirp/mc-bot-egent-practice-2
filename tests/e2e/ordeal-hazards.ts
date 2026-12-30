@@ -1,4 +1,8 @@
-import { escapeRoute, visibleThreats } from "../../src/player/field-defense.js";
+import {
+  escapeHazards,
+  escapeRoute,
+  visibleThreats,
+} from "../../src/player/field-defense.js";
 import { cell } from "../../src/control/gallery.js";
 import { setTimeout as delay } from "node:timers/promises";
 import { key } from "../../src/minecraft/survey.js";
@@ -29,6 +33,7 @@ export async function blastAlleyTrial(
   r: LocalRcon,
   bot: string,
   owner: string,
+  crossing = false,
 ) {
   const store = CompanionStore.open(":memory:");
   const dimension = client.survey.context().dimension;
@@ -48,7 +53,15 @@ export async function blastAlleyTrial(
       "setblock 0 207 4 iron_block",
       "fill -3 208 27 3 210 33 air",
       "setblock 0 207 30 air",
-      "tp " + bot + " 0.03 208 0.5 90 0",
+      ...(crossing
+        ? [
+            "fill -1 206 -8 1 207 -1 dirt",
+            "fill -1 208 -8 1 211 -1 stone",
+            "fill 0 208 -7 0 210 -1 air",
+            "setblock 0 207 3 iron_block",
+            "tp " + bot + " 0.5 208 0.5 90 0",
+          ]
+        : ["tp " + bot + " 0.03 208 0.5 90 0"]),
     ])
       await r.command(cmd);
     await delay(600);
@@ -71,28 +84,52 @@ export async function blastAlleyTrial(
     checkpoint("alley-plan-" + (plan?.op?.kind ?? "none"));
     if (!plan || !("repair" in plan) || plan.op?.kind !== "move_to")
       throw new SmokeError("WORLD_FIXTURE_FAILED");
+    if (crossing) {
+      await r.command("effect give " + bot + " instant_damage 1 1");
+      await r.command(
+        "summon zombie -2.5 208 0.5 {NoAI:1b,PersistenceRequired:1b}",
+      );
+    }
     await r.command(
-      'summon creeper -5.5 208 0.5 {NoAI:1b,PersistenceRequired:1b,Tags:["alley_pursuit"]}',
+      "summon creeper " +
+        (crossing ? "0.5 208 -6.5" : "-5.5 208 0.5") +
+        ' {NoAI:1b,PersistenceRequired:1b,Tags:["alley_pursuit"]}',
     );
     await delay(500);
     const start = await body.observe();
-    const mob = visibleThreats(start, owner).find((m) => m.name === "creeper");
+    const threats = visibleThreats(start, owner);
+    const mob = threats.find((m) => m.name === "creeper");
+    const zombie = threats.find((m) => m.name === "zombie");
     const map = body.worksite?.();
     const from = await readServerPosition(r, bot);
     const before = await readServerPosition(r, enemy);
+    if (crossing)
+      checkpoint(
+        "crossing-health-" +
+          String(Math.round(start.self.health ?? 0)) +
+          "-zombie-" +
+          String(zombie?.distance.toFixed(1)) +
+          "-creeper-" +
+          String(mob?.distance.toFixed(1)),
+      );
     if (
       !mob ||
       !map ||
-      Math.abs(mob.distance - 5.53) > 0.2 ||
-      Math.abs(from.x - 0.03) > 0.02 ||
+      (crossing &&
+        (!zombie ||
+          Math.abs(zombie.distance - 3) > 0.2 ||
+          (start.self.health ?? 20) >= 20)) ||
+      Math.abs(mob.distance - (crossing ? 7 : 5.53)) > 0.2 ||
+      Math.abs(from.x - (crossing ? 0.5 : 0.03)) > 0.02 ||
       Math.abs(from.z - 0.5) > 0.05 ||
-      Math.abs(before.x + 5.5) > 0.05 ||
-      Math.abs(before.z - 0.5) > 0.05
+      Math.abs(before.x - (crossing ? 0.5 : -5.5)) > 0.05 ||
+      Math.abs(before.z - (crossing ? -6.5 : 0.5)) > 0.05
     )
       throw new SmokeError("WORLD_FIXTURE_FAILED");
     // Replay an earlier leg along this alley, as in the unit regression.
     let minimum: number | undefined;
-    const hazards = [mob.position];
+    const hazards =
+      crossing && zombie ? escapeHazards(start, [zombie, mob]) : [mob.position];
     const step = escapeRoute(
       start,
       map,
@@ -107,7 +144,7 @@ export async function blastAlleyTrial(
       false,
       false,
       undefined,
-      [{ x: 0.5, y: 208, z: 3.5 }],
+      crossing ? [] : [{ x: 0.5, y: 208, z: 3.5 }],
     );
     checkpoint(
       "alley-exit-" +
@@ -116,16 +153,36 @@ export async function blastAlleyTrial(
     if (step?.kind !== "move_to" || Math.floor(step.position.z) < 2)
       throw new SmokeError("MOVE_NOT_CONFIRMED");
     await expectRconSuccess(r, "data merge entity " + enemy + " {NoAI:0b}");
-    await delay(250); // Let the live mob acquire its target before the corner.
+    // Check actual pursuit, not just command acceptance. The longer
+    // crossing approach can take several ticks to acquire the player.
+    if (crossing) {
+      for (let i = 0; i < 15; i++) {
+        await delay(100);
+        const current = await readServerPosition(r, enemy);
+        if (current.z - before.z >= 1) break;
+      }
+      checkpoint(
+        "crossing-advance-" +
+          ((await readServerPosition(r, enemy)).z - before.z).toFixed(1),
+      );
+    } else await delay(250);
     const sprint = { escapeSprint: true };
-    if (
-      (
-        await body.execute(step, undefined, true, {
-          ...sprint,
-          ...(minimum !== undefined ? { escapeGap: { hazards, minimum } } : {}),
-        })
-      ).status !== "successful"
-    )
+    const walk = body.execute(step, undefined, true, {
+      ...sprint,
+      ...(minimum !== undefined ? { escapeGap: { hazards, minimum } } : {}),
+    });
+    if (crossing) {
+      await delay(160);
+      const mid = await readServerPosition(r, bot);
+      const pursuit = await readServerPosition(r, enemy);
+      const distance = Math.hypot(mid.x - pursuit.x, mid.z - pursuit.z);
+      checkpoint("crossing-mid-gap-" + distance.toFixed(1));
+      if (mid.z < from.z - 0.05 || distance < 4) {
+        await walk;
+        throw new SmokeError("MOVE_NOT_CONFIRMED");
+      }
+    }
+    if ((await walk).status !== "successful")
       throw new SmokeError("MOVE_NOT_CONFIRMED");
     const turn = await readServerPosition(r, bot);
     if (turn.z < 1 || turn.z - from.z < 0.9)
@@ -137,18 +194,25 @@ export async function blastAlleyTrial(
     const end = await readServerPosition(r, bot);
     const after = await readServerPosition(r, enemy);
     const gap = Math.hypot(end.x - after.x, end.z - after.z);
+    const advance = crossing ? after.z - before.z : after.x - before.x;
+    const survived = async () => {
+      const health = (await body.observe()).self.health;
+      return crossing
+        ? (health ?? 0) >= (start.self.health ?? 20)
+        : health === start.self.health;
+    };
     checkpoint(
       "alley-gap-" +
         String(Math.floor(gap)) +
         "-advance-" +
-        String(Math.floor(after.x - before.x)),
+        String(Math.floor(advance)),
     );
     if (
       result.status !== "successful" ||
       end.z < 27 ||
-      after.x - before.x < 1 ||
+      advance < 1 ||
       gap <= mob.distance ||
-      (await body.observe()).self.health !== start.self.health
+      !(await survived())
     )
       throw new SmokeError("SERVER_READBACK_MISMATCH");
     for (let i = 0; i < 5; i++) {
@@ -172,7 +236,7 @@ export async function blastAlleyTrial(
         (await readInventoryCount(r, bot, "dirt", "#alleyLeft", "fixture")) !==
           0 ||
         roomSchema.parse(store.readRoom()).repairs.length ||
-        (await body.observe()).self.health !== start.self.health
+        !(await survived())
       )
         throw new SmokeError("SERVER_READBACK_MISMATCH");
       checkpoint("alley-repaired");

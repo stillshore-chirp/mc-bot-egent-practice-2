@@ -540,12 +540,20 @@ export function escapeRoute(
         if (y < n.y && !air(cell(n.y + 1))) continue;
         const gap = separation(x + 0.5, z + 0.5);
         const closest = Math.min(n.closest, gap);
+        // A closer zombie can mask a shrinking gap to a creeper in
+        // the shared minimum. Only promote exits clear of each blast.
+        const blastSafe =
+          n.blastSafe &&
+          blasts.every(
+            (h) => Math.hypot(x + 0.5 - h.x, z + 0.5 - h.z) >= h.gap,
+          );
         const id = [
           x,
           y,
           z,
           (!!home || shooters.length > 0) && closest >= minimumGap,
           !!crossing && closest >= cornerGap,
+          blastSafe,
         ].join(",");
         const risk =
           n.risk +
@@ -555,13 +563,6 @@ export function escapeRoute(
           Math.abs(y - n.y) * 0.15;
         if ((seen.get(id) ?? Infinity) <= risk) break;
         seen.set(id, risk);
-        // A closer zombie can mask a shrinking gap to a creeper in
-        // the shared minimum. Only promote exits clear of each blast.
-        const blastSafe =
-          n.blastSafe &&
-          blasts.every(
-            (h) => Math.hypot(x + 0.5 - h.x, z + 0.5 - h.z) >= h.gap,
-          );
         nodes.push({ x, y, z, risk, closest, blastSafe, steps: n.steps + 1 });
         if (
           door ||
@@ -750,16 +751,22 @@ export function escapeRoute(
     preserveClearance?.(minimumGap);
     return shelter;
   }
-  if (
-    blastExit &&
-    result?.kind === "move_to" &&
-    Math.hypot(result.position.x - p.x, result.position.z - p.z) < 1
-  ) {
-    preserveClearance?.(minimumGap);
-    return blastExit;
-  }
   returnExit = breakaway ?? returnExit ?? flank;
-  if (returnExit || (!result && shelter)) preserveClearance?.(minimumGap);
+  const preferred = returnExit ?? result;
+  if (blastExit && preferred?.kind === "move_to") {
+    const target = preferred.position;
+    // The nearest contact may be a zombie. A larger minimum distance
+    // can still send us directly toward a second, explosive threat.
+    if (
+      Math.hypot(target.x - p.x, target.z - p.z) < 1 ||
+      blasts.some((h) => Math.hypot(target.x - h.x, target.z - h.z) < h.gap)
+    ) {
+      preserveClearance?.(minimumGap);
+      return blastExit;
+    }
+  }
+  if (returnExit || (!result && shelter) || (blastExit && hazards.length > 1))
+    preserveClearance?.(minimumGap);
   if (returnExit || result || shelter) return returnExit ?? result ?? shelter;
   if (turn) preserveClearance?.(cornerGap);
   if (!turn && offBed) preserveClearance?.(Math.max(2.6, start - 1.5));
@@ -969,6 +976,20 @@ export function damageExit(
 const potionThreat = (m: Mob) => m.name === "witch" && m.distance <= 12;
 
 export const blastWatchRadius = 8;
+// Navigation scores every segment again, independently of the local
+// route search. Keep a nearer contact from lowering the blast clearance.
+export function escapeHazards(v: View, mobs: readonly Mob[]) {
+  const p = v.self.position;
+  return mobs.map((m) =>
+    m.name === "creeper" && m.distance <= blastWatchRadius
+      ? {
+          ...m.position,
+          minimum: Math.hypot(p.x - m.position.x, p.z - m.position.z) - 0.25,
+        }
+      : m.position,
+  );
+}
+
 export function blastThreat(mobs: readonly Mob[]) {
   return mobs.find(
     (m) => m.distance <= blastWatchRadius && m.name === "creeper",

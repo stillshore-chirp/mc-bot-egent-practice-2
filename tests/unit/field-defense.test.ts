@@ -631,6 +631,36 @@ describe("escape direction under sustained pursuit", () => {
     },
   );
 
+  it.each([-1, 1])(
+    "avoids a longer retreat toward a creeper when another lane opens (%i)",
+    (side) => {
+      const zombie = enemy("zombie", 3, {
+        position: { x: -2.5, y: 70, z: 0.5, dimension: "overworld" },
+      });
+      const creeper = enemy("creeper", 7, {
+        id: 3,
+        position: { x: 0.5, y: 70, z: 0.5 - side * 7, dimension: "overworld" },
+      });
+      const mobs = [zombie, creeper];
+      const run = (limit: number, base?: { x: number; z: number }) => {
+        const op = escapeRoute(
+          view(mobs, 7),
+          floor,
+          mobs.map((m) => m.position),
+          (p) => p.x === 0 && p.z * side <= limit,
+          [],
+          base,
+        );
+        if (op?.kind !== "move_to") throw Error("no exit");
+        return side * (op.position.z - 0.5);
+      };
+      expect(run(2)).toBe(2);
+      expect(run(2, { x: -30, z: 30 })).toBe(2);
+      // With the side branch prohibited the only way out still increases
+      // separation from the closest contact.
+      expect(run(0)).toBeLessThan(0);
+    },
+  );
   it("does not trade a short retreat from a zombie for a step into blast range", () => {
     const zombie = enemy("zombie", 2, {
       position: { x: -1.98, y: 70, z: 0.5, dimension: "overworld" },

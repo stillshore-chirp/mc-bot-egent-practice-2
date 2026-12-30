@@ -19,6 +19,7 @@ import {
   meleeInReach,
   meleeAtMeal,
   blastThreat,
+  escapeHazards,
   escapeRoute,
   bankExit,
   swimClear,
@@ -371,7 +372,7 @@ export class EscapePolicy {
     const { intercepted, arc, bend, missiles, throwing } = danger;
     const near = mobs[0],
       s = v.self;
-    const hazards = [...mobs.map((m) => m.position), ...missiles];
+    const hazards = [...escapeHazards(v, mobs), ...missiles];
     // If no source can be seen, leave the location of the repeated hit.
     // This never supplies a target for an attack.
     if (!hazards.length) hazards.push(bend ?? s.position);
