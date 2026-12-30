@@ -43,6 +43,7 @@ import {
   faceStallTrial,
   galleryTrial,
   galleryRetraceTrial,
+  galleryRepeatTrial,
   galleryTransferTrial,
   lowFaceTrial,
   outcropTurnTrial,
@@ -459,6 +460,7 @@ export async function verifyOrdeal(
       },
       gallery: () => galleryTrial(client, body, r, bot),
       "relay-waypoint": () => galleryTransferTrial(client, body, r, bot, "via"),
+      "gallery-repeat": () => galleryRepeatTrial(client, body, r, bot),
       "gallery-transfer": () => galleryTransferTrial(client, body, r, bot),
       "gallery-reentry": () => galleryTransferTrial(client, body, r, bot, true),
       "gallery-interrupted": () =>

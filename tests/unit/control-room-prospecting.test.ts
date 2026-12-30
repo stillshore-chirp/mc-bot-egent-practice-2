@@ -1,4 +1,9 @@
-import { initial as initialExperience } from "../../src/control/outcomes.js";
+import {
+  initial as initialExperience,
+  address,
+  record,
+  observe,
+} from "../../src/control/outcomes.js";
 import { Vec3 } from "vec3";
 import type { Bot } from "mineflayer";
 import { Survey } from "../../src/minecraft/survey.js";
@@ -766,6 +771,113 @@ it("finds a connected surface spur between bearings during rest without spending
     vi.useRealTimers();
   }
 });
+
+it.each([
+  "dry",
+  "old trip",
+  "new cut",
+  "new iron",
+  "protected",
+  "no tool",
+] as const)(
+  "reconsiders a horizontal gallery after returning to the relay (%s)",
+  (mode) => {
+    const { world } = setup();
+    const work = { x: 0, y: 26, z: 0 };
+    const dry = { ...work, x: 11 },
+      other = { ...work, x: -9 },
+      home = { ...work, y: 80 };
+    const trip = new Prospect();
+    const visits: Point[] = [];
+    const now = Date.now();
+    const c = { ...world.context(), position: { ...work, x: 0.5, z: 0.5 } };
+    const w = {
+      ...world,
+      blockLight: () => 9,
+      safeApproach: () => true,
+      block: (p: Point) =>
+        p.z !== 0
+          ? "air"
+          : p.y === 25
+            ? "stone"
+            : p.y === 26 && (p.x === dry.x || p.x === other.x)
+              ? "torch"
+              : "air",
+    };
+    const e = initialExperience(c.dimension, now - 60000);
+    e.alarm = "無収穫の調査が継続";
+    e.depart = now - 60000;
+    for (const [i, point] of [dry, work].entries()) {
+      const at = now - 6000 + i * 4000;
+      trip.recordResult(
+        {
+          phase: "調査",
+          survey: point,
+          gallery: true,
+          returning: false,
+          ...(i ? { relayEntry: { ...work, x: 1 } } : { restartFrom: home }),
+        },
+        true,
+        visits,
+        c.dimension,
+      );
+      record(
+        e,
+        randomUUID(),
+        address("gallery", point),
+        "move_to",
+        observe(c),
+        observe(c),
+        true,
+        at - 1000,
+        at,
+      );
+    }
+    if (mode === "old trip") e.depart = now - 4500;
+    if (mode === "new iron") {
+      record(
+        e,
+        randomUUID(),
+        "",
+        "collect_item",
+        observe(c),
+        { ...observe(c), raw: observe(c).raw + 1 },
+        true,
+        now - 1500,
+        now - 1000,
+      );
+      expect(e.loop).toEqual([]);
+      e.alarm = "無収穫の調査が継続";
+    }
+    if (mode === "new cut")
+      record(
+        e,
+        randomUUID(),
+        address("probe", dry),
+        "dig",
+        observe(c),
+        observe(c),
+        true,
+        now - 5000,
+        now - 4100,
+      );
+    const out = trip.plan(
+      w,
+      c,
+      home,
+      (p) => mode === "protected" && p.x < 0,
+      visits,
+      undefined,
+      mode !== "no tool",
+      e,
+    );
+    if (mode === "no tool" || mode === "protected")
+      expect(out?.gallery).not.toBe(true);
+    else expect(out?.survey).toEqual(mode === "dry" ? other : dry);
+    if (mode === "dry")
+      expect(out?.op).toMatchObject({ kind: "move_to", range: 0.45 });
+  },
+);
 
 it("checks the return stair before leaving a descent for a lit gallery and turns back after one stop", () => {
   const { world } = setup();

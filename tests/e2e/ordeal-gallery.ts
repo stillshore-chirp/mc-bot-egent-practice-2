@@ -1012,6 +1012,128 @@ async function waitForRelay(
   if (!ready()) throw new SmokeError("WORLD_FIXTURE_FAILED");
 }
 
+export async function galleryRepeatTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+) {
+  const w = client.survey;
+  const work = { x: 0, y: 26, z: -18 },
+    dry = { ...work, x: 11 },
+    other = { ...work, x: -9 };
+  const home = { ...work, y: 80 };
+  for (const cmd of [
+    "difficulty peaceful",
+    "fill -12 24 -20 13 30 -16 cobblestone",
+    "fill -9 25 -18 11 25 -18 stone",
+    "fill -9 26 -18 11 28 -18 air",
+    "fill -11 26 -18 -10 28 -18 stone",
+    ...[-9, 0, 11].map((x) => "setblock " + String(x) + " 26 -18 torch"),
+    "clear " + bot,
+    "item replace entity " + bot + " weapon.mainhand with stone_pickaxe",
+    "give " + bot + " cooked_beef 8",
+    "give " + bot + " torch 12",
+    "tp " + bot + " 11.5 26 -17.5 90 0",
+  ])
+    await r.command(cmd);
+  await delay(800);
+  const c = w.context();
+  if (key(cell(await readServerPosition(r, bot))) !== key(dry))
+    throw new SmokeError("WORLD_FIXTURE_FAILED");
+  const e = initial(c.dimension, Date.now() - 60000);
+  e.depart = Date.now() - 60000;
+  e.alarm = "無収穫の調査が継続";
+  const recent: Point[] = [];
+  const trip = new Prospect();
+  const next = () =>
+    trip.plan(w, w.context(), home, () => false, recent, undefined, true, e);
+  // Seed one dry visit. Walk the return, then let the survey choose again.
+  trip.recordResult(
+    {
+      phase: "調査",
+      survey: dry,
+      gallery: true,
+      returning: false,
+      restartFrom: home,
+    },
+    true,
+    recent,
+    c.dimension,
+  );
+  record(
+    e,
+    randomUUID(),
+    address("gallery", dry),
+    "move_to",
+    observe(c),
+    observe(c),
+    true,
+    Date.now() - 5000,
+    Date.now() - 4000,
+  );
+  const back = {
+    ...move(work, "前線へ", 0.45),
+    survey: work,
+    gallery: true as const,
+    returning: false,
+    relayEntry: { ...work, x: 1 },
+  };
+  const started = Date.now();
+  if (
+    !back.op ||
+    (await body.execute(back.op)).status !== "successful" ||
+    key(cell(await readServerPosition(r, bot))) !== key(work)
+  )
+    throw new SmokeError("MOVE_NOT_CONFIRMED");
+  trip.recordResult(back, true, recent, c.dimension);
+  record(
+    e,
+    randomUUID(),
+    address("gallery", work),
+    "move_to",
+    observe(c),
+    observe(w.context()),
+    true,
+    started,
+    Date.now(),
+  );
+  const out = next();
+  checkpoint("gallery-repeat-target-" + String(out?.survey.x));
+  if (
+    !out?.gallery ||
+    out.op?.kind !== "move_to" ||
+    key(out.survey) !== key(other)
+  )
+    return false;
+  if ((await body.execute(out.op)).status !== "successful") return false;
+  const at = cell(await readServerPosition(r, bot));
+  checkpoint("gallery-repeat-arrival-" + String(at.x));
+  if (key(at) !== key(other)) return false;
+  trip.recordResult(out, true, recent, c.dimension);
+  const face = trip.branchStep(w, w.context(), () => false, e);
+  checkpoint("gallery-repeat-" + (face?.kind ?? "none"));
+  if (face?.kind !== "dig" || face.rock !== "stone" || face.p.x !== -10)
+    return false;
+  const p = face.p;
+  await body.execute({
+    kind: "look",
+    target: { x: p.x + 0.5, y: p.y + 0.5, z: p.z + 0.5 },
+  });
+  if (
+    (await body.execute({ kind: "dig", position: p })).status !== "successful"
+  )
+    return false;
+  await r.command(
+    "execute store success score #other fixture if block -10 " +
+      String(p.y) +
+      " -18 air",
+  );
+  if ((await readScore(r, "#other", "fixture")) !== 1) return false;
+  checkpoint("gallery-repeat-rock-removed");
+  return true;
+}
+
 // Two remembered runs on the same level. The eleven-step dry route
 // turns south before the only natural face comes into view.
 export async function galleryTransferTrial(
