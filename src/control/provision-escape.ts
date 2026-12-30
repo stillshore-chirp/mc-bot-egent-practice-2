@@ -49,9 +49,11 @@ export function waterExit(
       y: Math.floor(c.position.y),
       z: Math.floor(c.position.z),
     };
-    const dry = (q: Point) => w.block(q) === "air";
+    const dry = (q: Point) => /^(?:air|cave_air)$/u.test(w.block(q) ?? "");
+    // A low ceiling rules out swimming over the lip, not walking on
+    // continuous natural rock at the same height as the dry bank.
     const solid = (q: Point) =>
-      /^(grass_block|dirt|stone|cobblestone|sand|[a-z_]+_planks)$/u.test(
+      /^(grass_block|dirt|stone|cobblestone|granite|andesite|diorite|tuff|deepslate|cobbled_deepslate|sand|[a-z_]+_planks)$/u.test(
         w.block(q) ?? "",
       );
     const below = { ...p, y: p.y - 1 };

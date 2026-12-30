@@ -12,6 +12,7 @@ export const cases = [
   "marker-open",
   "traffic",
   "gallery",
+  "granite-bank",
   "bank-inspection",
   "second-descent",
   "surface-spur",

@@ -471,3 +471,59 @@ it("keeps rapid repeated movement bounded until the failure deadline", async () 
   for (let n = 0; n < 6; n++) await room.supply(step, execute, () => true);
   expect(execute).toHaveBeenCalledTimes(3);
 });
+
+it.each([
+  "granite",
+  "andesite",
+  "diorite",
+  "tuff",
+  "deepslate",
+  "cobbled_deepslate",
+  "magma_block",
+  "lava",
+  "air",
+  "blocked",
+  "protected",
+])(
+  "walks to a flat bank over a continuous cave floor (%s)",
+  async (material) => {
+    const { world, blocks, room, send } = setup();
+    const position = { x: 0.66, y: 70, z: 0.7 };
+    const ctx = world.context();
+    Object.assign(world, { context: () => ({ ...ctx, position }) });
+    for (const x of [0, -1, -2]) {
+      blocks.set(
+        key({ ...origin, x, y: 69 }),
+        x === 0
+          ? "granite"
+          : x === -2
+            ? "stone"
+            : material === "protected" || material === "blocked"
+              ? "granite"
+              : material,
+      );
+      if (x !== -2) blocks.set(key({ ...origin, x }), "water");
+      blocks.set(key({ ...origin, x, y: 72 }), "cobblestone");
+    }
+    if (material === "blocked")
+      blocks.set(key({ ...origin, x: -1, y: 71 }), "stone");
+    if (material === "protected") {
+      const p = { ...origin, x: -1 };
+      await send({
+        op: "zone",
+        zone: { kind: "deny", a: p, b: { ...p, y: 71 } },
+      });
+    }
+    const wet = { ...view, self: { ...view.self, inWater: true, oxygen: 20 } };
+    const step = room.provision(wet, () => false);
+    if (
+      ["air", "magma_block", "lava", "blocked", "protected"].includes(material)
+    )
+      expect(step?.op?.kind).not.toBe("move_to");
+    else
+      expect(step?.op).toMatchObject({
+        kind: "move_to",
+        position: { x: -1.5, y: 70, z: 0.5 },
+      });
+  },
+);

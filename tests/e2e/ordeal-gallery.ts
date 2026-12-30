@@ -39,8 +39,9 @@ export async function bankTrial(
   body: PlayerBody,
   r: LocalRcon,
   bot: string,
-  mode: boolean | "inspection",
+  mode: boolean | "inspection" | "granite",
 ) {
+  const granite = mode === "granite";
   const fromCamp = mode === true;
   const inspect = mode === "inspection";
   const box = { x: -11, y: 70, z: -18 };
@@ -48,8 +49,8 @@ export async function bankTrial(
   const work = { x: 0, y: 52, z: -18 };
   const tip = { x: 11, y: 16, z: -18 };
   const axis = { origin: { ...tip, x: 7 }, dx: 1, dz: 0 };
-  const landing = { x: 12, y: 17, z: -18 };
-  const face = { ...landing, x: inspect ? 13 : 12 };
+  const landing = { x: granite ? 13 : 12, y: granite ? 16 : 17, z: -18 };
+  const face = { ...landing, x: inspect ? 13 : landing.x };
   const store = CompanionStore.open(":memory:");
   try {
     for (const cmd of [
@@ -92,6 +93,19 @@ export async function bankTrial(
         inspect ? "raw_iron 19" : "raw_iron 4",
         "coal",
       ].map((item) => "give " + bot + " " + item),
+      ...(granite
+        ? [
+            "fill 4 15 -19 14 19 -17 stone",
+            "fill 5 16 -18 13 17 -18 air",
+            "fill 11 15 -18 12 15 -18 granite",
+            "setblock 5 16 -18 water",
+            ...Array.from(
+              { length: 7 },
+              (_, i) => `setblock ${i + 6} 16 -18 water[level=${i + 1}]`,
+            ),
+            "setblock 14 18 -18 stone",
+          ]
+        : []),
       "tp " + bot + " 11.5 16 -17.5 -90 0",
     ])
       await r.command(cmd);
@@ -181,6 +195,20 @@ export async function bankTrial(
       const next = room.provision(v, () => false);
       const op = next?.op;
       checkpoint("bank-" + stage + "-" + (op?.kind ?? "none"));
+      if (granite) {
+        if (
+          wet &&
+          (!v.self.inWater ||
+            client.survey.block(tip) !== "water" ||
+            client.survey.block(landing) !== "air" ||
+            client.survey.block({ ...tip, x: 12 }) !== "water")
+        )
+          throw new SmokeError("WORLD_FIXTURE_FAILED");
+        if (op && "position" in op)
+          checkpoint(
+            "bank-target-" + key(cell(op.position)).replaceAll(",", "_"),
+          );
+      }
       if (inspect && stage === "align") {
         // Verify the competing inspection is actually available in this room.
         // eslint-disable-next-line @typescript-eslint/dot-notation
@@ -197,7 +225,11 @@ export async function bankTrial(
         throw new SmokeError("JOURNEY_INCOMPLETE");
       }
       const stance = wet ? landing : face;
-      const cut = { ...face, x: face.x + 1, y: stage === "foot" ? 17 : 18 };
+      const cut = {
+        ...face,
+        x: face.x + 1,
+        y: stage === "foot" || granite ? 17 : 18,
+      };
       // A loose drop from the upper cut can take priority over the lower cut.
       // Dispatch it once, then let the room choose again from a fresh view.
       const pickup =
@@ -216,7 +248,7 @@ export async function bankTrial(
         (wet || stage === "align"
           ? op?.kind !== "move_to" || key(cell(op.position)) !== key(stance)
           : !pickup && (op?.kind !== "dig" || key(op.position) !== key(cut))) ||
-        (wet && (!next.swim || !next.guardSwim))
+        (wet && !granite && (!next.swim || !next.guardSwim))
       )
         throw new SmokeError("WORLD_FIXTURE_FAILED");
       await room.supply(
@@ -232,7 +264,7 @@ export async function bankTrial(
               expectedOutcome: next.phase,
             },
           });
-          if (inspect && action.kind === "dig") {
+          if ((inspect || granite) && action.kind === "dig") {
             const p = action.position;
             await body.execute({
               kind: "look",
@@ -292,6 +324,20 @@ export async function bankTrial(
       if (key(cell(await readServerPosition(r, bot))) !== key(stance))
         throw new SmokeError("MOVE_NOT_CONFIRMED");
     }
+    if (granite) {
+      await r.command(
+        `execute store success score #bank fixture run execute if block 11 15 -18 granite if block 12 15 -18 granite if block 13 16 -18 air if block 14 17 -18 air if items entity ${bot} weapon.mainhand stone_pickaxe[damage=1]`,
+      );
+      if (
+        (await readScore(r, "#bank", "fixture")) !== 1 ||
+        (await body.observe()).self.inWater ||
+        client.survey.context().health !== 20 ||
+        client.survey.context().stock.raw_iron !== 4
+      )
+        throw new SmokeError("SERVER_READBACK_MISMATCH");
+      checkpoint("granite-bank-cut");
+      return;
+    }
     if (inspect) {
       await r.command(
         `execute store success score #bank fixture run execute if block 11 16 -18 water if block 13 16 -18 stone if block 14 18 -18 air if block 14 17 -18 air if block 14 16 -18 stone if block -11 70 -18 chest if items entity ${bot} weapon.mainhand iron_pickaxe[damage=2]`,
@@ -338,6 +384,7 @@ export async function bankTrial(
     await r.command("tp " + bot + " 0.5 70 0.5");
     await r.command("clear " + bot);
     if (inspect) await r.command("setblock -11 70 -18 air");
+    if (granite) await r.command("fill 4 15 -19 8 19 -17 stone");
     await r.command("fill 9 15 -20 14 20 -16 stone");
     await r.command("item replace block 0 52 -19 container.0 with air");
     await r.command("item replace block 0 52 -19 container.1 with air");
