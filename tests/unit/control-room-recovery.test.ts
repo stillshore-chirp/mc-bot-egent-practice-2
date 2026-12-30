@@ -641,6 +641,130 @@ it.each([
 );
 
 it.each([
+  "lost",
+  "local",
+  "air",
+  "ordinary",
+  "unknown",
+  "stone",
+  "full",
+  "stored",
+  "one seed",
+  "wounded",
+  "protected",
+  "isolated",
+  "repair",
+  "use locked",
+  "no water",
+] as const)(
+  "replaces lost expedition rows only next to live crops (%s)",
+  (mode) => {
+    const { store, world, agent, blocks, state } = setup();
+    const s = state(),
+      dimension = "overworld";
+    const anchor = { x: 0, y: 69, z: 2 },
+      soil = { ...anchor, x: -1, z: mode === "isolated" ? 0 : 2 },
+      work = { x: 0, y: 34, z: 0 };
+    s.landmarks = { home: { ...origin, y: 94 } };
+    s.relay = {
+      dimension,
+      work,
+      entry: { ...work, x: -1 },
+      chest: { ...work, z: -1 },
+      crafting_table: { ...work, z: 1 },
+      placed: ["chest", "crafting_table"],
+      visits: 1,
+    };
+    s.expedition = {
+      started: Date.now(),
+      initial: 8,
+      made: 0,
+      used: 0,
+      withdrawn: 0,
+      uncertain: 0,
+      deposited: 0,
+      returned: 0,
+      frequent: mode !== "ordinary",
+    };
+    s.garden = {
+      anchor,
+      dimension,
+      plots: [0, 1, 2, 3].map((z) => ({ ...anchor, x: 2, z })),
+    };
+    if (mode === "protected")
+      s.zones = [{ dimension, id: 1, kind: "protect", a: soil, b: soil }];
+    if (mode === "repair")
+      s.repairs = [
+        {
+          dimension,
+          position: { ...soil, x: -3 },
+          item: "cobblestone",
+          evidence: "blast",
+          at: Date.now(),
+        },
+      ];
+    if (mode === "use locked") s.locks = ["use"];
+    store.writeRoom(s);
+    if (mode !== "air" && mode !== "no water") blocks.set(key(anchor), "water");
+    if (mode === "air") blocks.set(key({ ...anchor, x: 1 }), "water");
+    const old = { ...anchor, x: 2, z: 0 };
+    if (mode === "stone") blocks.set(key(old), "stone");
+    const crops = [
+      { ...anchor, x: -2 },
+      { ...anchor, x: -2, z: 3 },
+      { ...anchor, x: -1, z: 3 },
+    ];
+    if (mode === "full") crops.push({ ...anchor, x: -2, z: 1 });
+    for (const p of crops) {
+      blocks.set(key(p), "farmland");
+      blocks.set(key({ ...p, y: 70 }), "wheat");
+    }
+    blocks.set(key(soil), "grass_block");
+    const room = new ControlRoom(
+      store,
+      {
+        ...world,
+        block: (p) =>
+          mode === "unknown" && key(p) === key(old) ? null : world.block(p),
+        foodCrops: () => crops.map((p) => ({ ...p, y: 70 })),
+        cropAge: () => 2,
+        context: () => ({
+          ...world.context(),
+          position: { ...origin, x: -0.5, z: 1.5 },
+          health: mode === "wounded" ? 10 : mode === "local" ? 12 : 20,
+          food: 15,
+          stock: {
+            wheat: mode === "stored" ? 1 : 0,
+            wheat_seeds: mode === "one seed" ? 1 : 7,
+            stone_hoe: 1,
+            stone_pickaxe: 1,
+            torch: 8,
+          },
+        }),
+      },
+      agent,
+    );
+    const step = room.provision(
+      {
+        ...view,
+        self: {
+          ...view.self,
+          foodSaturation: 0,
+          equipment: { hand: { name: "stone_hoe" } },
+        },
+      } as unknown as PlayerBodyObservation,
+      () => false,
+    );
+    if (mode === "lost" || mode === "local" || mode === "air")
+      expect(step?.op).toMatchObject({
+        kind: "use",
+        target: { kind: "block", position: soil },
+      });
+    else expect(step ?? {}).not.toHaveProperty("garden");
+  },
+);
+
+it.each([
   "short",
   "trampled",
   "dirt",
