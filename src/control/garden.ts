@@ -24,6 +24,12 @@ export function plotsWashedOut(w: World, plan: Bed) {
   );
 }
 
+// A valid marker, even with empty plots, still belongs to the old field.
+export function gardenLost(w: World, plan: Bed) {
+  const anchor = w.block(plan.anchor);
+  return (anchor === "water" || anchor === "air") && plotsWashedOut(w, plan);
+}
+
 export interface GardenWork extends Step {
   garden: Point;
   firstField?: Bed;
@@ -256,13 +262,16 @@ export class Garden {
     unsafe: (p: Point) => boolean,
     eligible: (a: Step) => boolean,
     fallen: Step | undefined,
+    rebuild?: { prepareHoe: () => Step | undefined },
   ): Step | GardenWork | undefined {
+    const existing =
+      rebuild && s.garden && gardenLost(w, s.garden) ? undefined : s.garden;
     if (
       Date.now() < this.retry ||
-      (s.garden && !s.garden.starting) ||
+      (existing && !existing.starting) ||
       s.locks.includes("place") ||
       s.locks.includes("use") ||
-      !hoes.some((h) => free[h]) ||
+      (!rebuild && !hoes.some((h) => free[h])) ||
       distance(home, c.position) > 56
     )
       return;
@@ -275,7 +284,7 @@ export class Garden {
       !avoid(p) &&
       !avoid(offset(p)) &&
       usable(s, c.dimension, p, (q) => w.block(q));
-    if (!s.garden) {
+    if (!existing) {
       if (
         s.jobs.some(
           (j) =>
@@ -299,7 +308,7 @@ export class Garden {
         return;
       }
     }
-    const plan = s.garden ?? this.initial;
+    const plan = existing ?? this.initial;
     if (
       plan?.dimension !== c.dimension ||
       distance(plan.anchor, c.position) > 48
@@ -310,6 +319,7 @@ export class Garden {
     ).length;
     if (plants >= 3) return;
     if (!plan.plots.some(suitable)) return;
+    if (rebuild && !hoes.some((h) => free[h])) return rebuild.prepareHoe();
     if (!free.wheat_seeds) {
       if (fallen && eligible(fallen)) return fallen;
       if (s.locks.includes("dig") || s.locks.includes("move_to")) return;

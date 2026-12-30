@@ -493,6 +493,7 @@ export async function firstFieldTrial(
   r: LocalRcon,
   bot: string,
   injured = false,
+  lost = false,
 ) {
   const store = CompanionStore.open(":memory:");
   const w = client.survey;
@@ -507,7 +508,17 @@ export async function firstFieldTrial(
       "setblock -4 225 0 stone",
       "tp " + bot + " -3.5 226 0.5 -90 0",
       "clear " + bot,
-      "give " + bot + " stone_hoe",
+      ...(lost
+        ? [
+            "setblock 0 208 -1 crafting_table",
+            "setblock 0 156 -1 crafting_table",
+            "setblock 0 156 1 chest",
+            "setblock 1 156 0 furnace",
+            "give " + bot + " stick 3",
+            "give " + bot + " cobblestone 4",
+            "fill 9 207 1 10 207 2 water",
+          ]
+        : ["give " + bot + " stone_hoe"]),
     ])
       await r.command(cmd);
     await delay(1000);
@@ -520,17 +531,60 @@ export async function firstFieldTrial(
     checkpoint("sow-bank-below");
     await r.command("tp " + bot + " 0.5 208 0.5 -90 0");
     await delay(500);
-    if (injured) {
+    if (injured || lost) {
       await r.command("difficulty normal");
-      await r.command("effect give " + bot + " minecraft:hunger 2 205 true");
+      await r.command(
+        "effect give " +
+          bot +
+          (lost
+            ? " minecraft:hunger 2 220 true"
+            : " minecraft:hunger 2 205 true"),
+      );
       await delay(2300);
-      await r.command("damage " + bot + " 9 minecraft:generic");
+      if (injured) await r.command("damage " + bot + " 9 minecraft:generic");
       await delay(500);
-      if (w.context().health !== 11 || w.context().food >= 18) return false;
-      checkpoint("sow-injured");
+      if (lost)
+        checkpoint(
+          "sow-setup-" +
+            String(w.context().health) +
+            "-" +
+            String(w.context().food),
+        );
+      if (w.context().health !== (lost ? 20 : 11) || w.context().food >= 18)
+        return false;
+      checkpoint(lost ? "sow-lost" : "sow-injured");
     }
     store.writeRoom(
-      roomSchema.parse({ landmarks: { home: { x: -4, y: 208, z: 0 } } }),
+      roomSchema.parse({
+        landmarks: { home: { x: -4, y: 208, z: 0 } },
+        ...(lost
+          ? {
+              relay: {
+                dimension: w.context().dimension,
+                work: { x: 0, y: 156, z: 0 },
+                entry: { x: -1, y: 156, z: 0 },
+                chest: { x: 0, y: 156, z: 1 },
+                crafting_table: { x: 0, y: 156, z: -1 },
+                placed: ["chest", "crafting_table"],
+                visits: 1,
+              },
+              smelting: {
+                dimension: w.context().dimension,
+                position: { x: 1, y: 156, z: 0 },
+                ore: "birch_log",
+                count: 2,
+                check: Date.now() - 1000,
+              },
+              garden: {
+                dimension: w.context().dimension,
+                anchor: { x: 9, y: 207, z: 1 },
+                plots: [1, 2].flatMap((z) =>
+                  [9, 10].map((x) => ({ x, y: 207, z })),
+                ),
+              },
+            }
+          : {}),
+      }),
     );
     let room = makeRoom(client, store);
     let succeeded = false;
@@ -596,6 +650,10 @@ export async function firstFieldTrial(
           return false;
         }
       }
+      if (lost && step.visitField) {
+        checkpoint("sow-returned-to-lost-plot");
+        return false;
+      }
       if (step.op.kind === "dig" && step.expectedBlock !== "short_grass")
         return false;
       await room.supply(step, dispatch, () => true);
@@ -604,7 +662,20 @@ export async function firstFieldTrial(
       if (step.op.kind === "place" && w.block(step.op.position) === "wheat")
         walks = 0;
       const g = roomSchema.parse(store.readRoom()).garden;
-      if (!g) continue;
+      if (!g) {
+        if (lost) return false;
+        continue;
+      }
+      if (lost && g.anchor.x === 9 && g.anchor.z === 1) {
+        if (
+          w.block(g.anchor) !== "water" ||
+          (step.op.kind === "use" &&
+            step.op.target.kind === "block" &&
+            w.block(step.op.target.position) === "farmland")
+        )
+          return false;
+        continue;
+      }
       if (!cuts || !seen || w.block(g.anchor) !== "farmland") return false;
       const planted = g.plots.filter(
         (p) => w.block({ ...p, y: p.y + 1 }) === "wheat",
@@ -639,6 +710,11 @@ export async function firstFieldTrial(
           next?.expectedBlock !== "short_grass"
         );
       }
+      if (lost)
+        return (
+          !!w.context().stock.stone_hoe &&
+          !!roomSchema.parse(store.readRoom()).smelting
+        );
       if (!next?.op || "garden" in next || next.expectedBlock === "short_grass")
         return false;
       succeeded = false;

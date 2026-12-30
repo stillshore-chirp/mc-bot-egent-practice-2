@@ -604,6 +604,7 @@ export async function verifyOrdeal(
       "grass-ore": () => firstIronTrial(client, body, r, bot, "ore"),
       "first-iron": () => firstIronTrial(client, body, r, bot),
       "stocked-field": () => stockedFieldTrial(client, body, r, bot),
+      "rebuild-field": () => firstFieldTrial(client, body, r, bot, false, true),
       "first-field": () => firstFieldTrial(client, body, r, bot),
       "till-bank": () => tillBankTrial(client, body, r, bot),
       "recover-field": () => firstFieldTrial(client, body, r, bot, true),

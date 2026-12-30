@@ -2,7 +2,7 @@ import { recoveryHealth } from "../minecraft/food.js";
 import { canReceive } from "../minecraft/pickup-space.js";
 import type { BodyItemStack } from "../minecraft/player-body-observation.js";
 import { key, type Point } from "../minecraft/survey.js";
-import { hoes, sowFromBank, type Garden } from "./garden.js";
+import { gardenLost, hoes, sowFromBank, type Garden } from "./garden.js";
 import { offset, reservedSite } from "./homestead.js";
 import { type RoomState } from "./model.js";
 import {
@@ -426,6 +426,7 @@ export function firstFieldSearch(
     eligible,
   }: SupplyContext,
   {
+    planting,
     growing,
     miningJob,
     breakingOff,
@@ -435,6 +436,7 @@ export function firstFieldSearch(
     memory,
     garden,
   }: {
+    planting: (step: Step) => boolean;
     growing: RoomState["jobs"];
     miningJob: RoomState["jobs"][number] | undefined;
     breakingOff: ReturnType<typeof leavingContestedLoss>;
@@ -444,14 +446,30 @@ export function firstFieldSearch(
     memory: Pick<SupplyMemory, "timberTrip">;
     garden: Garden;
   },
-): () => Action | undefined {
-  const firstField = () => {
+) {
+  return (prepareHoe?: () => Step | undefined): Action | undefined => {
+    if (prepareHoe) {
+      // Only a confirmed washout can replace a remembered field.
+      // Leave established crops and larger seed stocks to local recovery.
+      const plan = s.garden;
+      if (
+        plan?.dimension !== c.dimension ||
+        !(
+          plan.starting ||
+          (c.food < 18 &&
+            (free.wheat_seeds ?? 0) < 2 &&
+            range(c.position, plan.anchor) <= 32 &&
+            gardenLost(w, plan) &&
+            !w.foodCrops?.().length)
+        )
+      )
+        return;
+    }
     if (
       overworld &&
-      !front &&
+      (prepareHoe || (!front && !s.smelting)) &&
       !s.replant &&
       !growing.length &&
-      !s.smelting &&
       !memory.timberTrip &&
       !miningJob &&
       !threatened &&
@@ -461,7 +479,7 @@ export function firstFieldSearch(
       !v.self.onFire &&
       !v.self.inLava &&
       !tight &&
-      !food.some((item) => free[item]) &&
+      !food.some((item) => (prepareHoe ? c.stock[item] : free[item])) &&
       !free.hay_block &&
       (free.wheat ?? 0) < 3
     ) {
@@ -474,14 +492,17 @@ export function firstFieldSearch(
           v,
           free,
           home,
-          (p) => restricted(p) || risk(p),
-          eligible,
+          (p) =>
+            restricted(p) ||
+            risk(p) ||
+            (!!prepareHoe && w.safeApproach?.(offset(p), "supply") === false),
+          prepareHoe ? planting : eligible,
           drop(["wheat_seeds"], false, (d) => !risk(d.position)),
+          prepareHoe ? { prepareHoe } : undefined,
         );
       }
     }
   };
-  return firstField;
 }
 
 export function fieldMaintenance(
