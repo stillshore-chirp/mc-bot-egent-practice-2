@@ -1607,6 +1607,87 @@ it.each([
   },
 );
 
+it("resumes a distant receipt after respawn without discarding it or starting a second firing", () => {
+  const { store, world, blocks, agent, state } = setup();
+  const position = { x: -35, y: 16, z: 5 };
+  const batch = {
+    position,
+    dimension: "overworld",
+    ore: "oak_log",
+    count: 2,
+    check: 0,
+  };
+  const w = { ...world, context: () => ({ ...world.context(), stock: {} }) };
+  const next = () =>
+    new ControlRoom(store, w, agent).provision(view, () => false, "selection");
+  blocks.set(key(position), "furnace");
+  const saved = { ...state(), smelting: batch };
+  store.writeRoom(saved);
+  expect(next()?.op).toMatchObject({
+    kind: "move_to",
+    position: { x: -34.5, y: 16, z: 5.5 },
+  });
+  expect(state().smelting).toEqual(batch);
+  for (const lock of ["move_to", "open_window"] as const) {
+    store.writeRoom({ ...saved, locks: [lock] });
+    expect(next()?.op).toBeUndefined();
+    expect(state().smelting).toEqual(batch);
+  }
+  store.writeRoom({
+    ...saved,
+    smelting: { ...batch, check: Date.now() + 60000 },
+  });
+  expect(next()?.op).toBeUndefined();
+  store.writeRoom(saved);
+  blocks.set(key(position), "air");
+  next();
+  expect(state().smelting).toBeUndefined();
+});
+
+it("rechecks only the remembered workshop for an unobserved remote batch", () => {
+  const { store, world, agent, state } = setup();
+  const work = { x: -36, y: 16, z: 4 };
+  const furnace = { ...work, x: -35, z: 5 };
+  const dimension = "overworld";
+  const batch = {
+    dimension,
+    position: furnace,
+    ore: "oak_log",
+    count: 2,
+    check: 0,
+  };
+  const w = {
+    ...world,
+    block: () => null,
+    context: () => ({ ...world.context(), stock: {} }),
+  };
+  const next = () =>
+    new ControlRoom(store, w, agent).provision(view, () => false, "selection");
+  const saved = roomSchema.parse({
+    landmarks: { home: origin },
+    smelting: batch,
+    relay: {
+      dimension,
+      work,
+      entry: { ...work, x: -35 },
+      chest: { ...work, z: 3 },
+      crafting_table: { ...work, z: 5 },
+      furnace,
+      placed: ["chest", "crafting_table"],
+      visits: 1,
+    },
+  });
+  store.writeRoom(saved);
+  expect(next()?.op).toMatchObject({
+    kind: "move_to",
+    position: { x: -35.5, y: 16, z: 4.5 },
+  });
+  expect(state().smelting).toEqual(batch);
+  store.writeRoom({ ...saved, relay: undefined });
+  expect(next()?.op).toBeUndefined();
+  expect(state().smelting).toEqual(batch);
+});
+
 it("keeps an inaccessible stacked batch, prepares handles and resumes without charging twice", async () => {
   const { store, agent, world, blocks, state } = setup();
   const survey = new Survey(

@@ -26,10 +26,11 @@ export async function localCharcoalTrial(
   r: LocalRcon,
   bot: string,
   owner: string,
-  mode: "local" | "rock" | "remote" = "local",
+  mode: "local" | "rock" | "remote" | "receipt" = "local",
 ) {
   const rock = mode === "rock";
-  const remote = mode === "remote";
+  const receipt = mode === "receipt";
+  const remote = receipt || mode === "remote";
   const store = CompanionStore.open(":memory:", { ownerUsername: owner });
   const dimension = "overworld";
   const scenario = remote
@@ -104,20 +105,22 @@ export async function localCharcoalTrial(
       ...(rock
         ? ["item replace entity " + bot + " weapon.mainhand with stone_pickaxe"]
         : []),
-      ...[
-        "spruce_log 2",
-        "spruce_planks " + String(boards),
-        "stick 3",
-        ...(remote
-          ? ["iron_pickaxe", "furnace", "raw_iron 21", "cobblestone 12"]
-          : rock
-            ? ["cobblestone 63"]
-            : ["wooden_pickaxe"]),
-        ...(remote
-          ? ["stone_sword", "stone_axe", "stone_hoe", "stone_shovel"]
-          : ["wooden_sword", "wooden_axe"]),
-        "cooked_beef 12",
-      ].map((item) => "give " + bot + " " + item),
+      ...(receipt
+        ? ["item replace block " + xyz(kiln) + " container.2 with charcoal 2"]
+        : [
+            "spruce_log 2",
+            "spruce_planks " + String(boards),
+            "stick 3",
+            ...(remote
+              ? ["iron_pickaxe", "furnace", "raw_iron 21", "cobblestone 12"]
+              : rock
+                ? ["cobblestone 63"]
+                : ["wooden_pickaxe"]),
+            ...(remote
+              ? ["stone_sword", "stone_axe", "stone_hoe", "stone_shovel"]
+              : ["wooden_sword", "wooden_axe"]),
+            "cooked_beef 12",
+          ].map((item) => "give " + bot + " " + item)),
     ])
       await r.command(cmd);
     await delay(900);
@@ -125,6 +128,15 @@ export async function localCharcoalTrial(
     store.writeRoom(
       roomSchema.parse({
         landmarks: { home },
+        smelting: receipt
+          ? {
+              dimension,
+              position: kiln,
+              ore: "oak_log",
+              count: 2,
+              check: now - 60000,
+            }
+          : undefined,
         repairs: remote
           ? [
               {
@@ -156,6 +168,52 @@ export async function localCharcoalTrial(
     );
     const room = makeRoom(client, store);
     const { stock, position } = client.survey.context();
+    if (receipt) {
+      if (
+        !relayPresent() ||
+        Object.values(stock).some(Boolean) ||
+        Math.abs(position.x - 67.5) > 0.1 ||
+        client.survey.block(kiln) !== "furnace"
+      )
+        throw new SmokeError("WORLD_FIXTURE_FAILED");
+      const next = async () =>
+        room.provision(await body.observe(), () => false, "selection");
+      const walk = await next();
+      checkpoint("receipt-" + (walk?.op?.kind ?? "idle"));
+      if (walk?.op?.kind !== "move_to") return false;
+      await executeRepairStep(room, body, dimension, walk, "receipt-walk");
+      const pending = state().smelting;
+      if (
+        !pending ||
+        key(pending.position) !== key(kiln) ||
+        pending.count !== 2 ||
+        (await held("charcoal")) !== 0
+      )
+        throw new SmokeError("SERVER_READBACK_MISMATCH");
+      const pickup = await next();
+      checkpoint("receipt-" + (pickup?.op?.kind ?? "idle"));
+      if (
+        pickup?.op?.kind !== "open_window" ||
+        !("furnace" in pickup) ||
+        key(pickup.furnace) !== key(kiln) ||
+        pickup.input
+      )
+        return false;
+      await executeRepairStep(room, body, dimension, pickup, "receipt-pickup");
+      await r.command(
+        "execute store success score #empty fixture run execute unless data block " +
+          xyz(kiln) +
+          " Items[0]",
+      );
+      if (
+        (await readScore(r, "#empty", "fixture")) !== 1 ||
+        state().smelting ||
+        (await held("charcoal")) !== 2
+      )
+        throw new SmokeError("SERVER_READBACK_MISMATCH");
+      checkpoint("receipt-charcoal-2");
+      return true;
+    }
     if (
       !relayPresent() ||
       (remote
