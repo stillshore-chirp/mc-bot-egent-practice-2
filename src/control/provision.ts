@@ -3983,18 +3983,31 @@ export class Provisioner {
       !s.locks.includes("dig") &&
       !s.locks.includes("place");
     const contact = this.fieldContact;
+    // A missed approach can strand a healthy player without food too.
+    // Reuse the alternate row check, not the emergency ration policy.
+    const detourField =
+      recoveryField ??
+      (contact &&
+      s.garden?.dimension === c.dimension &&
+      c.food < 18 &&
+      !food.some((item) => c.stock[item]) &&
+      !free.hay_block &&
+      (free.wheat ?? 0) < 3
+        ? s.garden.anchor
+        : undefined);
     const blockedField =
       contact?.dimension === c.dimension &&
       contact.until > now &&
-      recoveryField &&
+      detourField &&
       !breakingOff &&
       !threatened &&
-      (key(offset(recoveryField)) === key(contact.target) ||
+      (key(offset(detourField)) === key(contact.target) ||
         s.garden?.plots.some((p) => key(offset(p)) === key(contact.target)))
         ? contact.target
         : undefined;
     if (
       blockedField &&
+      recoveryField &&
       c.food === 0 &&
       !v.self.inWater &&
       canTakeReserve &&
