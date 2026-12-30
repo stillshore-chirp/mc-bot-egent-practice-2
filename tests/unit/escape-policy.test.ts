@@ -1,6 +1,10 @@
 import { it, expect } from "vitest";
 import { EscapePolicy } from "../../src/player/escape-policy.js";
-import { hostileEntity, makeObservation } from "./runtime-fixture.js";
+import {
+  hostileEntity,
+  makeNearbyHostiles,
+  makeObservation,
+} from "./runtime-fixture.js";
 
 it("retains three failed exits and only extends the pursuit for interruption", () => {
   const policy = new EscapePolicy();
@@ -111,4 +115,96 @@ it("requires fresh contact, displacement and a fit runner in the same life and d
   const away = blindBend(() => true);
   Object.assign(away.context.v, { dimension: "the_nether" });
   expect(away.next()).toBeUndefined();
+});
+
+it.each([
+  "crossfire",
+  "short cover",
+  "no side",
+  "forbidden",
+  "expired",
+  "changed world",
+  "new life",
+  "no chase",
+])("retreats from an archer after losing sight of melee (%s)", (mode) => {
+  const policy = new EscapePolicy();
+  const start = makeObservation();
+  Object.assign(start.self.position, { x: 12.5, z: 0.5 });
+  if (mode === "changed world") {
+    Object.assign(start, { dimension: "the_nether" });
+    Object.assign(start.self.position, { dimension: "the_nether" });
+  }
+  policy.begin(100, false);
+  policy.recordStep(start, 100);
+  if (mode !== "no chase") policy.recordContact(start, undefined, 100);
+  const middle = makeObservation();
+  Object.assign(middle.self.position, { x: 7.5, z: 0.5 });
+  policy.recordStep(middle, 1800);
+  if (mode === "new life") policy.newLife(1900);
+  const archer = {
+    ...hostileEntity(2, -7),
+    name: "skeleton",
+    distance: 7.5,
+    position: { x: -7, y: 64, z: 0.5, dimension: "overworld" },
+  };
+  const v = makeObservation({
+    health: 4,
+    food: 14,
+    nearbyHostiles: makeNearbyHostiles([archer]),
+  });
+  Object.assign(v.self.position, { x: 0.5, z: 0.5 });
+  const map = {
+    cell: ({ x, y, z }: { x: number; y: number; z: number }) =>
+      y === 63
+        ? "stone"
+        : z === 0 ||
+            (mode !== "no side" &&
+              x === 0 &&
+              z > 0 &&
+              (mode !== "short cover" || z <= 3))
+          ? "air"
+          : "stone",
+    targets: () => [],
+  };
+  const context = {
+    v,
+    mobs: [archer],
+    room: undefined,
+    map,
+    permitted: () => true,
+    hurt: true,
+    chase: true,
+    freshLife: false,
+    lava: undefined,
+    travelThreat: undefined,
+    now: mode === "expired" ? 6700 : 3500,
+  };
+  const danger = policy.assess(
+    context,
+    { knownFoodInventory: () => [], isRoutineFood: () => false },
+    false,
+    () => undefined,
+  );
+  if (!danger) throw Error();
+  const step = policy
+    .route(
+      {
+        ...context,
+        room:
+          mode === "forbidden"
+            ? ({
+                excludes: (p: { z: number }) => p.z > 0,
+              } as unknown as NonNullable<
+                Parameters<EscapePolicy["route"]>[0]["room"]
+              >)
+            : undefined,
+      },
+      danger,
+    )
+    .exit();
+  if (step.op?.kind !== "move_to") throw Error();
+  if (mode === "crossfire" || mode === "short cover") {
+    expect(step.op.position.z).toBeGreaterThan(2);
+    expect(step.op.position.x).toBe(0.5);
+  } else expect(step.op.position.x).toBeGreaterThan(4);
 });

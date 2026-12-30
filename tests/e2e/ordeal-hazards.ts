@@ -1,3 +1,4 @@
+import { EscapePolicy } from "../../src/player/escape-policy.js";
 import {
   FieldDefense,
   escapeHazards,
@@ -124,11 +125,13 @@ export async function shooterReturnTrial(
   r: LocalRcon,
   bot: string,
   owner: string,
+  crossfire = false,
 ) {
   const enemy = "@e[tag=lane_archer,limit=1]";
   const store = CompanionStore.open(":memory:");
   const dimension = client.survey.context().dimension;
-  const position = { x: 4, y: 207, z: 5 };
+  const position = crossfire ? { x: -1, y: 207, z: 4 } : { x: 4, y: 207, z: 5 };
+  const policy = new EscapePolicy();
   try {
     for (const cmd of [
       "time set 16000",
@@ -140,7 +143,17 @@ export async function shooterReturnTrial(
       "fill 1 207 0 4 207 0 iron_block",
       "fill 4 207 1 4 207 4 iron_block",
       "setblock 4 207 5 air",
-      "tp " + bot + " -0.33 208 0.5 90 0",
+      ...(crossfire
+        ? [
+            // Two bends hide the archer on approach and the zombie on departure.
+            "fill 4 207 1 4 210 6 stone",
+            "fill 5 208 0 5 210 4 air",
+            "fill -1 208 1 -1 210 4 air",
+            "setblock -1 207 4 air",
+            "tp " + bot + " 5.5 208 1.5 90 0",
+            'summon zombie 5.5 208 3.5 {NoAI:1b,IsBaby:0b,PersistenceRequired:1b,Tags:["lane_chaser"]}',
+          ]
+        : ["tp " + bot + " -0.33 208 0.5 90 0"]),
       'summon skeleton -9.0 208 0.5 {NoAI:1b,PersistenceRequired:1b,Tags:["lane_archer"]}',
       "item replace entity " + enemy + " weapon.mainhand with bow",
       "effect give " + enemy + " slowness infinite 10 true",
@@ -149,7 +162,9 @@ export async function shooterReturnTrial(
     await delay(750);
     store.writeRoom(
       roomSchema.parse({
-        landmarks: { home: { x: 2, y: 208, z: 14 } },
+        landmarks: {
+          home: crossfire ? { x: 18, y: 208, z: 0 } : { x: 2, y: 208, z: 14 },
+        },
         repairs: [
           {
             dimension,
@@ -162,6 +177,56 @@ export async function shooterReturnTrial(
       }),
     );
     const room = makeRoom(client, store);
+    const flee = (
+      v: Awaited<ReturnType<PlayerBody["observe"]>>,
+      now: number,
+    ) => {
+      const map = body.worksite?.();
+      if (!map) throw new SmokeError("WORLD_FIXTURE_FAILED");
+      const mobs = visibleThreats(v, owner);
+      const context = {
+        v,
+        map,
+        mobs,
+        room,
+        now,
+        hurt: false,
+        chase: true,
+        freshLife: false,
+        lava: undefined,
+        travelThreat: undefined,
+        permitted: () => true,
+      };
+      const danger = policy.assess(
+        context,
+        { knownFoodInventory: () => [], isRoutineFood: () => false },
+        false,
+        () => undefined,
+      );
+      if (!danger) throw new SmokeError("WORLD_FIXTURE_FAILED");
+      policy.begin(now, false);
+      return policy.route(context, danger);
+    };
+    if (crossfire) {
+      const first = await body.observe(),
+        now = Date.now();
+      const route = flee(first, now);
+      const move = route.exit().op;
+      if (
+        route.pursuer?.name !== "zombie" ||
+        route.hazards.length !== 1 ||
+        move?.kind !== "move_to"
+      )
+        throw new SmokeError("WORLD_FIXTURE_FAILED");
+      checkpoint(
+        "crossfire-first-" + [move.position.x, move.position.z].join("-"),
+      );
+      if ((await body.execute(move, undefined, true)).status !== "successful")
+        throw new SmokeError("MOVE_NOT_CONFIRMED");
+      policy.recordStep(first, now);
+      policy.recordContact(first, undefined, now);
+      await delay(250);
+    }
     const start = await body.observe();
     const archer = visibleThreats(start, owner).find(
       (m) => m.name === "skeleton",
@@ -179,24 +244,31 @@ export async function shooterReturnTrial(
     if (
       !archer ||
       !map ||
-      Math.abs(archer.distance - 8.67) > 0.1 ||
+      (crossfire
+        ? Math.abs(archer.distance - 8.5) > 0.65 ||
+          visibleThreats(start, owner).length !== 1
+        : Math.abs(archer.distance - 8.67) > 0.1) ||
       map.cell({ x: 1, y: 207, z: 0 }) !== "iron_block"
     )
       throw new SmokeError("WORLD_FIXTURE_FAILED");
     let minimum: number | undefined;
     const hazards = [archer.position];
-    const step = escapeRoute(
-      start,
-      map,
-      hazards,
-      () => true,
-      [],
-      { x: 2, z: 14 },
-      undefined,
-      (d) => {
-        minimum = d;
-      },
-    );
+    const turn = crossfire ? flee(start, Date.now()).exit() : undefined;
+    const step = turn
+      ? turn.op
+      : escapeRoute(
+          start,
+          map,
+          hazards,
+          () => true,
+          [],
+          { x: 2, z: 14 },
+          undefined,
+          (d) => {
+            minimum = d;
+          },
+        );
+    if (turn) minimum = turn.clearance;
     checkpoint(
       "return-exit-" +
         (step?.kind === "move_to"
@@ -253,7 +325,7 @@ export async function shooterReturnTrial(
       await r.command(
         "execute store success score #road fixture if entity " +
           enemy +
-          " if block 4 207 5 dirt",
+          (crossfire ? " if block -1 207 4 dirt" : " if block 4 207 5 dirt"),
       );
       const hp = (await body.observe()).self.health ?? 0;
       if (
@@ -272,6 +344,7 @@ export async function shooterReturnTrial(
   } finally {
     store.close();
     await r.command("kill " + enemy);
+    if (crossfire) await r.command("kill @e[tag=lane_chaser]");
   }
 }
 
