@@ -45,6 +45,7 @@ export const cases = [
   "reserve-face",
   "gallery-transfer",
   "gallery-reentry",
+  "gallery-empty-relay",
   "gallery-retrace",
   "gallery-dead-end",
   "low-face",

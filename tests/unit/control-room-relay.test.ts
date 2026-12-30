@@ -1,6 +1,8 @@
 import {
   address,
   initial as initialExperience,
+  observe as readSupplies,
+  record,
 } from "../../src/control/outcomes.js";
 import type { Bot } from "mineflayer";
 import minecraftData from "minecraft-data";
@@ -951,7 +953,27 @@ it.each([
   },
 );
 
-it.each(["ready", "low torches", "hungry", "move_to", "dig"] as const)(
+it.each([
+  "ready",
+  "low torches",
+  "hungry",
+  "move_to",
+  "dig",
+  "first shortage",
+  "empty relay",
+  "torch supply",
+  "coal supply",
+  "hungry after visit",
+  "cut off",
+  "old landing",
+  "other departure",
+  "unknown cache",
+  "missed landing",
+  "partial light",
+  "second landing",
+  "after cut",
+  "old departure",
+] as const)(
   "gallery transfer bypasses the relay only when prepared to mine (%s)",
   (mode) => {
     const { store, world, blocks, state, agent } = setup();
@@ -960,11 +982,29 @@ it.each(["ready", "low torches", "hungry", "move_to", "dig"] as const)(
     const start = { x: 11, y: 16, z: 0 };
     const end = { x: 6, y: 16, z: 6 };
     const now = Date.now();
+    const depleted = [
+      "first shortage",
+      "empty relay",
+      "torch supply",
+      "coal supply",
+      "hungry after visit",
+      "cut off",
+      "old landing",
+      "other departure",
+      "unknown cache",
+      "missed landing",
+      "partial light",
+      "second landing",
+      "after cut",
+      "old departure",
+    ].includes(mode);
+    const revisiting = depleted && mode !== "first shortage";
+    const depart = now - (depleted ? 1200000 : 60000);
     const s = state();
     s.landmarks = { home };
     s.prospect = [start];
-    s.experience = initialExperience("overworld", now - 60000);
-    s.experience.depart = now - 60000;
+    s.experience = initialExperience("overworld", depart);
+    s.experience.depart = depart;
     s.experience.descended = true;
     s.experience.alarm = "無収穫の調査が継続";
     s.experience.galleries = [start, end].map((p) => ({
@@ -983,21 +1023,98 @@ it.each(["ready", "low torches", "hungry", "move_to", "dig"] as const)(
       furnace: { ...work, x: 1, z: -1 },
       placed: ["chest", "crafting_table"],
       visits: 1,
-      stay: { depart: now - 120000, probes: 0 },
+      stay: { depart: depart - 60000, probes: 0 },
       cache: { at: now, stock: {} },
     };
     if (mode === "move_to" || mode === "dig") s.locks.push(mode);
-    store.writeRoom(s);
     for (const name of ["chest", "crafting_table", "furnace"] as const) {
       const p = s.relay[name];
       if (p) blocks.set(key(p), name);
     }
     blocks.set(key(s.relay.entry), "torch");
     const stock = {
-      stone_pickaxe: 2,
-      torch: mode === "low torches" ? 4 : 8,
-      cooked_beef: 11,
+      stone_pickaxe: depleted ? 1 : 2,
+      torch:
+        mode === "partial light"
+          ? 4
+          : depleted
+            ? 0
+            : mode === "low torches"
+              ? 4
+              : 8,
+      cooked_beef: depleted ? 12 : 11,
+      raw_iron: depleted ? 18 : 0,
+      stick: depleted ? 3 : 0,
     };
+    if (depleted) {
+      const e = s.experience;
+      e.probes = 509;
+      const cache = {
+        at: revisiting ? now - 960000 : depart - 1000,
+        stock: {
+          cobblestone: 64,
+          ...(mode === "torch supply" ? { torch: 16 } : {}),
+          ...(mode === "coal supply" ? { coal: 8 } : {}),
+        },
+      };
+      s.relay.cache = cache;
+      s.storageMemory = [
+        {
+          ...cache,
+          dimension: "overworld",
+          position: s.relay.chest,
+          space: {},
+        },
+      ];
+      if (revisiting) {
+        s.relay.lastVisit = depart;
+        s.relay.detour = depart;
+        s.relay.stay = { depart, probes: e.probes };
+        s.prospect = [mode === "other departure" ? end : work, start];
+        // A recent walk back through the workshop does not refresh the chest.
+        if (mode === "unknown cache") {
+          delete s.relay.cache;
+          s.storageMemory = [];
+        }
+        const via = ["second landing", "after cut", "old departure"].includes(
+          mode,
+        );
+        const intermediate = { ...start, x: start.x + 4 };
+        if (via) s.prospect = [work, intermediate, start];
+        const age = mode === "old landing" ? 121000 : 1000;
+        const first = mode === "old departure" ? 121000 : age + 10000;
+        const reading = readSupplies({ stock, health: 20, food: 20 });
+        for (const [id, p, ago] of [
+          ["relay", work, first + 11000],
+          ...(via ? [["intermediate", intermediate, first] as const] : []),
+          ["landing", start, age],
+        ] as const)
+          record(
+            e,
+            id,
+            address("gallery", p),
+            "move_to",
+            reading,
+            reading,
+            id === "relay" || mode !== "missed landing",
+            now - ago - 8000,
+            now - ago,
+          );
+        if (mode === "after cut")
+          record(
+            e,
+            "cut",
+            address("probe", { ...start, y: 17 }),
+            "dig",
+            reading,
+            reading,
+            true,
+            now - 800,
+            now - 100,
+          );
+      }
+    }
+    store.writeRoom(s);
     const pick = { name: "stone_pickaxe", count: 1, durability: 90, slot: 9 };
     const held = {
       ...view,
@@ -1007,10 +1124,12 @@ it.each(["ready", "low torches", "hungry", "move_to", "dig"] as const)(
         equipment: { hand: pick },
         inventory: [
           pick,
-          { ...pick, slot: 10 },
+          ...(depleted ? [] : [{ ...pick, slot: 10 }]),
           { name: "torch", count: stock.torch, slot: 11 },
-          { name: "cooked_beef", count: 11, slot: 12 },
-        ],
+          { name: "cooked_beef", count: stock.cooked_beef, slot: 12 },
+          { name: "raw_iron", count: stock.raw_iron, slot: 13 },
+          { name: "stick", count: stock.stick, slot: 14 },
+        ].filter((item) => item.count > 0),
       },
     } as unknown as PlayerBodyObservation;
     const room = new ControlRoom(
@@ -1021,13 +1140,14 @@ it.each(["ready", "low torches", "hungry", "move_to", "dig"] as const)(
           ...world.context(),
           position: start,
           stock,
-          food: mode === "hungry" ? 13 : 20,
+          food: mode === "hungry" || mode === "hungry after visit" ? 13 : 20,
         }),
         block: (p) => {
           const { x, y, z } = p;
           if (y >= 25) return y === 25 ? "stone" : world.block(p);
           if (y === 15) return "stone";
           if (y >= 16 && y <= 18) {
+            if (mode === "cut off" && z === 3 && x === end.x) return "water";
             if (z === end.z && x === end.x + 1) return "stone";
             // Five steps west to the bend, then six south to the hidden face.
             if (
@@ -1049,8 +1169,22 @@ it.each(["ready", "low torches", "hungry", "move_to", "dig"] as const)(
       kind: "move_to",
       position: { x: end.x + 0.5, y: end.y, z: end.z + 0.5 },
     };
-    if (mode === "ready")
+    if (
+      [
+        "ready",
+        "empty relay",
+        "partial light",
+        "second landing",
+        "after cut",
+      ].includes(mode)
+    )
       expect(next).toMatchObject({ op: direct, survey: end, returning: false });
+    else if (
+      mode === "first shortage" ||
+      mode === "torch supply" ||
+      mode === "coal supply"
+    )
+      expect(next).toMatchObject({ op: { kind: "move_to" }, survey: work });
     else if (mode === "move_to") expect(next?.op?.kind).not.toBe("move_to");
     else expect(next?.op ?? {}).not.toMatchObject(direct);
   },
