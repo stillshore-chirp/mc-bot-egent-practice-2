@@ -398,6 +398,7 @@ export function essentialSupplies(
   { w, eligible, choose, s, restricted, c, zones, front }: SupplyContext,
   {
     needs,
+    distantReceipt,
     total,
     sources,
     drop,
@@ -415,6 +416,7 @@ export function essentialSupplies(
     returnForWorkshop,
   }: {
     needs: { items: string[]; count: number }[];
+    distantReceipt: boolean;
     total: TotalStock;
     sources: Point[];
     drop: FindDrop;
@@ -448,7 +450,12 @@ export function essentialSupplies(
         const berries = gatherBerries();
         if (berries) return choose(berries, "食料の補充");
       }
-    } else if (s.smelting) {
+    } else if (
+      s.smelting &&
+      !(distantReceipt && items.includes("iron_sword"))
+    ) {
+      // An active furnace normally takes precedence. After a distant
+      // respawn, recover a basic weapon before retracing the route.
       continue;
     } else if (items[0] === "torch") {
       if (!total("charcoal") && !total("coal")) {

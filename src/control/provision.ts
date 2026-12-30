@@ -1511,7 +1511,7 @@ export class Provisioner {
     if (urgentRecoveryAction) return urgentRecoveryAction;
     const blockedExitAction = blockedExit(context, { reroute, exit });
     if (blockedExitAction) return blockedExitAction;
-    const returnForWorkshop = () => {
+    const returnForWorkshop = (onlyFront = false) => {
       if (reroute || !overworld || s.locks.includes("move_to")) return;
       // A distant bed is only a hint. Revisit a known workshop before
       // searching elsewhere, without treating memory as a usable furnace.
@@ -1526,6 +1526,7 @@ export class Provisioner {
         const revisit = move(front.work, "前線で記憶した炉を再確認", 0.45);
         if (eligible(revisit)) return revisit;
       }
+      if (onlyFront) return;
       const beds = (w.beds?.() ?? [])
         .filter(
           (b) =>
@@ -1994,6 +1995,7 @@ export class Provisioner {
     const resumeFiringAction = resumeFiring(context, { free });
     if (resumeFiringAction) return resumeFiringAction;
     const batch = s.smelting;
+    let distantReceipt: Action | undefined;
     // Use local storage when available. Leave room for both rock and
     // ore so the first pickup does not trigger a second trip.
     if (miningJob && used >= 35 && !s.replant) {
@@ -2010,9 +2012,21 @@ export class Provisioner {
         settleBatch(s);
       else if (
         now >= batch.check &&
-        furnace &&
-        range(c.position, batch.position) < 48
+        (!furnace || range(c.position, batch.position) >= 48)
       ) {
+        // Respawning can leave a loaded furnace beyond the local search.
+        // Keep its receipt while local work has priority. An unloaded
+        // workshop is a destination, never proof that its output is ready.
+        if (furnace) {
+          if (canReceive(v.self.inventory, smeltedItem(batch.ore), batch.count))
+            distantReceipt = heat(c, batch.position, undefined, batch.ore);
+        } else if (
+          front?.furnace &&
+          key(front.furnace) === key(batch.position)
+        ) {
+          distantReceipt = returnForWorkshop(true);
+        }
+      } else if (now >= batch.check && furnace) {
         const a = heat(c, batch.position, undefined, batch.ore);
         const remoteMasonry =
           miningJob &&
@@ -4709,8 +4723,15 @@ export class Provisioner {
         }
       }
     }
+    const canReturnForBatch =
+      !!distantReceipt &&
+      fedForWork &&
+      !breakingOff &&
+      !threatened &&
+      !v.self.inWater;
     const essentialSuppliesAction = essentialSupplies(context, {
       needs,
+      distantReceipt: canReturnForBatch,
       total,
       sources,
       drop,
@@ -4781,6 +4802,17 @@ export class Provisioner {
         if (eligible(entry)) return choose(entry, "帰路の再選択");
       }
     }
+    if (
+      distantReceipt &&
+      s.smelting === batch &&
+      canReturnForBatch &&
+      workEligible(distantReceipt)
+    )
+      return choose(
+        distantReceipt,
+        "加工品の回収",
+        "前の作業場で加工結果を再確認",
+      );
     if (fieldWait) checks.reject("食料", fieldWait);
     if (s.smelting) checks.reject("探索", "製錬を優先");
     else if (s.locks.includes("move_to"))

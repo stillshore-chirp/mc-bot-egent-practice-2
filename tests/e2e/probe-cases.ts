@@ -80,6 +80,8 @@ export const cases = [
   "relay-bank-wet",
   "rock-kiln",
   "local-charcoal",
+  "armed-receipt",
+  "remote-receipt",
   "relay-charcoal",
   "surface-bank",
   "reserved-kiln",
