@@ -74,6 +74,67 @@ function blindBend(track: (() => boolean) | undefined, position = 3.5) {
   return { policy, context, next };
 }
 
+it.each([
+  "step",
+  "home",
+  "forbidden",
+  "lost",
+  "expired",
+  "gap",
+  "flat",
+  "no return",
+] as const)(
+  "clears a short step when the older approach gives no exit (%s)",
+  (mode) => {
+    const { policy, context, next } = blindBend(() => true);
+    policy.newLife(500);
+    const walk = (x: number, z: number, y: number) => {
+      const v = makeObservation();
+      Object.assign(v.self.position, { x, z, y });
+      policy.begin(600, false);
+      return v;
+    };
+    policy.recordStep(walk(-9.5, 0.5, 65), 600);
+    policy.recordStep(walk(-4.5, 0.5, 65), 700);
+    const top = walk(0.5, 0.5, mode === "flat" ? 64 : 65);
+    policy.blastTurn(top, 800, () => mode !== "lost");
+    policy.recordStep(top, 800);
+    context.now = mode === "expired" ? 7200 : 1000;
+    Object.assign(context.v.self.position, { x: 0.5, y: 64.23, z: 1.5 });
+    if (mode === "home")
+      Object.assign(context, {
+        room: {
+          landmarks: { home: { x: -24, y: 75, z: 0 } },
+          excludes: () => false,
+        },
+      });
+    context.permitted = (({ z }: { z: number }) =>
+      mode !== "forbidden" || z !== 2) as typeof context.permitted;
+    context.map.cell = (({ x, y, z }: { x: number; y: number; z: number }) => {
+      if (z === 0 && x <= 0 && x >= -10 && y >= 65) return "air";
+      if (z === 1 && x === 0 && y >= 64) return "air";
+      if (
+        mode !== "no return" &&
+        z === 2 &&
+        x <= 0 &&
+        x >= -3 &&
+        (y >= 64 || mode === "gap")
+      )
+        return "air";
+      return "stone";
+    }) as typeof context.map.cell;
+    const result = next();
+    if (mode === "step" || mode === "home") {
+      expect(result?.sprint).toBe(true);
+      expect(result?.op).toMatchObject({
+        kind: "move_to",
+        position: { x: -2.5, y: 64, z: 2.5 },
+      });
+      expect(next()?.op).toBeUndefined();
+    } else expect(result?.op).toBeUndefined();
+  },
+);
+
 it("clears a blind corner once using the last footing away from home", () => {
   const { next } = blindBend(() => true);
   const exit = next();
