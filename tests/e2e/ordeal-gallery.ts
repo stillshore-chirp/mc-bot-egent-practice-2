@@ -982,6 +982,36 @@ export async function galleryRetraceTrial(
   }
 }
 
+// A change in any neighbour of the destination invalidates a retry.
+// Both trials must seed failures against a fully loaded workshop.
+async function waitForRelay(
+  w: MineflayerClient["survey"],
+  work: Point,
+  start: Point,
+  face: Point,
+  scene: "waypoint" | "ledge",
+) {
+  const ready = () => {
+    const c = w.context();
+    return (
+      w.block(work) === "air" &&
+      w.block({ ...work, z: -19 }) === "chest" &&
+      w.block({ ...work, z: -17 }) === "crafting_table" &&
+      w.block({ ...work, x: -1 }) === "torch" &&
+      w.block({ ...work, y: 25 }) === "stone" &&
+      w.block({ ...work, y: 27 }) === "air" &&
+      w.block({ ...work, x: 1 }) === "air" &&
+      w.block(face) === "stone" &&
+      (scene === "ledge"
+        ? c.stock.cobblestone === 12 && c.stock.raw_iron === 19
+        : c.stock.torch === 8) &&
+      key(cell(c.position)) === key(start)
+    );
+  };
+  for (let i = 0; i < 50 && !ready(); i++) await delay(100);
+  if (!ready()) throw new SmokeError("WORLD_FIXTURE_FAILED");
+}
+
 // Two remembered runs on the same level. The eleven-step dry route
 // turns south before the only natural face comes into view.
 export async function galleryTransferTrial(
@@ -1074,28 +1104,8 @@ export async function galleryTransferTrial(
       "tp " + bot + (reentry ? " 0.5 26 -17.5 90 0" : " 11.5 16 -17.5 90 0"),
     ])
       await r.command(cmd);
-    if (via) {
-      // Seed the retry only after the destination and all six neighbours
-      // have reached the client. A change would invalidate the retry.
-      const ready = () => [
-        w.block(work) === "air",
-        w.block(chest) === "chest",
-        w.block({ ...work, z: -17 }) === "crafting_table",
-        w.block({ ...work, x: -1 }) === "torch",
-        w.block({ ...work, y: 25 }) === "stone",
-        w.block({ ...work, y: 27 }) === "air",
-        w.block({ ...work, x: 1 }) === "air",
-        w.block(face) === "stone",
-        w.context().stock.torch === 8,
-        key(cell(w.context().position)) === key(start),
-      ];
-      for (let i = 0; i < 50 && !ready().every(Boolean); i++) await delay(100);
-      const missing = ready().findIndex((value) => !value);
-      if (missing >= 0) {
-        checkpoint("relay-waypoint-setup-" + String(missing));
-        throw new SmokeError("WORLD_FIXTURE_FAILED");
-      }
-    } else await delay(900);
+    if (via) await waitForRelay(w, work, start, face, "waypoint");
+    else await delay(900);
     const c = w.context();
     const { dimension } = c;
     const now = Date.now();
@@ -1360,16 +1370,18 @@ export async function lowFaceTrial(
   body: PlayerBody,
   r: LocalRcon,
   bot: string,
-  reserveScan = false,
+  mode: boolean | "ledge" = false,
 ) {
+  const reserveScan = mode === true;
+  const ledge = mode === "ledge";
   const store = CompanionStore.open(":memory:");
   const home = { x: 0, y: 80, z: -18 };
   const work = { ...home, y: 26 };
   const box = { x: -2, y: 70, z: 3 };
   const landing = { x: 11, y: 16, z: -18 };
-  const stance = { x: 13, y: 15, z: -18 };
+  const stance = { x: 13, y: ledge ? 14 : 15, z: -18 };
   const foot = { ...stance, x: 14 };
-  const head = { ...foot, y: 16 };
+  const head = { ...foot, y: foot.y + 1 };
   const at = async () => cell(await readServerPosition(r, bot));
   const w = client.survey;
   try {
@@ -1384,6 +1396,14 @@ export async function lowFaceTrial(
       "fill 12 14 -18 15 14 -18 stone",
       "fill 14 15 -18 15 16 -18 stone",
       "setblock 14 17 -18 air",
+      ...(ledge
+        ? [
+            "fill 12 14 -18 13 14 -18 air",
+            "fill 12 13 -18 15 13 -18 stone",
+            "fill 14 14 -18 15 15 -18 stone",
+            "setblock 14 16 -18 air",
+          ]
+        : []),
       "setblock 11 16 -18 torch",
       "fill -1 25 -19 1 25 -17 stone",
       "fill -1 26 -19 1 28 -17 air",
@@ -1405,11 +1425,13 @@ export async function lowFaceTrial(
         "bread 12",
         "torch 64",
         "raw_iron 19",
+        ...(ledge ? ["cobblestone 12"] : []),
       ].map((item) => `give ${bot} ${item}`),
       `tp ${bot} 11.5 16 -17.5 -90 15`,
     ])
       await r.command(cmd);
-    await delay(800);
+    if (ledge) await waitForRelay(w, work, landing, head, "ledge");
+    else await delay(800);
     if (
       (reserveScan &&
         (w.block(box) !== "chest" ||
@@ -1428,9 +1450,18 @@ export async function lowFaceTrial(
     experience.galleries = [
       { y: 16, line: -18, alongX: true, low: 7, high: 11 },
     ];
+    const misses = roomSchema.parse({});
+    if (ledge) {
+      const direct = move(work, "", 0.45).op;
+      if (!direct || !w.visibleFloor(stance, true))
+        throw new SmokeError("WORLD_FIXTURE_FAILED");
+      for (const t of [Date.now() - 3000, Date.now() - 2000])
+        recordWork(misses, w, w.context(), direct, false, t);
+    }
     store.writeRoom(
       roomSchema.parse({
         landmarks: { home },
+        workMisses: misses.workMisses,
         experience,
         prospect: [landing],
         relay: {
@@ -1449,6 +1480,7 @@ export async function lowFaceTrial(
     const room = makeRoom(client, store);
     const stages = [stance, head, foot, foot];
     const pickups = new Set<number>();
+    let landedShort = false;
     for (let i = 0; i < stages.length;) {
       const target = stages[i];
       if (!target) return false;
@@ -1456,6 +1488,9 @@ export async function lowFaceTrial(
       const step = room.provision(view, () => false);
       const op = step?.op;
       checkpoint(`low-face-${i}-${op?.kind ?? "idle"}`);
+      if (ledge && op?.kind === "move_to") {
+        checkpoint("ledge-goal-" + key(cell(op.position)).replaceAll(",", "_"));
+      }
       if (reserveScan && i === 1) {
         // Inspect the candidates from this exact decision before dispatching
         // the first cut. No additional refresh, opening or route is injected.
@@ -1542,12 +1577,25 @@ export async function lowFaceTrial(
         for (let n = 0; !room.provisionDue && n < 10; n++) await delay(100);
         continue;
       }
-      if (key(await at()) !== key(i === 3 ? foot : stance)) return false;
-      if (i === 0) checkpoint("low-face-arrived-15");
+      const actual = await at();
+      if (ledge) checkpoint("ledge-at-" + key(actual).replaceAll(",", "_"));
+      if (
+        ledge &&
+        i === 0 &&
+        !landedShort &&
+        key(actual) === key({ ...stance, x: stance.x - 1 })
+      ) {
+        // A fall can settle one cell short after client confirmation.
+        // Require a new autonomous decision and actual server arrival.
+        landedShort = true;
+        continue;
+      }
+      if (key(actual) !== key(i === 3 ? foot : stance)) return false;
+      if (i === 0) checkpoint("low-face-arrived-" + String(stance.y));
       i++;
     }
     await r.command(
-      `execute store success score #low fixture run execute if block 14 15 -18 air if block 14 16 -18 air if block 14 14 -18 stone if block 13 14 -18 stone if block 15 16 -18 stone if items entity ${bot} weapon.mainhand iron_pickaxe[damage=2]`,
+      `execute store success score #low fixture run execute if block 14 ${foot.y} -18 air if block 14 ${head.y} -18 air if block 14 ${foot.y - 1} -18 stone if block 13 ${foot.y - 1} -18 stone if block 15 ${head.y} -18 stone if items entity ${bot} weapon.mainhand iron_pickaxe[damage=2]`,
     );
     const state = roomSchema.parse(store.readRoom());
     return (

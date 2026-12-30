@@ -23,6 +23,7 @@ import {
   type SupplyContext,
 } from "./provision-context.js";
 import { tool } from "./provision-needs.js";
+import { matchingWorkMiss } from "./provision-policy.js";
 import { surfaceBase } from "./relay.js";
 
 export function probePlanner(
@@ -280,6 +281,10 @@ export function exploreRock(
         };
         if (eligible(rejoin)) return iron(rejoin, "掘進位置を復元");
       }
+      const direct = front && move(front.work, "", 0.45).op;
+      // A confirmed intermediate move permits one more direct attempt.
+      // Check for local work first, while the failed destination is known.
+      const miss = direct && matchingWorkMiss(s, w, c, direct);
       const p = nearbyWorkface(
         w,
         c,
@@ -287,6 +292,12 @@ export function exploreRock(
         (q) => restricted(q) || protectedWall(s, c.dimension, q),
         now,
         distantBase,
+        !!miss &&
+          now - miss.at < 1800000 &&
+          !threatened &&
+          !weakened &&
+          !v.self.inWater &&
+          canBridge(s, free),
       );
       if (p) {
         const reposition: Walk = {

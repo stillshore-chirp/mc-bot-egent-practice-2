@@ -110,6 +110,14 @@ export function failedAscent(
     }
   });
 }
+export function matchingWorkMiss(s: Work, w: World, c: Context, op: Operation) {
+  if (!s.workMisses?.length) return;
+  const mark = observation(w, c, op, s.workMisses);
+  if (!mark) return;
+  return s.workMisses.find(
+    (m) => m.target === mark.target && m.context === mark.context,
+  );
+}
 export function workRetry(
   s: Work,
   w: World,
@@ -117,12 +125,7 @@ export function workRetry(
   op: Operation,
   now: number,
 ) {
-  if (!s.workMisses?.length) return;
-  const mark = observation(w, c, op, s.workMisses);
-  if (!mark) return;
-  const miss = s.workMisses.find(
-    (m) => m.target === mark.target && m.context === mark.context,
-  );
+  const miss = matchingWorkMiss(s, w, c, op);
   if (!miss || miss.count < 2) return;
   const until = miss.at + Math.min(1800000, 300000 * 2 ** (miss.count - 2));
   if (until > now) return until;
@@ -130,11 +133,8 @@ export function workRetry(
 // A new approach permits one fresh attempt. Keep one miss so a
 // failed attempt from the new position immediately restores the delay.
 export function reopenApproach(s: Work, w: World, c: Context, op: Operation) {
-  if (op.kind !== "move_to" || !s.workMisses?.length) return false;
-  const mark = observation(w, c, op, s.workMisses);
-  const miss = s.workMisses.find(
-    (m) => m.target === mark?.target && m.context === mark.context,
-  );
+  if (op.kind !== "move_to") return false;
+  const miss = matchingWorkMiss(s, w, c, op);
   if (!miss || miss.count < 2) return false;
   miss.count = 1;
   return true;

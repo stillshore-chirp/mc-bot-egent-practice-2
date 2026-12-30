@@ -50,6 +50,7 @@ export const cases = [
   "gallery-empty-relay",
   "gallery-retrace",
   "gallery-dead-end",
+  "relay-ledge",
   "low-face",
   "reserve-scan",
   "continue-stairs",
