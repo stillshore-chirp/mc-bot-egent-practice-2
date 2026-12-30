@@ -695,6 +695,10 @@ export async function verifyOrdeal(
         recoveryCropTrial(client, body, r, bot, owner, create, "harvest"),
       "distant-crop": () =>
         recoveryCropTrial(client, body, r, bot, owner, create, true),
+      "garden-remote": () =>
+        withFixedGround(r, () =>
+          gardenRecoveryTrial(client, body, r, bot, owner, create, false, true),
+        ),
       "garden-sparse": () =>
         withFixedGround(r, () =>
           gardenRecoveryTrial(client, body, r, bot, owner, create, false),

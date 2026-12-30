@@ -503,6 +503,7 @@ export class Provisioner {
     stage: "preview" | "selection" = "selection",
     indoors?: (point: Point) => boolean,
     checkEmergencyMeal = false,
+    healingAfterMeal = false,
   ): Action | undefined {
     if (!this.due(w)) return;
     this.resting = false;
@@ -627,6 +628,7 @@ export class Provisioner {
         remainingIron,
         indoors,
         checkEmergencyMeal,
+        healingAfterMeal,
       );
     // Count checks, not enemies. A different candidate may be rejected
     // after a covered approach was accepted. Match the exact survey point.
@@ -843,6 +845,7 @@ export class Provisioner {
     tripIron: number,
     indoors?: (point: Point) => boolean,
     checkEmergencyMeal = false,
+    healingAfterMeal = false,
   ): Action | undefined {
     const recheckMs = 5000;
     const pause = (reason: string, delay = recheckMs) => {
@@ -1861,6 +1864,20 @@ export class Provisioner {
       breakingOff
     ) {
       const back = chooseRetreat();
+      // The pantry can be far from the mine. A health recovery trip
+      // can spend the meal before the first regeneration ticks.
+      if (
+        back &&
+        "bed" in back &&
+        healingAfterMeal &&
+        weakened &&
+        c.food >= 18 &&
+        !threatened &&
+        !breakingOff
+      ) {
+        checks.add("食料", "食後の自然回復を確認してから拠点へ移動");
+        return;
+      }
       if (back) return back;
     }
     const fallenLogs =

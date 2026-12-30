@@ -36,19 +36,21 @@ export async function gardenRecoveryTrial(
   owner: string,
   create: Create,
   stocked: boolean,
+  remote = false,
 ) {
   const store = CompanionStore.open(":memory:", { ownerUsername: owner });
   const w = client.survey;
   const anchor = { x: -5, y: 207, z: -16 };
-  const work = { x: 10, y: 208, z: -16 };
+  const pantry = { x: 10, y: 208, z: -16 };
+  const work = remote ? { ...pantry, x: -8 } : pantry;
   const dimension = w.context().dimension;
   store.writeRoom(
     roomSchema.parse({
-      landmarks: { home: { ...work, y: 225 } },
+      landmarks: { home: { ...pantry, y: 225 } },
       relay: {
         dimension,
         work,
-        entry: { ...work, x: 9 },
+        entry: { ...work, x: work.x - 1 },
         chest: { ...work, z: -15 },
         crafting_table: { ...work, z: -17 },
         placed: ["chest", "crafting_table"],
@@ -71,6 +73,9 @@ export async function gardenRecoveryTrial(
       "fill -5 207 -16 -5 207 -13 farmland[moisture=7]",
       "setblock 10 208 -15 chest",
       "setblock 10 208 -17 crafting_table",
+      ...(remote
+        ? ["setblock -8 208 -15 chest", "setblock -8 208 -17 crafting_table"]
+        : []),
       "tp " + bot + " 10.5 208 -15.5 90 0",
       "clear " + bot,
       "give " + bot + " wheat_seeds 8",
@@ -112,6 +117,15 @@ export async function gardenRecoveryTrial(
       }).records;
       for (const a of ops.slice(last)) {
         if (!a.bodyEvidence.sameLife) return false;
+        if (remote && a.operation.kind === "move_to") {
+          checkpoint(
+            a.expectedOutcome?.includes("observed chest")
+              ? "garden-equipment"
+              : a.expectedOutcome?.includes("回復を優先")
+                ? "garden-return"
+                : "garden-other",
+          );
+        }
         const { before, after } = a.bodyEvidence;
         checkpoint(
           "garden-" +
@@ -139,9 +153,9 @@ export async function gardenRecoveryTrial(
         if (
           a.operation.kind === "move_to" &&
           Math.hypot(
-            a.operation.position.x - work.x - 0.5,
-            a.operation.position.y - work.y,
-            a.operation.position.z - work.z - 0.5,
+            a.operation.position.x - pantry.x - 0.5,
+            a.operation.position.y - pantry.y,
+            a.operation.position.z - pantry.z - 0.5,
           ) > 8 &&
           (before.health ?? 0) < 12
         )
