@@ -1347,11 +1347,29 @@ export class Provisioner {
       )
     ) {
       for (const [k, t] of this.beds) if (t <= now) this.beds.delete(k);
-      const plan = sleepPlan(s, w, c, undefined, (p) => {
-        const here = inBedRange(c.position, p);
-        if ((reroute && !here) || !localBed(p) || this.beds.has(key(p)))
+      // Only consider a return after sleepPlan has checked the time, dimension,
+      // both halves of the bed and occupancy. A local option always wins.
+      let homeBed: Point | undefined;
+      const plan = sleepPlan(s, w, c, undefined, (p, indoor, unsafeBed) => {
+        if (this.beds.has(key(p)) || (reroute && !inBedRange(c.position, p)))
           return false;
-        return true;
+        if (localBed(p)) return true;
+        if (
+          !front &&
+          !camp &&
+          !threatened &&
+          !weakened &&
+          distantBase &&
+          indoor &&
+          !unsafeBed &&
+          range(c.position, distantBase) > 24 &&
+          Math.abs(c.position.y - p.y) <= 5 &&
+          sameBedroom(distantBase, p) &&
+          !risk(p) &&
+          (!homeBed || range(p, c.position) < range(homeBed, c.position))
+        )
+          homeBed = p;
+        return false;
       });
       if (plan.op && (plan.op.kind === "sleep" || plan.op.kind === "move_to")) {
         const p = plan.op.position;
@@ -1361,6 +1379,26 @@ export class Provisioner {
           bed: { x: Math.floor(p.x), y: p.y, z: Math.floor(p.z) },
         };
         if (eligible(rest)) return choose(rest);
+      } else if (homeBed && distantBase) {
+        const via = shelterLeg(
+          w,
+          c.position,
+          homeBed,
+          (q) => restricted(q) || risk(q),
+        );
+        if (
+          via &&
+          range(via, c.position) <= 24 &&
+          range(via, distantBase) < range(c.position, distantBase) &&
+          w.safeApproach?.(via) !== false
+        ) {
+          const leg = {
+            ...move(via, "地上の寝床へ帰る途中の足場", 1.5),
+            bed: homeBed,
+            voluntaryRest: true as const,
+          };
+          if (eligible(leg)) return choose(leg);
+        }
       }
     }
     const packedForFood =
