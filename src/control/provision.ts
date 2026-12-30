@@ -2964,7 +2964,7 @@ export class Provisioner {
     // Continue an active face even when a stack fills. A quantity makes
     // processing possible, never mandatory.
     const anchor = front ?? mineAnchor(s, c);
-    const onLevel =
+    const atMiningDepth =
       anchor &&
       distantBase &&
       exp?.depart &&
@@ -2972,12 +2972,12 @@ export class Provisioner {
       c.position.y <= anchor.work.y - 8 &&
       onIronLevel(distantBase, c.position.y) &&
       !v.self.inWater &&
-      // A departure reserve is still usable at an existing face.
-      (free.torch ?? 0) > 0 &&
       c.food >= 12 &&
       !s.smelting &&
       !s.replant &&
       canCarryIron;
+    // A departure reserve is still usable at an existing face.
+    const onLevel = atMiningDepth && (free.torch ?? 0) > 0;
     // Eating the last ration should not turn an active face into a
     // supply trip. Use the same hunger threshold as surface exploration.
     const fedForWork = c.food >= 14 && c.health >= 14;
@@ -4041,6 +4041,37 @@ export class Provisioner {
         const stand = surveyStand(context, arrival);
         if (stand) return iron(stand, "接近後の鉄鉱石を再確認");
       }
+      // A low torch reserve normally calls for a stop at the relay. If
+      // we just came down from there without enough light, returning to
+      // the same empty workshop cannot help. Allow one local transfer,
+      // not a general exemption from the checks for setting out.
+      const previous = s.prospect.at(-2);
+      const latest = exp?.sites[0];
+      const freshLanding =
+        atMiningDepth &&
+        front &&
+        previous &&
+        key(previous) === key(front.work) &&
+        latest?.key === address("gallery", cell(c.position)) &&
+        (latest.result === "初回到達" ||
+          latest.result === "再訪・目標差分なし") &&
+        latest.at >= (exp.depart ?? now) &&
+        latest.at <= now &&
+        now - latest.at < 120000 &&
+        (free.torch ?? 0) <= 4 &&
+        !carried &&
+        front.cache &&
+        ![front.cache.stock, available].some((items) =>
+          ["torch", "coal", "charcoal"].some((name) => (items[name] ?? 0) > 0),
+        );
+      const transfer =
+        !!front &&
+        !afterFaceSearch &&
+        fedForWork &&
+        kit.meals >= 2 &&
+        !threatened &&
+        !breakingOff &&
+        !tight;
       const exploreRockAction = exploreRock(context, {
         ore,
         canProbe,
@@ -4050,18 +4081,10 @@ export class Provisioner {
         resumeFromCamp,
         exp,
         iron,
-        onLevel,
+        onLevel: !!onLevel || (transfer && !!freshLanding),
         remainingIron,
         // A remembered junction alone cannot defer a due stock check.
-        canTransfer:
-          !!front &&
-          !afterFaceSearch &&
-          gathering &&
-          fedForWork &&
-          kit.meals >= 2 &&
-          !threatened &&
-          !breakingOff &&
-          !tight,
+        canTransfer: transfer && (gathering || !!freshLanding),
         weakened,
         fitsOre,
         free,

@@ -940,15 +940,22 @@ export async function galleryTransferTrial(
   body: PlayerBody,
   r: LocalRcon,
   bot: string,
-  reentry = false,
+  mode: boolean | "empty" = false,
 ) {
-  const trial = reentry ? "gallery-reentry" : "gallery-transfer";
+  const reentry = !!mode;
+  const empty = mode === "empty";
+  const trial = empty
+    ? "gallery-empty-relay"
+    : reentry
+      ? "gallery-reentry"
+      : "gallery-transfer";
   const visited = { x: 1, y: 16, z: -18 };
   const neighbor = { ...visited, x: 2 };
   const store = CompanionStore.open(":memory:");
   const w = client.survey;
   const home = { x: 0, y: 80, z: -18 };
   const work = { ...home, y: 26 };
+  const chest = { ...work, z: -19 };
   const start = { x: 11, y: 16, z: -18 };
   const end = { x: 6, y: 16, z: -12 };
   const face = { ...end, x: 7, y: 17 };
@@ -1005,9 +1012,10 @@ export async function galleryTransferTrial(
         : []),
       "clear " + bot,
       "item replace entity " + bot + " weapon.mainhand with stone_pickaxe",
-      ...["stone_pickaxe", "torch 8", "cooked_beef 11"].map(
-        (item) => "give " + bot + " " + item,
-      ),
+      ...(empty
+        ? ["raw_iron 18", "stick 3", "cooked_beef 12"]
+        : ["stone_pickaxe", "torch 8", "cooked_beef 11"]
+      ).map((item) => "give " + bot + " " + item),
       "tp " + bot + (reentry ? " 0.5 26 -17.5 90 0" : " 11.5 16 -17.5 90 0"),
     ])
       await r.command(cmd);
@@ -1034,6 +1042,8 @@ export async function galleryTransferTrial(
         },
         { y: 16, line: end.z, alongX: true, low: -10, high: end.x },
       ];
+    }
+    if (mode === true) {
       // Seed only the previous dry landing. The next descent runs live.
       record(
         experience,
@@ -1057,9 +1067,10 @@ export async function galleryTransferTrial(
       key(await at()) !== key(reentry ? work : start) ||
       c.food !== 20 ||
       c.health !== 20 ||
-      c.stock.stone_pickaxe !== 2 ||
-      c.stock.cooked_beef !== 11 ||
-      c.stock.torch !== 8 ||
+      c.stock.stone_pickaxe !== (empty ? 1 : 2) ||
+      c.stock.cooked_beef !== (empty ? 12 : 11) ||
+      (c.stock.torch ?? 0) !== (empty ? 0 : 8) ||
+      (empty && (c.stock.raw_iron !== 18 || c.stock.stick !== 3)) ||
       w.block(face) !== "stone" ||
       visible() ||
       nearbyWorkface(w, c, experience, () => false, now, home)
@@ -1069,30 +1080,57 @@ export async function galleryTransferTrial(
       roomSchema.parse({
         landmarks: { home },
         experience,
-        prospect: reentry ? [visited, work] : [start],
+        prospect: empty ? [work] : reentry ? [visited, work] : [start],
         relay: {
           dimension,
           work,
           entry: { ...work, x: -1 },
-          chest: { ...work, z: -19 },
+          chest,
           crafting_table: { ...work, z: -17 },
           furnace: { ...work, x: 1, z: -19 },
           placed: ["chest", "crafting_table"],
           visits: 1,
           cache: { at: now, stock: {} },
-          stay: { depart: now - 120000, probes: 0 },
+          ...(empty
+            ? { lastVisit: experience.depart, detour: experience.depart }
+            : {}),
+          stay: { depart: empty ? experience.depart : now - 120000, probes: 0 },
         },
       }),
     );
     const room = makeRoom(client, store);
+    if (empty) {
+      // Inspect once before departure. A stale memory cannot prove that the
+      // relay has no torches, fuel or timber for the return trip.
+      const look = await body.execute({
+        kind: "look",
+        target: { x: 0.5, y: 26.5, z: -18.5 },
+      });
+      if (look.status !== "successful") return false;
+      const open = await body.execute({
+        kind: "open_window",
+        target: { kind: "block", position: chest },
+      });
+      const view = await body.observe();
+      if (
+        open.status !== "successful" ||
+        view.window?.inventoryStart !== 27 ||
+        view.window.slots.slice(0, 27).some(Boolean)
+      )
+        throw new SmokeError("WORLD_FIXTURE_FAILED");
+      room.noteInspection(chest, view);
+      const close = await body.execute({ kind: "window_close" });
+      if (close.status !== "successful") return false;
+    }
     checkpoint(`${trial}-hidden`);
-    for (const stage of ["walk", "cut"]) {
+    const stages = empty ? ["depart", "walk", "cut"] : ["walk", "cut"];
+    for (const stage of stages) {
       const step = room.provision(await body.observe(), () => false);
       const op = step?.op;
       checkpoint(`${trial}-${stage}-${op?.kind ?? "idle"}`);
       if (!step || !op) return false;
       if (
-        reentry &&
+        mode === true &&
         op.kind === "move_to" &&
         key(cell(op.position)) === key(neighbor)
       ) {
@@ -1103,10 +1141,11 @@ export async function galleryTransferTrial(
         checkpoint(`${trial}-return-to-relay`);
         return false;
       }
+      const goal = stage === "depart" ? visited : end;
       if (
-        stage === "walk"
-          ? op.kind !== "move_to" || key(cell(op.position)) !== key(end)
-          : op.kind !== "dig" || key(op.position) !== key(face)
+        stage === "cut"
+          ? op.kind !== "dig" || key(op.position) !== key(face)
+          : op.kind !== "move_to" || key(cell(op.position)) !== key(goal)
       )
         return false;
       const progress = { done: false };
@@ -1150,7 +1189,24 @@ export async function galleryTransferTrial(
         () => true,
       );
       await delay(350);
-      if (!progress.done || key(await at()) !== key(end)) return false;
+      if (!progress.done || key(await at()) !== key(goal)) return false;
+      if (stage === "depart") {
+        const e = roomSchema.parse(store.readRoom()).experience;
+        const here = w.context();
+        if (
+          !e?.sites.some(
+            (s) => s.key === address("gallery", visited) && s.dry === 1,
+          ) ||
+          e.probes !== 0 ||
+          visible() ||
+          nearbyWorkface(w, here, e, () => false, Date.now(), home) ||
+          here.stock.torch ||
+          here.stock.raw_iron !== 18 ||
+          here.stock.stick !== 3
+        )
+          return false;
+        checkpoint("gallery-empty-relay-dry-landing");
+      }
       if (stage === "walk") {
         if (!visible() || w.block(face) !== "stone") return false;
         checkpoint(`${trial}-arrived`);
@@ -1161,7 +1217,12 @@ export async function galleryTransferTrial(
     );
     if (
       (await readScore(r, "#transfer", "fixture")) !== 1 ||
-      roomSchema.parse(store.readRoom()).experience?.probes !== 1
+      roomSchema.parse(store.readRoom()).experience?.probes !== 1 ||
+      (empty &&
+        ((await readInventoryCount(r, bot, "raw_iron", "#raw", "fixture")) !==
+          18 ||
+          (await readInventoryCount(r, bot, "torch", "#light", "fixture")) !==
+            0))
     )
       throw new SmokeError("SERVER_READBACK_MISMATCH");
     checkpoint(`${trial}-mined`);
