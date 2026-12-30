@@ -38,6 +38,7 @@ export interface Walk extends Step {
   survey: Point;
   returning: boolean;
   via?: true;
+  relayWaypointFor?: Point;
   retrace?: true;
   surveyRetreat?: boolean;
   gallery?: true;

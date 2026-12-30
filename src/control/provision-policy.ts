@@ -127,6 +127,18 @@ export function workRetry(
   const until = miss.at + Math.min(1800000, 300000 * 2 ** (miss.count - 2));
   if (until > now) return until;
 }
+// A new approach permits one fresh attempt. Keep one miss so a
+// failed attempt from the new position immediately restores the delay.
+export function reopenApproach(s: Work, w: World, c: Context, op: Operation) {
+  if (op.kind !== "move_to" || !s.workMisses?.length) return false;
+  const mark = observation(w, c, op, s.workMisses);
+  const miss = s.workMisses.find(
+    (m) => m.target === mark?.target && m.context === mark.context,
+  );
+  if (!miss || miss.count < 2) return false;
+  miss.count = 1;
+  return true;
+}
 export function recordWork(
   s: Work,
   w: World,

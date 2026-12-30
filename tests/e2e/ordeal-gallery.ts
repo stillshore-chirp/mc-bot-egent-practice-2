@@ -1074,7 +1074,28 @@ export async function galleryTransferTrial(
       "tp " + bot + (reentry ? " 0.5 26 -17.5 90 0" : " 11.5 16 -17.5 90 0"),
     ])
       await r.command(cmd);
-    await delay(900);
+    if (via) {
+      // Seed the retry only after the destination and all six neighbours
+      // have reached the client. A change would invalidate the retry.
+      const ready = () => [
+        w.block(work) === "air",
+        w.block(chest) === "chest",
+        w.block({ ...work, z: -17 }) === "crafting_table",
+        w.block({ ...work, x: -1 }) === "torch",
+        w.block({ ...work, y: 25 }) === "stone",
+        w.block({ ...work, y: 27 }) === "air",
+        w.block({ ...work, x: 1 }) === "air",
+        w.block(face) === "stone",
+        w.context().stock.torch === 8,
+        key(cell(w.context().position)) === key(start),
+      ];
+      for (let i = 0; i < 50 && !ready().every(Boolean); i++) await delay(100);
+      const missing = ready().findIndex((value) => !value);
+      if (missing >= 0) {
+        checkpoint("relay-waypoint-setup-" + String(missing));
+        throw new SmokeError("WORLD_FIXTURE_FAILED");
+      }
+    } else await delay(900);
     const c = w.context();
     const { dimension } = c;
     const now = Date.now();
@@ -1111,18 +1132,6 @@ export async function galleryTransferTrial(
     const misses = roomSchema.parse({});
     if (via) {
       experience.galleries = [];
-      // Record misses against the fully loaded destination. Changes to any
-      // adjacent block legitimately make a blocked target eligible again.
-      if (
-        w.block(work) !== "air" ||
-        w.block(chest) !== "chest" ||
-        w.block({ ...work, z: -17 }) !== "crafting_table" ||
-        w.block({ ...work, x: -1 }) !== "torch" ||
-        w.block({ ...work, y: 25 }) !== "stone" ||
-        w.block({ ...work, y: 27 }) !== "air" ||
-        w.block({ ...work, x: 1 }) !== "air"
-      )
-        throw new SmokeError("WORLD_FIXTURE_FAILED");
       const direct = move(work, "", 0.45).op;
       if (!direct) throw new SmokeError("WORLD_FIXTURE_FAILED");
       for (const t of [now - 3000, now - 2000])

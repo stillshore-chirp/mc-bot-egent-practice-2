@@ -132,6 +132,7 @@ import {
   candidatePolicy,
   range,
   recordWork,
+  reopenApproach,
   workRetry,
 } from "./provision-policy.js";
 import { quarryStands } from "./quarry.js";
@@ -5288,6 +5289,20 @@ export class Provisioner {
           Math.floor(after.position.y) - Math.floor(op.position.y),
           Math.floor(after.position.z) - Math.floor(op.position.z),
         ) <= op.range;
+      if (
+        ok &&
+        a.survey &&
+        a.via &&
+        a.relayWaypointFor &&
+        s.relay?.dimension === after.dimension &&
+        key(s.relay.work) === key(a.relayWaypointFor) &&
+        range(after.position, s.relay.work) <
+          range(before.position, s.relay.work) - 2
+      ) {
+        const direct = move(s.relay.work, "", 0.45).op;
+        if (direct && reopenApproach(s, w, after, direct))
+          this.failures.delete(JSON.stringify(direct));
+      }
       // The ordinary movement radius can end outside a wall. Recheck the
       // now-loaded workshop before granting a successful home arrival.
       if ("survey" in a && a.returning && (!a.via || a.workshopDoor)) {

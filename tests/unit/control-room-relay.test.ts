@@ -963,6 +963,7 @@ it.each([
   "dig",
   "via failed",
   "via short",
+  "via missed",
   "via gap",
   "via locked",
   "via direct",
@@ -982,7 +983,7 @@ it.each([
   "old departure",
 ] as const)(
   "gallery transfer bypasses the relay only when prepared to mine (%s)",
-  (mode) => {
+  async (mode) => {
     const { store, world, blocks, state, agent } = setup();
     const home = { x: 0, y: 80, z: 0 };
     const work = { ...home, y: 26 };
@@ -1149,13 +1150,14 @@ it.each([
         ].filter((item) => item.count > 0),
       },
     } as unknown as PlayerBodyObservation;
+    let position = start;
     const room = new ControlRoom(
       store,
       {
         ...world,
         context: () => ({
           ...world.context(),
-          position: start,
+          position,
           stock,
           food: mode === "hungry" || mode === "hungry after visit" ? 13 : 20,
         }),
@@ -1195,6 +1197,48 @@ it.each([
           survey: { x: mode === "via short" ? 5 : 0, y: 16, z: 0 },
           op: { kind: "move_to", range: 0.45 },
         });
+      if (mode === "via short" || mode === "via missed") {
+        if (!next?.survey) throw Error();
+        const goal = next.survey;
+        await room.supply(
+          next,
+          async () => {
+            // A transport acknowledgement alone must not unlock a retry.
+            if (mode === "via short") position = goal;
+            return held;
+          },
+          () => true,
+        );
+        const saved = roomSchema.parse(store.readRoom());
+        expect(saved.relay?.visits).toBe(1);
+        expect(
+          saved.workMisses?.find((m) => m.target === s.workMisses?.[0]?.target)
+            ?.count,
+        ).toBe(mode === "via short" ? 1 : 2);
+        if (mode === "via short") {
+          const there = {
+            ...held,
+            self: {
+              ...held.self,
+              position: { ...held.self.position, ...position },
+            },
+          };
+          const again = room.provision(there, () => false);
+          expect(again?.survey).toEqual(work);
+          if (!again) throw Error();
+          await room.supply(
+            again,
+            async () => null,
+            () => true,
+          );
+          expect(
+            roomSchema
+              .parse(store.readRoom())
+              .workMisses?.find((m) => m.target === s.workMisses?.[0]?.target)
+              ?.count,
+          ).toBe(2);
+        }
+      }
       return;
     }
     const direct = {

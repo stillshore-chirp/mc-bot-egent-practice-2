@@ -512,7 +512,7 @@ export function prospectSearch(
         checks,
         "relay",
       );
-      return via?.via ? via : undefined;
+      return via?.via ? { ...via, relayWaypointFor: front.work } : undefined;
     }
     if (
       !shelter ||
