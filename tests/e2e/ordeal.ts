@@ -566,6 +566,8 @@ export async function verifyOrdeal(
         resumeOutsideTrial(client, body, r, bot, "interrupted"),
       "reserve-exit": () => resumeOutsideTrial(client, body, r, bot, "reserve"),
       "fuel-exit": () => resumeOutsideTrial(client, body, r, bot, "fuel"),
+      "night-relay-return": () =>
+        nightReturnTrial(client, body, r, bot, owner, create, true),
       "night-return": () =>
         nightReturnTrial(client, body, r, bot, owner, create),
       "night-timber": () =>

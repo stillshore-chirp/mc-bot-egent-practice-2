@@ -1356,7 +1356,10 @@ export class Provisioner {
           return false;
         if (localBed(p)) return true;
         if (
-          !front &&
+          // A lower workshop still belongs to us while we are outside.
+          // Require both ends of a staged trip to be above that floor.
+          (!front ||
+            (c.position.y > front.work.y + 5 && p.y > front.work.y + 5)) &&
           !camp &&
           !threatened &&
           !weakened &&
