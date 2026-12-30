@@ -363,12 +363,14 @@ export async function localTimberTrial(
     | "standard"
     | "relay"
     | "circuit"
+    | "ring"
     | "yard",
 ) {
   const pending = mode === "pending",
     early = mode === "early",
     miss = mode === "miss",
-    circuit = mode === "circuit",
+    ring = mode === "ring",
+    circuit = mode === "circuit" || ring,
     relay = mode === "relay" || circuit,
     yard = mode === "yard",
     splitFloor = mode === "split";
@@ -484,8 +486,8 @@ export async function localTimberTrial(
         throw new SmokeError("WORLD_FIXTURE_FAILED");
       const reading = observe(c, await body.observe());
       const outbound = address("timber", route.op.position);
-      // The second shuttle goes through another pair of stops before
-      // the route finder proposes the original outbound leg again.
+      // Compare two different shuttles (ABAB CDCD) with one longer
+      // circuit (ABCD ABCD) before the next live route selection.
       const stops = [
         outbound,
         "timber/-27/208/-17",
@@ -498,11 +500,13 @@ export async function localTimberTrial(
         record(
           experience,
           randomUUID(),
-          circuit
-            ? (stops[(i < 4 ? 0 : 2) + (i % 2)] ?? "")
-            : reached
-              ? outbound
-              : "timber-relay/-26/154/-20",
+          ring
+            ? (stops[i % stops.length] ?? "")
+            : circuit
+              ? (stops[(i < 4 ? 0 : 2) + (i % 2)] ?? "")
+              : reached
+                ? outbound
+                : "timber-relay/-26/154/-20",
           "move_to",
           reading,
           reached ? reading : undefined,

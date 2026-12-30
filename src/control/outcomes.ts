@@ -8,6 +8,8 @@ import type { Context } from "./planning.js";
 import type { Point } from "../minecraft/survey.js";
 
 const siteLimit = 128;
+const supplyWindow = 4;
+const timberHistory = 16;
 const siteReviewMs = 900000;
 const site = z.object({
   key: z.string().max(160),
@@ -68,7 +70,12 @@ export const experience = z.object({
     .optional(),
   supply: z
     .object({
-      moves: z.array(z.string().max(160)).max(4),
+      // Keep the four most recent moves readable by earlier builds.
+      moves: z.array(z.string().max(160)).max(supplyWindow),
+      earlier: z
+        .array(z.string().max(160))
+        .max(timberHistory - supplyWindow)
+        .optional(),
       last: z.number(),
       hold: z.string().max(160),
       previous: z
@@ -377,6 +384,19 @@ export function recordPassiveIron(e: Experience, pickup: PassivePickup) {
 function recorded(e: Experience, id: string) {
   return e.lastId === id || e.recentIds?.includes(id);
 }
+// Two complete laps identify the next unproductive waypoint. Ordinary
+// two-stop shuttles may involve a failed climb or a different supply task.
+// Only extend the comparison to longer routes for uninterrupted timber runs.
+function repeatedTimberStop(moves: readonly string[]) {
+  for (let size = 2; size * 2 <= moves.length; size++) {
+    const lap = moves.slice(-size);
+    if (size > 2 && lap.some((stop) => !stop.startsWith("timber/"))) break;
+    if (new Set(lap).size < 2) continue;
+    if (lap.every((stop, i) => stop === moves[moves.length - 2 * size + i]))
+      return lap.find((stop) => stop.startsWith("timber/"));
+  }
+}
+
 export function record(
   e: Experience,
   id: string,
@@ -444,31 +464,38 @@ export function record(
     const relayPair =
       (last.startsWith("timber-relay/") && k.startsWith("timber/")) ||
       (last.startsWith("timber/") && k.startsWith("timber-relay/"));
-    if (start < state.last || start - state.last > (relayPair ? 90000 : 30000))
-      state.moves = [];
+    const reset =
+      start < state.last || start - state.last > (relayPair ? 90000 : 30000);
     state.last = now;
-    state.moves = [...state.moves, k].slice(-4);
-    const [one, two, three, four] = state.moves;
-    if (one && two && one === three && two === four && one !== two) {
-      const outbound = state.moves.find((t) => t.startsWith("timber/"));
-      if (outbound) {
-        // Two interleaved shuttles must not reactivate one another.
-        // Preserve the original expiry rather than extending every hold.
-        if (state.hold && state.hold !== outbound && state.until > now) {
-          state.previous = [
-            { key: state.hold, until: state.until },
-            ...(state.previous ?? []).filter(
-              (h) =>
-                h.until > now && h.key !== outbound && h.key !== state.hold,
-            ),
-          ].slice(0, 8);
-        }
-        state.hold = outbound;
-        state.until = now + 120000;
-        state.moves = [];
+    const moves = reset
+      ? [k]
+      : [...(state.earlier ?? []), ...state.moves, k].slice(-timberHistory);
+    const outbound = repeatedTimberStop(moves);
+    if (outbound) {
+      // Two interleaved shuttles must not reactivate one another.
+      // Preserve the original expiry rather than extending every hold.
+      if (state.hold && state.hold !== outbound && state.until > now) {
+        state.previous = [
+          { key: state.hold, until: state.until },
+          ...(state.previous ?? []).filter(
+            (h) => h.until > now && h.key !== outbound && h.key !== state.hold,
+          ),
+        ].slice(0, 8);
       }
+      state.hold = outbound;
+      state.until = now + 120000;
+      state.moves = [];
+      delete state.earlier;
+    } else {
+      state.moves = moves.slice(-supplyWindow);
+      if (moves.length > supplyWindow)
+        state.earlier = moves.slice(0, -supplyWindow);
+      else delete state.earlier;
     }
-  } else if (e.supply) e.supply.moves = [];
+  } else if (e.supply) {
+    e.supply.moves = [];
+    delete e.supply.earlier;
+  }
   const productive = result.startsWith("鉄");
   const moved = op === "move_to";
   if (productive) {
