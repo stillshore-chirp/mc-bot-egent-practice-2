@@ -1010,7 +1010,7 @@ it.each([
     const gap = cornered === "one step" ? 1.3 : cornered ? 2.8 : 5;
     const { store } = freshStore(),
       body = Object.assign(new FakeBody(store), {
-        trackContact: () => () => true,
+        trackContact: vi.fn(() => () => true),
         worksite: () => ({
           cell: (p: { x: number; y: number; z: number }) =>
             p.y < 64 ||
@@ -1126,6 +1126,10 @@ it.each([
       ).toBeLessThanOrEqual(3);
       return;
     }
+    // After actually breaking off work, follow the same contact across
+    // a bend over the full pursuit range, not just the interrupt range.
+    if (name === "creeper")
+      expect(body.trackContact).toHaveBeenCalledWith(88, 16);
     const retreats = store
       .readOutcomeHistory({
         from: new Date(Date.now() - 5000).toISOString(),

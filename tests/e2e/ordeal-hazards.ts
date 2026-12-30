@@ -471,11 +471,13 @@ export async function blastBendTrial(
   bot: string,
   owner: string,
   create: Create,
+  wide = false,
 ) {
   const store = CompanionStore.open(":memory:", { ownerUsername: owner });
   const runtime = create(body, owner, store, makeRoom(client, store));
   const enemy = "@e[tag=bend_pursuit,limit=1]";
-  const seam = { x: 7, y: 209, z: 5 };
+  const corner = wide ? 7 : 3;
+  const seam = { x: corner + 4, y: 209, z: 5 };
   try {
     for (const cmd of [
       "clear " + bot,
@@ -484,11 +486,11 @@ export async function blastBendTrial(
       "give " + bot + " torch 24",
       "fill -1 207 -2 16 211 8 stone",
       "fill 0 208 0 0 210 7 air",
-      "fill 1 208 0 3 210 0 air",
-      "fill 3 208 1 3 210 4 air",
-      "fill 4 208 4 8 210 4 air",
+      `fill 1 208 0 ${corner} 210 0 air`,
+      `fill ${corner} 208 1 ${corner} 210 4 air`,
+      `fill ${corner + 1} 208 4 ${corner + 5} 210 4 air`,
       "setblock 0 209 -1 iron_ore",
-      "setblock 7 209 5 iron_ore",
+      `setblock ${seam.x} 209 5 iron_ore`,
       "tp " + bot + " 0.5 208 0.5 0 0",
       'summon creeper 0.5 208 6.5 {NoAI:1b,PersistenceRequired:1b,Tags:["bend_pursuit"]}',
     ])
@@ -525,11 +527,20 @@ export async function blastBendTrial(
       const v = await body.observe();
       const p = v.self.position;
       if ((v.self.health ?? 0) <= 0) break;
-      if (!hidden && p.x >= 3 && p.z < 1 && !visibleThreats(v, owner).length) {
+      if (
+        !hidden &&
+        p.x >= corner &&
+        p.z < 1 &&
+        !visibleThreats(v, owner).length
+      ) {
         hidden = true;
-        checkpoint("bend-hidden");
+        const foe = await readServerPosition(r, enemy);
+        const gap = Math.hypot(p.x - foe.x, p.z - foe.z);
+        checkpoint("bend-hidden-" + gap.toFixed(1));
+        if (wide && (gap <= 8 || gap > 16))
+          throw new SmokeError("WORLD_FIXTURE_FAILED");
       }
-      if (hidden && p.z >= 4 && p.x > 5 && !advanced) {
+      if (hidden && p.z >= 4 && p.x > corner + 2 && !advanced) {
         advanced = true;
         checkpoint("bend-clear");
       }
@@ -569,7 +580,7 @@ export async function blastBendTrial(
     if (
       !hidden ||
       !advanced ||
-      moves[0]?.x !== 3.5 ||
+      moves[0]?.x !== corner + 0.5 ||
       (moves[1]?.z ?? 0) < 4 ||
       client.survey.block({ x: 0, y: 209, z: -1 }) !== "iron_ore" ||
       client.survey.block(seam) !== "air" ||

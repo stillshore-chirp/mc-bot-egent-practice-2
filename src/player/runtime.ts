@@ -41,7 +41,7 @@ import {
   burialExit,
   lavaExit,
   blockedInflow,
-  blastWatchRadius,
+  blastPursuitRadius,
   visibleThreats,
   mealContact,
   mealCover,
@@ -2338,7 +2338,7 @@ export class CompanionRuntime {
       ? this.#body.trackContact?.(pursuer.id, 7)
       : undefined;
     const blastContact =
-      creeper && this.#body.trackContact?.(creeper.id, blastWatchRadius);
+      creeper && this.#body.trackContact?.(creeper.id, blastPursuitRadius);
     const nearby = throwing && this.#body.trackContact?.(throwing.id, 16);
     this.#escapingSince = now;
     if (

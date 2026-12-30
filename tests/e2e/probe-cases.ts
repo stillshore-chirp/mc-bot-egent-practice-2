@@ -200,6 +200,7 @@ export const cases = [
   "blast-crossing",
   "blast-elbow",
   "blast-pocket",
+  "blast-far",
   "blast-bend",
   "armored-fixed",
   "armored-return",
