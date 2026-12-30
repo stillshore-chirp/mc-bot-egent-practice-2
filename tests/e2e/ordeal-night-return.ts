@@ -12,6 +12,127 @@ import {
   SmokeError,
 } from "./server-checks.js";
 
+// Reproduce partial progress towards a bed without reporting a successful
+// arrival. Only the first step and its missing acknowledgement are injected.
+export async function bedsideTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+  owner: string,
+  create: Create,
+) {
+  const store = CompanionStore.open(":memory:", { ownerUsername: owner });
+  const home = { x: -2, y: 70, z: 3 };
+  const head = { x: 1, y: 70, z: -3 };
+  store.writeRoom(roomSchema.parse({ landmarks: { home } }));
+  const room = makeRoom(client, store);
+  const runtime = create(body, owner, store, room);
+  try {
+    for (const cmd of [
+      "fill -1 70 -3 0 70 -2 air",
+      "fill 2 70 -3 2 70 -2 air",
+      "tp " + bot + " 0.5 70 0.5 180 0",
+      "clear " + bot,
+      ...["iron_pickaxe", "iron_sword", "stone_axe", "bread 4", "torch 8"].map(
+        (i) => "give " + bot + " " + i,
+      ),
+      "time set 12200",
+    ])
+      await r.command(cmd);
+    await delay(900);
+    const s = client.survey,
+      initial = s.context();
+    const beds = s.beds().filter((b) => b.indoor && !b.occupied && !b.unsafe);
+    if (beds.length !== 1 || beds[0]?.head.x !== 1 || initial.tick >= 12541)
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    room.provision(await body.observe(), () => false, "preview");
+    const partial = { advanced: false };
+    await room.supply(
+      {
+        phase: "就寝前の接近",
+        bed: head,
+        voluntaryRest: true,
+        op: {
+          kind: "move_to",
+          position: { x: 1.5, y: 70, z: -2.5 },
+          range: 1.5,
+        },
+      },
+      async (op) => {
+        if (op.kind !== "move_to") return null;
+        const walked = await body.execute(
+          { ...op, position: { x: 0.5, y: 70, z: -0.5 }, range: 0.55 },
+          new AbortController().signal,
+          false,
+        );
+        partial.advanced = walked.status === "successful" && !!walked.sameLife;
+        return null;
+      },
+      () => true,
+    );
+    const at = s.context();
+    const gap = Math.hypot(
+      at.position.x - 1.5,
+      at.position.z + 2.5,
+      at.position.y - 70,
+    );
+    checkpoint("bedside-gap-cm-" + String(Math.round(gap * 100)));
+    if (
+      !partial.advanced ||
+      gap <= 1.5 ||
+      gap > 2.4 ||
+      at.tick >= 12541 ||
+      roomSchema.parse(store.readRoom()).rested === at.day
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    const from = new Date().toISOString();
+    await runtime.start();
+    let slept = false;
+    for (let i = 0; i < 220; i++) {
+      await delay(250);
+      const now = s.context();
+      const history = store.readOutcomeHistory({
+        from,
+        to: new Date().toISOString(),
+        limit: 90,
+      }).records;
+      if (history.some((a) => !a.bodyEvidence.sameLife)) return false;
+      if (!slept) {
+        if (Math.hypot(now.position.x, now.position.z) > 6) {
+          checkpoint("bedside-departed");
+          return false;
+        }
+        const rest = history.find(
+          (a) =>
+            a.operation.kind === "sleep" &&
+            a.status === "successful" &&
+            a.bodyEvidence.after.sleeping,
+        );
+        if (!rest) continue;
+        await r.command(
+          "execute store success score #rest fixture run execute if block 1 70 -3 red_bed[occupied=true]",
+        );
+        if ((await readScore(r, "#rest", "fixture")) !== 1) return false;
+        slept = true;
+        checkpoint("bedside-slept");
+      }
+      if (
+        now.day > initial.day &&
+        now.tick < 12541 &&
+        !(await body.observe()).self.sleeping
+      ) {
+        checkpoint("bedside-awake");
+        return true;
+      }
+    }
+    return false;
+  } finally {
+    await runtime.shutdown();
+    store.close();
+  }
+}
+
 // Start on the exposed seam at nightfall. The homestead, ore and pillagers
 // under cover come from prepareOrdeal. All actions after setup are autonomous.
 export async function nightReturnTrial(

@@ -5,6 +5,8 @@ import { routineWalk } from "./provision-contact.js";
 import type { Action } from "./provision-action.js";
 import {
   allowed,
+  bedDistance,
+  bedReach,
   inBedRange,
   move,
   nightStart,
@@ -73,6 +75,9 @@ export class EveningDeparture {
     const outbound = distance(a.op.position);
     if (outbound <= 8 || 12000 + 2000 * outbound < left) return a;
     const zones = s.zones.filter((z) => z.dimension === c.dimension);
+    // Compare to the same block centre used for movement and interaction.
+    // Measuring to a corner drops a nearby bed after a short storage errand.
+    const toHead = (p: Point) => bedDistance(from, p);
     const beds = w
       .beds?.()
       .filter(
@@ -83,10 +88,10 @@ export class EveningDeparture {
           !avoid(b.head) &&
           !offLimits(b.head, zones) &&
           !offLimits(b.foot, zones) &&
-          distance(b.head) <= 4.5 &&
+          toHead(b.head) <= 4.5 &&
           Math.abs(b.head.y - from.y) <= 1,
       )
-      .sort((a, b) => distance(a.head) - distance(b.head));
+      .sort((a, b) => toHead(a.head) - toHead(b.head));
     const bed = beds?.[0]?.head;
     if (!bed) return a;
     // A stopped clock or repeatedly deferred sleep must release the trip,
@@ -108,7 +113,7 @@ export class EveningDeparture {
       return a;
     }
     if (inBedRange(from, bed)) return "bedside";
-    const step = move(bed, "遠出の前に近くの寝床へ移動", 1.5);
+    const step = move(bed, "遠出の前に近くの寝床へ移動", bedReach);
     if (
       !step.op ||
       !allowed(step.op, s, c.dimension) ||
