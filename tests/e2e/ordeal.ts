@@ -446,6 +446,10 @@ export async function verifyOrdeal(
       "gallery-dead-end": () => galleryRetraceTrial(client, body, r, bot, true),
       "low-face": () => lowFaceTrial(client, body, r, bot),
       "reserve-scan": () => lowFaceTrial(client, body, r, bot, true),
+      "granite-bank": async () => {
+        await bankTrial(client, body, r, bot, "granite");
+        return true;
+      },
       "bank-inspection": async () => {
         await bankTrial(client, body, r, bot, "inspection");
         return true;
