@@ -3898,10 +3898,14 @@ export class Provisioner {
     // Work needs both health and hunger. Once at the field, a return
     // to an empty relay cannot restore either. Do not infer unripe crops
     // from a revisit timer or a distant garden marker.
+    // A long descent spent two hunger points before mining could start.
+    // A freshly eaten meal can cover that cost through saturation.
+    const longReturn = front && range(c.position, front.work) > 24;
+    const travelReserve = c.food + (v.self.foodSaturation ?? 0);
     const awaitingHarvest =
       fieldRouteAction === "immature" &&
       field &&
-      !fedForWork &&
+      (!fedForWork || (longReturn && travelReserve < 16)) &&
       !food.some((item) => c.stock[item]) &&
       !s.replant &&
       !s.smelting;
