@@ -4032,9 +4032,14 @@ export class Provisioner {
         s.garden?.plots.some((p) => key(offset(p)) === key(contact.target)))
         ? contact.target
         : undefined;
-    if (blockedField && c.food <= 6 && !v.self.inWater && reserveAllowed) {
-      // Once the entire crop is gone, switch to the normal last-resort
-      // food threshold. Waiting for starvation spends the trip's health.
+    if (
+      blockedField &&
+      (c.food <= 6 || needMeal) &&
+      !v.self.inWater &&
+      reserveAllowed
+    ) {
+      // Match the meal policy after losing the entire crop. A wounded
+      // player who cannot regenerate may not survive until starvation.
       const lostField =
         s.garden &&
         !food.some((item) => c.stock[item]) &&
