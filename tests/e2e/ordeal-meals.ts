@@ -785,6 +785,194 @@ export async function fieldClimbTrial(
   }
 }
 
+export async function fieldReserveTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+  owner: string,
+  create: Create,
+  empty: boolean,
+) {
+  const store = CompanionStore.open(":memory:", { ownerUsername: owner });
+  const w = client.survey,
+    dimension = w.context().dimension;
+  const box = { x: 17, y: 208, z: -16 },
+    work = { x: 7, y: 166, z: -16 };
+  const crop = { x: 7, y: 208, z: -14 },
+    anchor = { ...crop, y: 207 };
+  store.writeRoom(
+    roomSchema.parse({
+      landmarks: { home: { ...box, y: 228 } },
+      relay: {
+        dimension,
+        work,
+        entry: { ...work, x: 6 },
+        chest: { ...work, z: -15 },
+        crafting_table: { ...work, z: -17 },
+        placed: ["chest", "crafting_table"],
+        visits: 1,
+      },
+      garden: {
+        dimension,
+        anchor,
+        plots: [0, 1, 2, 3].map((i) => ({ ...anchor, x: anchor.x + i })),
+      },
+      zones: [{ id: 1, dimension, kind: "supply", a: box, b: box }],
+      storageMemory: [
+        {
+          position: box,
+          dimension,
+          stock: { rotten_flesh: 6 },
+          space: {},
+          at: Date.now() - 7200000,
+        },
+      ],
+    }),
+  );
+  const room = makeRoom(client, store);
+  const runtime = create(body, owner, store, room);
+  try {
+    for (const cmd of [
+      "fill 5 165 -18 9 165 -14 stone",
+      "setblock 7 166 -15 chest",
+      "setblock 7 166 -17 crafting_table",
+      "fill 2 207 -20 21 207 -10 grass_block",
+      "fill 2 208 -20 21 212 -10 air",
+      "fill 7 207 -14 10 207 -14 farmland[moisture=7]",
+      "fill 7 208 -14 10 208 -14 wheat[age=3]",
+      "setblock 17 208 -16 chest",
+      ...(empty
+        ? []
+        : ["item replace block 17 208 -16 container.0 with rotten_flesh 6"]),
+      "tp " + bot + " 7.5 208 -15.5 0 0",
+      "clear " + bot,
+      "give " + bot + " wheat 2",
+      "give " + bot + " wheat_seeds 6",
+      "effect give " + bot + " hunger 8 255 true",
+    ])
+      await r.command(cmd);
+    await delay(8250);
+    await r.command("damage " + bot + " 10 minecraft:generic");
+    await delay(500);
+    const start = w.context();
+    if (
+      start.food !== 0 ||
+      start.health <= 0 ||
+      start.health >= 12 ||
+      start.stock.rotten_flesh ||
+      start.stock.wheat !== 2 ||
+      w.cropAge(crop) !== 3
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    const step = room.provision(await body.observe(), () => false);
+    checkpoint(
+      "field-reserve-" +
+        (step?.op?.kind ?? "wait") +
+        "-" +
+        (step?.take?.item === "rotten_flesh" ? "yes" : "no"),
+    );
+    if (
+      step?.op?.kind !== "move_to" ||
+      step.take?.item !== "rotten_flesh" ||
+      step.take.count !== 1
+    )
+      return false;
+    const from = new Date().toISOString();
+    await runtime.start();
+    let checked = 0;
+    for (let i = 0; i < 100; i++) {
+      await delay(250);
+      const moves = store.readOutcomeHistory({
+        from,
+        to: new Date().toISOString(),
+        limit: 60,
+      }).records;
+      if (
+        w.context().health <= 0 ||
+        moves.some(
+          (m) => !m.bodyEvidence.sameLife || m.operation.kind === "dig",
+        )
+      )
+        return false;
+      const opened = moves.filter(
+        (m) =>
+          m.operation.kind === "open_window" &&
+          m.operation.target.kind === "block" &&
+          key(m.operation.target.position) === key(box) &&
+          m.status === "successful",
+      );
+      if (!opened.length) continue;
+      const take = moves.findIndex(
+        (m) =>
+          m.operation.kind === "window_transfer" && m.status === "successful",
+      );
+      const remembered = roomSchema
+        .parse(store.readRoom())
+        .storageMemory?.find((m) => key(m.position) === key(box));
+      if (empty) {
+        if (opened.length > 1 || take >= 0 || w.context().stock.rotten_flesh)
+          return false;
+        if (!remembered || remembered.stock.rotten_flesh) continue;
+        if (!checked) {
+          checked = Date.now();
+          checkpoint("field-reserve-empty-updated");
+        }
+        if (Date.now() - checked < 6000) continue;
+        checkpoint("field-reserve-empty-once");
+      } else {
+        const eaten = moves.findIndex(
+          (m) =>
+            m.operation.kind === "consume" &&
+            m.operation.item === "rotten_flesh" &&
+            m.status === "successful",
+        );
+        if (eaten < 0) continue;
+        if (
+          take < 0 ||
+          take >= eaten ||
+          moves
+            .slice(take + 1, eaten)
+            .some((m) => m.operation.kind === "move_to")
+        )
+          return false;
+        await r.command(
+          "execute store result score #fed fixture run data get entity " +
+            bot +
+            " foodLevel",
+        );
+        await r.command(
+          "execute store result score #left fixture run data get block 17 208 -16 Items[0].count",
+        );
+        const fed = await readScore(r, "#fed", "fixture"),
+          left = await readScore(r, "#left", "fixture");
+        checkpoint(
+          "field-reserve-fed-" + String(fed) + "-left-" + String(left),
+        );
+        if (
+          fed <= start.food ||
+          left !== 5 ||
+          remembered?.stock.rotten_flesh !== 5
+        )
+          return false;
+      }
+      await r.command(
+        "execute store success score #sown fixture if block 7 208 -14 wheat[age=3] if block 8 208 -14 wheat[age=3] if block 9 208 -14 wheat[age=3] if block 10 208 -14 wheat[age=3]",
+      );
+      return (
+        (await readScore(r, "#sown", "fixture")) === 1 &&
+        moves.some(
+          (m) => m.operation.kind === "move_to" && m.status === "successful",
+        )
+      );
+    }
+    return false;
+  } finally {
+    await runtime.shutdown();
+    store.close();
+  }
+}
+
 // The plot was already visited before a bone was found behind a wall.
 // No more natural growth, teleports or inventory grants after departure.
 export async function fieldMealTrial(
