@@ -1,4 +1,5 @@
 import {
+  FieldDefense,
   escapeHazards,
   escapeRoute,
   visibleThreats,
@@ -24,6 +25,95 @@ import {
   executeRepairStep,
   makeRoom,
 } from "./ordeal-shared.js";
+
+// Isolate the melee decision and the actual hit. Freeze both mobs to
+// exclude damage from the golem's own attack and keep the spacing stable.
+export async function golemSweepTrial(
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+  owner: string,
+) {
+  const guard = "@e[tag=guard_trial,limit=1]";
+  const hostile = "@e[tag=guard_enemy,limit=1]";
+  for (const cmd of [
+    "time set 16000",
+    "fill -8 207 -8 8 207 8 stone",
+    "fill -8 208 -8 8 213 8 air",
+    "clear " + bot,
+    "tp " + bot + " 0.5 208 0.5 180 0",
+    "item replace entity " + bot + " weapon.mainhand with stone_sword",
+    'summon zombie 0.5 208 -1.8 {NoAI:1b,IsBaby:0b,PersistenceRequired:1b,Tags:["guard_enemy"]}',
+    'summon iron_golem 1.7 208 -1.8 {NoAI:1b,PersistenceRequired:1b,Tags:["guard_trial"]}',
+  ])
+    await r.command(cmd);
+  await delay(1100);
+  const health = async (who: string) => {
+    await expectRconSuccess(
+      r,
+      "execute store result score #health fixture run data get entity " +
+        who +
+        " Health 10",
+    );
+    return readScore(r, "#health", "fixture");
+  };
+  const view = await body.observe();
+  const mobs = visibleThreats(view, owner);
+  const enemy = mobs.find((m) => m.name === "zombie" && m.distance <= 2.95);
+  const start = await readServerPosition(r, bot);
+  const before = await health(guard),
+    hp = await health(hostile);
+  checkpoint(
+    "sweep-setup-" +
+      [
+        before,
+        hp,
+        Number(!!enemy),
+        Number(view.self.equipment.hand?.name === "stone_sword"),
+      ].join("-"),
+  );
+  if (
+    !enemy ||
+    before !== 1000 ||
+    hp !== 200 ||
+    view.self.equipment.hand?.name !== "stone_sword"
+  )
+    throw new SmokeError("WORLD_FIXTURE_FAILED");
+  const step = new FieldDefense().pushContact(
+    view,
+    [enemy],
+    body,
+    Date.now(),
+    () => true,
+  );
+  if (
+    step?.operation?.kind !== "attack" ||
+    step.operation.entityId !== enemy.id
+  )
+    throw new SmokeError("WORLD_FIXTURE_FAILED");
+  const hit = await body.execute(step.operation, undefined, true, step.checks);
+  const after = await health(guard),
+    remaining = await health(hostile);
+  checkpoint(
+    "sweep-hit-" + hit.status + "-" + String(after) + "-" + String(remaining),
+  );
+  if (hit.status !== "successful" || remaining >= hp || after !== before)
+    throw new SmokeError("SERVER_READBACK_MISMATCH");
+  const move = await body.execute(
+    { kind: "move_to", position: { x: 0.5, y: 208, z: 5.5 }, range: 0.6 },
+    undefined,
+    true,
+  );
+  const end = await readServerPosition(r, bot);
+  checkpoint("sweep-exit-" + move.status + "-" + (end.z - start.z).toFixed(1));
+  if (
+    move.status !== "successful" ||
+    end.z - start.z < 4 ||
+    (await health(bot)) <= 0 ||
+    (await health(guard)) !== before
+  )
+    throw new SmokeError("MOVE_NOT_CONFIRMED");
+}
 
 // Use the observed start of a real one-block move as the previous
 // footing. Compare the two route choices on the same loaded terrain.

@@ -51,6 +51,7 @@ import {
   wallDirectionTrial,
 } from "./ordeal-gallery.js";
 import {
+  golemSweepTrial,
   blastAlleyTrial,
   blastCoverTrial,
   blastPocketTrial,
@@ -658,6 +659,7 @@ export async function verifyOrdeal(
         pursuitReturnTrial(client, body, r, bot, owner, create, "wounded"),
       "distant-return": () =>
         pursuitReturnTrial(client, body, r, bot, owner, create, "distant"),
+      "golem-sweep": () => golemSweepTrial(body, r, bot, owner),
       "blast-crossing": () =>
         blastAlleyTrial(client, body, r, bot, owner, true),
       "blast-alley": () => blastAlleyTrial(client, body, r, bot, owner),
