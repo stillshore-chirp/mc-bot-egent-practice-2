@@ -3357,10 +3357,23 @@ export class Provisioner {
       !front && this.prospect.returningToBase && rawTypes.some((n) => free[n]);
     // A batch without fuel is not a runnable job. Near the workshop
     // source wood first, but keep the mine available if no tree is reachable.
+    // A new trip needs a verified workshop. Once en route the furnace
+    // can leave the survey, so recheck the need at the original relay.
+    const fuelTrip = this.memory.timberTrip;
+    const continuingFuel =
+      front &&
+      fuelTrip?.relayFuel &&
+      !fuelTrip.returning &&
+      key(front.work) === key(fuelTrip.home) &&
+      c.food >= 10 &&
+      !s.smelting &&
+      !s.replant &&
+      !s.locks.includes("open_window") &&
+      !s.locks.includes("craft") &&
+      !!front.furnace;
     const missingFuel =
       front &&
-      fieldTrip &&
-      foundFurnace &&
+      (Boolean(continuingFuel) || (fieldTrip && foundFurnace)) &&
       carried &&
       !fuel &&
       armourShortfall > 0 &&
@@ -3750,9 +3763,14 @@ export class Provisioner {
         )
     ) {
       const source = drop(["coal", "charcoal", ...fallenLogs], true) ?? tree();
-      if (eligible(source)) return choose(source, "前線の製錬燃料を調達");
+      if (eligible(source))
+        return choose(
+          source.timber ? { ...source, relayFuel: true } : source,
+          "前線の製錬燃料を調達",
+        );
     }
     const gatherFuelAction = gatherFuel(context, {
+      needsRelayFuel: !!missingFuel,
       bedTimber,
       drop,
       fallenLogs,
@@ -5741,12 +5759,14 @@ export class Provisioner {
         distance > 24 ||
         this.memory.timberTrip ||
         a.surfaceFuel ||
+        a.relayFuel ||
         a.kilnFuel ||
         a.spareUntil
       ) {
         this.memory.timberTrip ??= {
           home: base,
           ...(a.surfaceFuel ? { surfaceFuel: true as const } : {}),
+          ...(a.relayFuel ? { relayFuel: true as const } : {}),
           dimension: before.dimension,
           limit: distance + 4,
           target: a.timber,

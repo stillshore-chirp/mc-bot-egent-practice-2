@@ -243,6 +243,7 @@ export class SupplyMemory {
         target: Point;
         legs: number;
         surfaceFuel?: true;
+        relayFuel?: true;
         spareUntil?: number;
         repairWood?: Action["repairWood"];
         fuel?: { until: number; units: number };

@@ -200,6 +200,7 @@ import {
 import {
   forestTrial,
   hungryTimberTrial,
+  relayFuelTrial,
   localTimberTrial,
   replantTreeTrial,
   spruceScreenTrial,
@@ -860,6 +861,7 @@ export async function verifyOrdeal(
       "timber-yard": () => localTimberTrial(client, body, r, bot, "yard"),
       "timber-ring": () => localTimberTrial(client, body, r, bot, "ring"),
       "timber-circuit": () => localTimberTrial(client, body, r, bot, "circuit"),
+      "relay-fuel": () => relayFuelTrial(client, body, r, bot),
       "timber-relay": () => localTimberTrial(client, body, r, bot, "relay"),
       "timber-break": () => localTimberTrial(client, body, r, bot, "early"),
       "lit-approach": () => litApproachTrial(client, body, r, bot),

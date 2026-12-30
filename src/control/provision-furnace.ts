@@ -300,7 +300,11 @@ export function deliverOre(
     ].find((i) => total(i) > 0);
     if (!fuel) {
       const prep = materials("oak_planks", 1);
-      if (eligible(prep)) return iron(prep, "製錬の燃料");
+      if (eligible(prep))
+        return iron(
+          front && prep.timber ? { ...prep, relayFuel: true } : prep,
+          "製錬の燃料",
+        );
     } else {
       const coal = fuel === "coal" || fuel === "charcoal";
       const n = coal ? count : Math.min(count, Math.floor(total(fuel) * 1.5));

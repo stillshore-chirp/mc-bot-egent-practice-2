@@ -3081,6 +3081,71 @@ it("uses an existing stop to process iron for missing armour before descending",
   expect(next() ?? {}).not.toHaveProperty("furnace");
 });
 
+it.each(["near", "far", "coal", "spent", "lost", "blocked"] as const)(
+  "rechecks workshop fuel beyond the first waypoint (%s)",
+  async (variant) => {
+    const { store, state, stock, w, agent, v, blocks } = relayWorkshop();
+    state.landmarks = { home: { ...origin, y: 86, x: 70 } };
+    store.writeRoom(state);
+    Object.assign(stock, { iron_ingot: 1, raw_iron: 30, stick: 1 });
+    delete stock.coal;
+    const root = { ...origin, x: variant === "far" ? 28 : 12, y: 78 };
+    const via = { ...origin, x: 10 };
+    let position = origin;
+    blocks.set(key({ ...root, y: 77 }), "grass_block");
+    blocks.set(key(root), "birch_log");
+    blocks.set(key({ ...root, y: 79 }), "birch_leaves");
+    const room = new ControlRoom(
+      store,
+      {
+        ...w,
+        context: () => ({ ...w.context(), position }),
+        trees: () => [root],
+        timberRoute: () => ({
+          target: root,
+          ...(position === origin ? { via } : {}),
+        }),
+      },
+      agent,
+    );
+    const next = () => room.provision(v, () => false);
+    const step = next();
+    expect(step).toMatchObject({
+      timber: root,
+      op: { kind: "move_to", position: { x: 10.5 } },
+    });
+    if (!step) throw Error();
+    await room.supply(
+      step,
+      async () => {
+        position = { ...via, x: 10.5, z: 0.5 };
+        return {
+          ...v,
+          self: {
+            ...v.self,
+            position: { ...position, dimension: w.context().dimension },
+          },
+        };
+      },
+      () => true,
+    );
+    if (variant === "coal") stock.coal = 1;
+    if (variant === "spent") stock.raw_iron = 23;
+    if (variant === "lost") blocks.set(key(root), "air");
+    if (variant === "blocked")
+      blocks.set(key({ ...origin, x: 1, z: -1 }), "air");
+    const leg = next();
+    if (variant !== "near" && variant !== "far") {
+      expect(leg?.timber).toBeUndefined();
+      return;
+    }
+    expect(leg).toMatchObject({
+      timber: root,
+      op: { kind: "move_to", position: { x: root.x + 0.5 } },
+    });
+  },
+);
+
 it("sources workshop fuel for armour even with spare picks and uses local supplies first", () => {
   const { store, state, stock, w, agent, v, blocks } = relayWorkshop();
   state.landmarks = { home: { ...origin, y: 86, x: 40 } };
