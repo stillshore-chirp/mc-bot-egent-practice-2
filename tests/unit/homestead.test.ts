@@ -6,6 +6,8 @@ import {
   smelt,
 } from "../../src/control/smelting.js";
 import { FurnaceBank, furnaceDemand } from "../../src/control/furnace-bank.js";
+import { Provisioner } from "../../src/control/provision.js";
+import { Stores } from "../../src/control/storage.js";
 import { DecisionChecks } from "../../src/control/decision.js";
 import { supportedLip } from "../../src/control/yard.js";
 import { surfaceRoutes } from "../../src/control/prospect.js";
@@ -1920,6 +1922,98 @@ it("records the repair risk alongside the proposal without rerunning the planner
   c.food = 1;
   expect(room.decisions[0]?.food).toBe(20);
 });
+
+it.each([
+  "retry",
+  "unseen",
+  "gone",
+  "blocked",
+  "unsafe",
+  "expired",
+  "detour",
+  "locked",
+  "enough",
+  "protected",
+])(
+  "revisits an observed quarry only within the furnace budget (%s)",
+  (mode) => {
+    vi.useFakeTimers();
+    const { c, stock, state, put, w } = fixture();
+    const furnace = offset(origin, -2, 0);
+    const site = offset(origin, 0, -1, 4);
+    const face = offset(origin, 6, 0);
+    const entrance = offset(origin, 0, 0, -3);
+    const planner = new Provisioner();
+    const storage = new Stores();
+    put(furnace, "furnace");
+    put(face, "stone");
+    put(offset(site, 0, -1), "dirt");
+    for (let z = -3; z <= 0; z++) put(offset(origin, 0, -1, z), "grass_block");
+    state.repairs.push({
+      position: site,
+      dimension: c.dimension,
+      item: "stone_bricks",
+      evidence: "blast",
+      at: Date.now() - 20000,
+    });
+    Object.assign(stock, {
+      stone_pickaxe: 1,
+      stone_sword: 1,
+      stick: 4,
+      bread: 8,
+      torch: 32,
+      cobblestone: 3,
+    });
+    let visible = mode !== "unseen";
+    const world = { ...w, exposedStone: () => (visible ? [face] : []) };
+    const next = (stage: "selection" | "preview" = "selection") =>
+      planner.next(
+        state,
+        world,
+        c,
+        view,
+        storage,
+        (p) => mode === "unsafe" && key(p) === key(entrance),
+        stage,
+      );
+    c.position = entrance;
+    next();
+    visible = false;
+    c.position = origin;
+    vi.advanceTimersByTime(mode === "expired" ? 901000 : 5000);
+    if (mode === "gone") put(face, "air");
+    if (mode === "blocked") put(offset(entrance, 0, -1), "air");
+    if (mode === "locked") state.locks.push("dig");
+    if (mode === "enough") stock.cobblestone = 4;
+    if (mode === "protected")
+      state.zones.push({
+        id: 1,
+        kind: "deny",
+        dimension: c.dimension,
+        a: face,
+        b: face,
+      });
+    const receipt = {
+      position: furnace,
+      dimension: c.dimension,
+      ore: "raw_iron",
+      count: 4,
+      check: Date.now() + (mode === "detour" ? 27000 : 40000),
+    };
+    state.smelting = { ...receipt };
+    const walk = { kind: "move_to", position: { x: 0.5, y: 64, z: -2.5 } };
+    if (mode === "retry") {
+      expect(next("preview")?.op).toMatchObject(walk);
+      expect(next()?.op).toMatchObject(walk);
+      // Losing the view must not cause repeated walks or a blind dig.
+      vi.advanceTimersByTime(3100);
+      expect(next()?.op).toBeUndefined();
+    } else {
+      expect(next()?.op).toBeUndefined();
+    }
+    expect(state.smelting).toEqual(receipt);
+  },
+);
 
 it.each([
   "short",

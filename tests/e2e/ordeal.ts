@@ -491,6 +491,8 @@ export async function verifyOrdeal(
       traffic: () => trafficTrial(client, body, r, bot),
       "relay-exit": () => relayExitTrial(client, body, r, bot),
       masonry: () => masonryTrial(client, body, r, bot, owner),
+      "paving-hidden": () =>
+        pavingWhileSmeltingTrial(client, body, r, bot, owner, true),
       "paving-while-smelting": () =>
         pavingWhileSmeltingTrial(client, body, r, bot, owner),
       "stacked-kiln": () => stackedKilnTrial(client, body, r, bot, owner),

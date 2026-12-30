@@ -370,6 +370,41 @@ export function patchSearch(
   return patch;
 }
 
+// Keep a few actual viewpoints near the workshop, not a map of hidden
+// stone. Share this survey with the recipe planner in the same decision.
+export function rememberQuarry(
+  { s, c, w, now }: SupplyContext,
+  memory: SupplyMemory,
+) {
+  const base = surfaceBase(s);
+  if (
+    !base ||
+    range(c.position, base) > 8 ||
+    now < memory.nextQuarryLook ||
+    !s.repairs.some(
+      (r) => r.dimension === c.dimension && r.item === "stone_bricks",
+    )
+  )
+    return;
+  memory.nextQuarryLook = now + 2000;
+  const from = cell(c.position);
+  const faces = w.exposedStone?.() ?? [];
+  memory.quarryViews = memory.quarryViews.filter(
+    (q) =>
+      q.dimension === c.dimension && q.until > now && key(q.from) !== key(from),
+  );
+  if (faces.length) {
+    memory.quarryViews.unshift({
+      from,
+      faces,
+      dimension: c.dimension,
+      until: now + 900000,
+    });
+    memory.quarryViews.length = Math.min(memory.quarryViews.length, 3);
+  }
+  return faces;
+}
+
 // Use one free interval at a time. Never start a second firing or spend
 // reserved materials. Re-evaluate the original receipt before each step.
 export function pavingSupply(
@@ -380,6 +415,7 @@ export function pavingSupply(
     v,
     stores,
     now,
+    commit,
     restricted,
     risk,
     threatened,
@@ -389,6 +425,7 @@ export function pavingSupply(
   drop: FindDrop,
   dig: PlanDig,
   eligible: Eligible,
+  memory: SupplyMemory,
 ): Action | undefined {
   const batch = s.smelting;
   if (
@@ -441,7 +478,8 @@ export function pavingSupply(
     (n) => free[n],
   );
   if (!pick) return;
-  for (const p of w.exposedStone?.() ?? []) {
+  const visible = w.exposedStone?.() ?? [];
+  for (const p of visible) {
     if (!local(p) || protectedWall(s, c.dimension, p) || w.block(p) !== "stone")
       continue;
     const step = dig(p, "stone", "露出した自然石を採取");
@@ -459,6 +497,41 @@ export function pavingSupply(
       continue;
     if (v.self.equipment.hand?.name !== pick)
       return { phase: "採石の準備", op: equipPick(pick) };
+    return step;
+  }
+  // Revisit the vantage once. A later decision must see the face again
+  // before it may dig. Budget the detour as well as the return to the kiln.
+  for (const { from, faces, dimension, until } of memory.quarryViews) {
+    if (
+      dimension !== c.dimension ||
+      now >= until ||
+      range(from, furnace) > 8 ||
+      key(from) === key(cell(c.position)) ||
+      !local(from)
+    )
+      continue;
+    const step = move(from, "採石場が見えた場所で再確認", 0.45);
+    if (step.op?.kind !== "move_to" || !eligible(step)) continue;
+    const view = step.op.position;
+    if (
+      !faces.some(
+        (p) =>
+          local(p) &&
+          w.block(p) === "stone" &&
+          !protectedWall(s, c.dimension, p) &&
+          !visible.some((q) => key(q) === key(p)) &&
+          12000 +
+            1000 *
+              (range(c.position, view) + range(view, p) + range(p, furnace)) <
+            left,
+      )
+    )
+      continue;
+    if (
+      !surfaceRoutes(w, c.position, (q) => restricted(q) || risk(q), 12)(from)
+    )
+      continue;
+    if (commit) memory.quarryViews = [];
     return step;
   }
 }

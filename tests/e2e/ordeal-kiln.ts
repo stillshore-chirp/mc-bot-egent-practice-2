@@ -579,6 +579,7 @@ export async function pavingWhileSmeltingTrial(
   r: LocalRcon,
   bot: string,
   owner: string,
+  hidden = false,
 ) {
   const store = CompanionStore.open(":memory:", { ownerUsername: owner });
   const home = { x: 0, y: 208, z: 0 };
@@ -599,7 +600,8 @@ export async function pavingWhileSmeltingTrial(
       "setblock 0 207 3 air",
       "fill 6 207 0 6 208 0 stone",
       "setblock 6 209 0 grass_block",
-      "tp " + bot + " 0.5 208 0.5 -90 0",
+      ...(hidden ? ["fill 2 208 0 2 209 0 oak_planks"] : []),
+      "tp " + bot + (hidden ? " 0.5 208 -2.5 -90 0" : " 0.5 208 0.5 -90 0"),
       ...[
         "bread 12",
         "torch 32",
@@ -631,6 +633,23 @@ export async function pavingWhileSmeltingTrial(
     const room = makeRoom(client, store);
     const run = (step: Parameters<typeof executeRepairStep>[3]) =>
       executeRepairStep(room, body, "overworld", step, "paving");
+    const visible = () =>
+      client.survey.exposedStone().some((p) => p.x === 6 && p.z === 0);
+    if (hidden) {
+      if (!visible()) throw new SmokeError("WORLD_FIXTURE_FAILED");
+      checkpoint("paving-view");
+      // Observe from the entrance before approaching the furnace. Only the
+      // setup walk is prescribed; later return to this view is autonomous.
+      room.provision(await body.observe(), () => false, "selection");
+      const walk = await body.execute({
+        kind: "move_to",
+        position: { x: 0.5, y: 208, z: 0.5 },
+        range: 0.3,
+      });
+      if (walk.status !== "successful" || visible())
+        throw new SmokeError("WORLD_FIXTURE_FAILED");
+      checkpoint("paving-hidden");
+    }
     // Start from a known load in the single furnace. The planner owns every
     // decision from here through pickup, the next firing and construction.
     await run(
@@ -645,10 +664,11 @@ export async function pavingWhileSmeltingTrial(
     if (
       receipt?.ore !== "raw_iron" ||
       receipt.count !== 4 ||
-      !client.survey.exposedStone().some((p) => p.x === 6 && p.z === 0)
+      visible() === hidden
     )
       throw new SmokeError("WORLD_FIXTURE_FAILED");
     checkpoint("paving-loaded");
+    let seenAgain = false;
     let stone = false,
       recovered = false;
     for (let i = 0; i < 28; i++) {
@@ -664,9 +684,23 @@ export async function pavingWhileSmeltingTrial(
         await delay(active.check - Date.now() + 350);
         continue;
       }
+      if (hidden && !stone) {
+        if (next.op.kind === "dig" && (!seenAgain || !visible()))
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
+        if (
+          next.op.kind === "move_to" &&
+          !seenAgain &&
+          (next.op.position.x > 2 || next.op.position.z > -1)
+        )
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
+      }
       checkpoint("paving-" + next.op.kind);
       await run(next);
       await delay(300);
+      if (hidden && !seenAgain && visible()) {
+        seenAgain = true;
+        checkpoint("paving-in-view");
+      }
       if (!stone && (await inventory("cobblestone")) === 4) {
         if (Date.now() >= receipt.check || state().smelting?.ore !== "raw_iron")
           throw new SmokeError("SERVER_READBACK_MISMATCH");
@@ -688,6 +722,14 @@ export async function pavingWhileSmeltingTrial(
       );
       return (await readScore(r, "#paved", "fixture")) === 1;
     };
+    if (
+      hidden &&
+      (!seenAgain ||
+        !(await check(
+          "if block 2 208 0 oak_planks if block 2 209 0 oak_planks",
+        )))
+    )
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
     const road = await check("if block 0 207 3 stone_bricks");
     const quarry = await check("if block 6 208 0 air if block 6 207 0 stone");
     const empty = await check("unless data block -2 208 0 Items[0]");
