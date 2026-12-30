@@ -1,3 +1,4 @@
+import { quickPickup } from "./provision-context.js";
 import { recoveryHealth } from "../minecraft/food.js";
 import { canReceive } from "../minecraft/pickup-space.js";
 import type { DecisionChecks } from "./decision.js";
@@ -203,6 +204,16 @@ export function contestedLoss(
   observedItem?: string,
 ) {
   const now = Date.now();
+  // A supply or equipment upgrade can lead back into danger even when
+  // the item is unrelated to a recorded death. Keep local gear in reach.
+  if (
+    health != null &&
+    health <= 4 &&
+    observedItem &&
+    recoveryGear.test(observedItem) &&
+    !quickPickup(here, p)
+  )
+    return true;
   // A confirmed piece of equipment can outlast the five-minute search.
   // Keep the injury check for that trip, without renewing the search or
   // treating a remembered site as evidence of an active threat.
@@ -273,7 +284,7 @@ export function recoveryView(
     ) {
       checks.add(
         "回収",
-        "死亡地点の敵・追跡・接近失敗・高低差・負傷時の距離を考慮して拾得を見送り",
+        "敵・追跡・接近失敗・高低差・負傷時の距離を考慮して拾得を見送り",
       );
       return false;
     }

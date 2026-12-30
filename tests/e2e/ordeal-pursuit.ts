@@ -446,8 +446,12 @@ export async function woundedPickupTrial(
   body: PlayerBody,
   r: LocalRcon,
   bot: string,
-  expired = false,
+  scene: "expired" | "unrelated" | "recent" = "recent",
 ) {
+  const expired = scene === "expired",
+    unrelated = scene === "unrelated";
+  const ration =
+    'summon item 3.5 208 -15.5 {Item:{id:"minecraft:bread",count:1},Motion:[0.0d,0.0d,0.0d]}';
   const store = CompanionStore.open(":memory:");
   const dimension = client.survey.context().dimension;
   const home = { x: 0, y: 208, z: -16 };
@@ -457,8 +461,9 @@ export async function woundedPickupTrial(
       "fill -6 207 -21 24 207 -11 grass_block",
       "tp " + bot + " 0.5 208 -15.5 -90 0",
       "clear " + bot,
+      ...(unrelated ? ["give " + bot + " stone_sword"] : []),
       'summon item 17.5 208 -15.5 {Item:{id:"minecraft:iron_sword",count:1},Motion:[0.0d,0.0d,0.0d]}',
-      'summon item 3.5 208 -15.5 {Item:{id:"minecraft:bread",count:1},Motion:[0.0d,0.0d,0.0d]}',
+      ...(unrelated ? [] : [ration]),
       "effect give " + bot + " minecraft:hunger 2 205 true",
     ])
       await r.command(cmd);
@@ -471,7 +476,7 @@ export async function woundedPickupTrial(
         losses: [
           {
             dimension,
-            site: { ...home, x: 10 },
+            site: { ...home, x: unrelated ? -20 : 10 },
             at: Date.now() - (expired ? 345000 : 30000),
             failed: false,
             carried: ["iron_sword", "bread"],
@@ -480,6 +485,33 @@ export async function woundedPickupTrial(
       }),
     );
     const room = makeRoom(client, store);
+    if (unrelated) {
+      const alone = await body.observe();
+      const gear = alone.perception.nearbyDroppedItems?.entities.find(
+        (d) => d.droppedItem?.name === "iron_sword",
+      );
+      if (
+        !gear ||
+        alone.self.health !== 4 ||
+        room.atLoss(gear.position, dimension) ||
+        client.survey.context().stock.stone_sword !== 1
+      )
+        throw new SmokeError("WORLD_FIXTURE_FAILED");
+      const choice = room.provision(alone, () => false);
+      const chasing =
+        choice?.op?.kind === "collect_item" && choice.op.entityId === gear.id;
+      checkpoint(
+        "pickup-before-bread-" +
+          (chasing ? "gear" : (choice?.op?.kind ?? "idle")),
+      );
+      if (chasing) throw new SmokeError("SERVER_READBACK_MISMATCH");
+      await r.command(ration);
+      await delay(500);
+      // Allow the ordinary food recheck interval to elapse without
+      // replacing the room or resetting any of its retry state.
+      for (let i = 0; i < 60 && !room.provisionDue; i++) await delay(100);
+      if (!room.provisionDue) throw new SmokeError("SERVER_READBACK_MISMATCH");
+    }
     const view = await body.observe();
     const drops = view.perception.nearbyDroppedItems?.entities ?? [];
     const sword = drops.find((d) => d.droppedItem?.name === "iron_sword");
@@ -488,7 +520,7 @@ export async function woundedPickupTrial(
       !sword ||
       !bread ||
       view.self.health !== 4 ||
-      room.atLoss(sword.position, dimension) === expired ||
+      room.atLoss(sword.position, dimension) !== (scene === "recent") ||
       room.contestedPickup(view, bread.position)
     )
       throw new SmokeError("WORLD_FIXTURE_FAILED");
@@ -498,9 +530,21 @@ export async function woundedPickupTrial(
       sword.droppedItem?.name,
     );
     checkpoint("pickup-notice-" + String(deferred));
-    if (!deferred) throw new SmokeError("SERVER_READBACK_MISMATCH");
+
     const step = room.provision(view, () => false);
-    if (step?.op?.kind !== "collect_item" || step.op.entityId !== bread.id)
+    checkpoint(
+      "pickup-first-" +
+        (step?.op?.kind === "collect_item"
+          ? step.op.entityId === bread.id
+            ? "bread"
+            : "gear"
+          : (step?.op?.kind ?? "idle")),
+    );
+    if (
+      !deferred ||
+      step?.op?.kind !== "collect_item" ||
+      step.op.entityId !== bread.id
+    )
       throw new SmokeError("SERVER_READBACK_MISMATCH");
     await executeRepairStep(room, body, dimension, step, "near-meal");
     const count = (name: string) =>
@@ -515,7 +559,15 @@ export async function woundedPickupTrial(
       throw new SmokeError("WORLD_FIXTURE_FAILED");
     for (let i = 0; i < 60 && client.survey.context().health < 6; i++)
       await delay(100);
-    const next = room.provision(await body.observe(), () => false);
+    let next = room.provision(await body.observe(), () => false);
+    if (
+      unrelated &&
+      next?.op?.kind === "equip" &&
+      next.op.item === "stone_sword"
+    ) {
+      await executeRepairStep(room, body, dimension, next, "ready-sword");
+      next = room.provision(await body.observe(), () => false);
+    }
     checkpoint(
       "pickup-fed-" +
         String(Math.floor(client.survey.context().health)) +
