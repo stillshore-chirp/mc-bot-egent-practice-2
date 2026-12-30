@@ -842,6 +842,60 @@ describe("escape direction under sustained pursuit", () => {
     },
   );
 
+  it("leaves the exposed edge over iron paving without cutting through a restriction", () => {
+    const mob = enemy("skeleton", 8.67, {
+      position: { x: -9, y: 70, z: 0.5, dimension: "overworld" },
+    });
+    const v = view([mob], 9);
+    Object.assign(v.self.position, { x: -0.33 });
+    const lane: Worksite = {
+      ...floor,
+      cell: ({ x, y, z }) => {
+        if (y === 69) return x > 0 ? "iron_block" : "stone";
+        return (z === 0 && x <= 4) || (x === 4 && z > 0) ? "air" : "stone";
+      },
+    };
+    const home = { x: 2, z: 14 };
+    const exit = escapeRoute(v, lane, [mob.position], allowed, [], home);
+    expect(exit).toMatchObject({ position: { x: 4.5, z: 2.5 } });
+    // The last available foothold remains a fallback when the paving
+    // is excluded. A second hostile can also close the route.
+    for (const blocked of [
+      escapeRoute(v, lane, [mob.position], (p) => p.x !== 1, [], home),
+      escapeRoute(
+        v,
+        lane,
+        [mob.position, { x: 10, z: 0.5 }],
+        allowed,
+        [],
+        home,
+      ),
+    ])
+      expect(blocked).toMatchObject({ position: { x: 0.5, z: 0.5 } });
+  });
+
+  it("continues out of an exposed homeward hop with and without a screen", () => {
+    const mob = enemy("skeleton", 8.67, {
+      position: { x: -9, y: 70, z: 0.5, dimension: "overworld" },
+    });
+    const v = view([mob], 9);
+    Object.assign(v.self.position, { x: -0.33 });
+    const home = { x: -6.5, z: 9.5 };
+    for (const screen of [false, true]) {
+      const lane: Worksite = {
+        ...floor,
+        cell: ({ x, y, z }) => {
+          if (y === 69) return z === 0 || (x === 4 && z > 0) ? "stone" : "air";
+          return screen && z === 1 && x === 0 ? "stone" : "air";
+        },
+      };
+      const op = escapeRoute(v, lane, [mob.position], allowed, [], home);
+      if (op?.kind !== "move_to") throw Error("no exit");
+      expect(op.position.x).toBe(screen ? 4.5 : 6.5);
+      expect(op.position.z).toBe(screen ? 2.5 : 0.5);
+    }
+  });
+
   it("breaks line of fire before a meal even when the open corridor is longer", () => {
     const archer = enemy("skeleton", 6);
     const v = view([archer], 13, null, ["bread"]);

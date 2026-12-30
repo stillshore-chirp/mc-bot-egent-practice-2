@@ -115,6 +115,165 @@ export async function golemSweepTrial(
     throw new SmokeError("MOVE_NOT_CONFIRMED");
 }
 
+// Resume a repair around the bend after leaving a stone path for
+// iron paving. Keep the firing line fixed while the skeleton shoots.
+export async function shooterReturnTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+  owner: string,
+) {
+  const enemy = "@e[tag=lane_archer,limit=1]";
+  const store = CompanionStore.open(":memory:");
+  const dimension = client.survey.context().dimension;
+  const position = { x: 4, y: 207, z: 5 };
+  try {
+    for (const cmd of [
+      "time set 16000",
+      "clear " + bot,
+      "give " + bot + " dirt 1",
+      "fill -12 206 -2 7 211 8 stone",
+      "fill -10 208 0 4 210 0 air",
+      "fill 4 208 1 4 210 6 air",
+      "fill 1 207 0 4 207 0 iron_block",
+      "fill 4 207 1 4 207 4 iron_block",
+      "setblock 4 207 5 air",
+      "tp " + bot + " -0.33 208 0.5 90 0",
+      'summon skeleton -9.0 208 0.5 {NoAI:1b,PersistenceRequired:1b,Tags:["lane_archer"]}',
+      "item replace entity " + enemy + " weapon.mainhand with bow",
+      "effect give " + enemy + " slowness infinite 10 true",
+    ])
+      await r.command(cmd);
+    await delay(750);
+    store.writeRoom(
+      roomSchema.parse({
+        landmarks: { home: { x: 2, y: 208, z: 14 } },
+        repairs: [
+          {
+            dimension,
+            position,
+            item: "dirt",
+            evidence: "design",
+            at: Date.now(),
+          },
+        ],
+      }),
+    );
+    const room = makeRoom(client, store);
+    const start = await body.observe();
+    const archer = visibleThreats(start, owner).find(
+      (m) => m.name === "skeleton",
+    );
+    const map = body.worksite?.();
+    checkpoint(
+      "return-start-" +
+        [
+          start.self.position.x.toFixed(2),
+          start.self.position.y,
+          archer?.distance.toFixed(2),
+          Number(map?.cell({ x: 1, y: 207, z: 0 }) === "iron_block"),
+        ].join("-"),
+    );
+    if (
+      !archer ||
+      !map ||
+      Math.abs(archer.distance - 8.67) > 0.1 ||
+      map.cell({ x: 1, y: 207, z: 0 }) !== "iron_block"
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    let minimum: number | undefined;
+    const hazards = [archer.position];
+    const step = escapeRoute(
+      start,
+      map,
+      hazards,
+      () => true,
+      [],
+      { x: 2, z: 14 },
+      undefined,
+      (d) => {
+        minimum = d;
+      },
+    );
+    checkpoint(
+      "return-exit-" +
+        (step?.kind === "move_to"
+          ? [step.position.x, step.position.z].join("-")
+          : "none"),
+    );
+    if (step?.kind !== "move_to") throw new SmokeError("MOVE_NOT_CONFIRMED");
+    await expectRconSuccess(r, "data merge entity " + enemy + " {NoAI:0b}");
+    let fired = false;
+    for (let i = 0; i < 60; i++) {
+      await delay(50);
+      await r.command(
+        "execute store success score #shot fixture positioned -9.0 208 0.5 if entity @e[type=arrow,distance=..8]",
+      );
+      if ((await readScore(r, "#shot", "fixture")) === 1) {
+        fired = true;
+        break;
+      }
+    }
+    if (!fired) throw new SmokeError("WORLD_FIXTURE_FAILED");
+    const move = await body.execute(
+      step,
+      undefined,
+      true,
+      minimum === undefined ? {} : { escapeGap: { hazards, minimum } },
+    );
+    const end = await readServerPosition(r, bot);
+    const shooter = await readServerPosition(r, enemy);
+    const gap = Math.hypot(end.x - shooter.x, end.z - shooter.z);
+    const after = await body.observe();
+    checkpoint(
+      "return-" +
+        move.status +
+        "-gap-" +
+        gap.toFixed(1) +
+        "-hp-" +
+        String(after.self.health),
+    );
+    if (
+      move.status !== "successful" ||
+      gap <= archer.distance ||
+      gap >= 16 ||
+      end.z < 1.8 ||
+      visibleThreats(after, owner).some((m) => m.id === archer.id)
+    )
+      throw new SmokeError("MOVE_NOT_CONFIRMED");
+    for (let i = 0; i < 5; i++) {
+      const action = room.provision(await body.observe(), () => false);
+      if (!action || (!("repair" in action) && action.op?.kind !== "equip"))
+        throw new SmokeError("JOURNEY_INCOMPLETE");
+      await executeRepairStep(room, body, dimension, action, "return");
+      await delay(450);
+      if (action.op?.kind !== "place") continue;
+      await r.command(
+        "execute store success score #road fixture if entity " +
+          enemy +
+          " if block 4 207 5 dirt",
+      );
+      const hp = (await body.observe()).self.health ?? 0;
+      if (
+        (await readScore(r, "#road", "fixture")) !== 1 ||
+        (await readInventoryCount(r, bot, "dirt", "#remaining", "fixture")) !==
+          0 ||
+        roomSchema.parse(store.readRoom()).repairs.length ||
+        hp <= 0 ||
+        hp < (after.self.health ?? 0)
+      )
+        throw new SmokeError("SERVER_READBACK_MISMATCH");
+      checkpoint("return-repaired");
+      return true;
+    }
+    throw new SmokeError("JOURNEY_INCOMPLETE");
+  } finally {
+    store.close();
+    await r.command("kill " + enemy);
+  }
+}
+
 // Use the observed start of a real one-block move as the previous
 // footing. Compare the two route choices on the same loaded terrain.
 export async function blastAlleyTrial(
@@ -138,9 +297,9 @@ export async function blastAlleyTrial(
       "fill -8 208 -2 4 211 34 stone",
       "fill -7 208 0 0 210 0 air",
       "fill 0 208 1 0 210 26 air",
-      // An iron block supports ordinary navigation beyond the
+      // A glass block supports ordinary navigation beyond the
       // three-block alley but is not a local escape landing.
-      "setblock 0 207 4 iron_block",
+      "setblock 0 207 4 glass",
       "fill -3 208 27 3 210 33 air",
       "setblock 0 207 30 air",
       ...(crossing
@@ -148,7 +307,7 @@ export async function blastAlleyTrial(
             "fill -1 206 -8 1 207 -1 dirt",
             "fill -1 208 -8 1 211 -1 stone",
             "fill 0 208 -7 0 210 -1 air",
-            "setblock 0 207 3 iron_block",
+            "setblock 0 207 3 glass",
             ...(crossing === "elbow"
               ? [
                   "fill 1 206 -2 7 207 0 dirt",
