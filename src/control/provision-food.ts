@@ -2,8 +2,7 @@ import { recoveryHealth } from "../minecraft/food.js";
 import { canReceive } from "../minecraft/pickup-space.js";
 import type { BodyItemStack } from "../minecraft/player-body-observation.js";
 import { key, type Point } from "../minecraft/survey.js";
-import { galleryFloor, standingCell } from "./gallery.js";
-import type { Garden } from "./garden.js";
+import { sowFromBank, type Garden } from "./garden.js";
 import { offset, reservedSite } from "./homestead.js";
 import { type RoomState } from "./model.js";
 import {
@@ -66,41 +65,7 @@ export function wheatSearch({
         // Check the interaction even when the first action will be a walk.
         // Leaving the field must not bypass a failed sow or a placement lock.
         if (restricted(offset(p, 0, -1)) || !eligible(plant)) return;
-        const here = standingCell(w, c.position);
-        if (
-          range(c.position, offset(p, 0.5, 0, 0.5)) <= 3.2 &&
-          here.y >= p.y - 1 &&
-          w.visibleFloor?.(p) !== false
-        )
-          return plant;
-        // A broad radius can end two blocks below the tilled surface.
-        // Prefer walking onto the bank, not jumping onto the crop.
-        const bank = [
-          offset(p, 1, 0),
-          offset(p, -1, 0),
-          offset(p, 0, 0, 1),
-          offset(p, 0, 0, -1),
-        ]
-          .filter((q) => {
-            const floor = w.block(offset(q, 0, -1));
-            return (
-              (floor === "grass_block" ||
-                floor === "dirt_path" ||
-                galleryFloor(floor ?? "")) &&
-              w.block(q) === "air" &&
-              w.block(offset(q)) === "air" &&
-              !restricted(q)
-            );
-          })
-          .sort((a, b) => range(c.position, a) - range(c.position, b));
-        // If the bank still has no sight line, finish on the plot.
-        // Never alternate between banks that hide the same soil.
-        if (key(here) === key(p)) return;
-        const onBank = bank.some((q) => key(here) === key(q));
-        for (const q of onBank ? [p] : [...bank, p]) {
-          const leg = move(q, "移動・" + phase, 0.65);
-          if (eligible(leg)) return leg;
-        }
+        return sowFromBank(w, c, p, plant, restricted, eligible);
       }
     }
   };

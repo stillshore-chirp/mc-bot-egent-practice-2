@@ -196,6 +196,7 @@ export async function fieldClimbTrial(
     | "edge"
     | "starving"
     | "flooded"
+    | "screened"
     | "washout"
     | "deficit"
     | "trampled" = "ripe",
@@ -204,7 +205,8 @@ export async function fieldClimbTrial(
     starving = stage === "starving",
     trampled = stage === "trampled",
     deficit = stage === "deficit" || trampled,
-    washout = stage === "washout" || stage === "flooded",
+    screened = stage === "screened",
+    washout = screened || stage === "washout" || stage === "flooded",
     edge = stage === "edge",
     delayed = stage === "margin" || stage === "unripe";
   const store = CompanionStore.open(":memory:", { ownerUsername: owner });
@@ -230,11 +232,18 @@ export async function fieldClimbTrial(
       garden: {
         dimension,
         anchor: stage === "flooded" ? { ...anchor, z: -14 } : anchor,
-        plots: [0, 1, 2, 3].map((n) => ({
-          ...anchor,
-          x: washout || deficit ? 19 : anchor.x,
-          z: anchor.z + n,
-        })),
+        plots: screened
+          ? [
+              anchor,
+              { ...anchor, z: -12 },
+              { ...anchor, x: 18, z: -11 },
+              { ...anchor, x: 18, z: -12 },
+            ]
+          : [0, 1, 2, 3].map((n) => ({
+              ...anchor,
+              x: washout || deficit ? 19 : anchor.x,
+              z: anchor.z + n,
+            })),
       },
       repairs: [
         {
@@ -295,15 +304,26 @@ export async function fieldClimbTrial(
                   "fill 17 208 -13 17 208 -11 wheat[age=6]",
                 ]
               : ["setblock 17 208 -13 wheat[age=7]"]),
+      ...(screened
+        ? [
+            "setblock 18 208 -12 cobblestone",
+            "setblock 17 207 -12 farmland[moisture=7]",
+            "setblock 17 208 -12 wheat[age=0]",
+            "setblock 18 207 -11 farmland[moisture=7]",
+            "setblock 18 208 -11 wheat[age=0]",
+          ]
+        : []),
       "setblock 16 208 -12 crafting_table",
       "clear " + bot,
       "tp " +
         bot +
         (deficit
           ? " 16.5 208 -13.5 -90 0"
-          : margin || washout
-            ? " 15.5 208 -12.5 -90 0"
-            : " 6.5 176 -15.5 90 0"),
+          : screened
+            ? " 18.31 208 -10.5 180 0"
+            : margin || washout
+              ? " 15.5 208 -12.5 -90 0"
+              : " 6.5 176 -15.5 90 0"),
       ...[
         deficit
           ? "stone_hoe"
@@ -345,7 +365,8 @@ export async function fieldClimbTrial(
       (start.stock.wheat ?? 0) !== (deficit || stage === "unripe" ? 0 : 2) ||
       w.cropAge(crop) !==
         (washout || trampled ? null : delayed || deficit ? 6 : 7) ||
-      w.foodCrops().length !== (margin || (deficit && !trampled) ? 1 : 0)
+      w.foodCrops().length !==
+        (screened ? 2 : margin || (deficit && !trampled) ? 1 : 0)
     )
       throw new SmokeError("WORLD_FIXTURE_FAILED");
     const first = room.provision(sight, () => false, "preview");
@@ -359,8 +380,13 @@ export async function fieldClimbTrial(
         first.op.position.y <= work.y)
     )
       return false;
+    if (screened) {
+      checkpoint("field-visible-" + String(w.visibleFloor(crop)));
+      if (w.visibleFloor(crop)) throw new SmokeError("WORLD_FIXTURE_FAILED");
+    }
     if (
       washout &&
+      !screened &&
       (first?.op?.kind !== "place" ||
         first.op.item !== "wheat_seeds" ||
         key(first.op.position) !== key(crop))
@@ -421,6 +447,13 @@ export async function fieldClimbTrial(
           low = Math.min(low, a.bodyEvidence.after.health ?? low);
           if (op.kind === "move_to" && a.status === "interrupted") return false;
         }
+        if (
+          screened &&
+          op.kind === "place" &&
+          op.item === "wheat_seeds" &&
+          a.status !== "successful"
+        )
+          return false;
         if (a.status !== "successful") continue;
         if (op.kind === "move_to") {
           if (y < high - 2) return false;
@@ -470,6 +503,16 @@ export async function fieldClimbTrial(
             )) !== 3
           )
             return false;
+          if (screened) {
+            await r.command(
+              "execute store success score #sown fixture if block 17 208 -13 wheat[age=0] if block 17 208 -12 wheat if block 18 208 -11 wheat if block 18 208 -12 cobblestone",
+            );
+            if (
+              (await readScore(r, "#sown", "fixture")) !== 1 ||
+              first?.op?.kind !== "move_to"
+            )
+              return false;
+          }
           await r.command("setblock 17 208 -13 wheat[age=7]");
           checkpoint("field-restored");
           ripened = true;

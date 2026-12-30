@@ -747,6 +747,10 @@ it.each([
 });
 
 it.each([
+  "screened",
+  "on plot",
+  "other row",
+  "hidden locked",
   "lost",
   "flooded",
   "crater",
@@ -784,7 +788,7 @@ it.each([
     placed: ["chest", "crafting_table"],
     visits: 1,
   };
-  if (mode === "locked") s.locks = ["place"];
+  if (mode === "locked" || mode === "hidden locked") s.locks = ["place"];
   if (mode === "protected" || mode === "reserved")
     s.zones = [
       {
@@ -813,14 +817,30 @@ it.each([
     blocks.set(key({ ...anchor, x: 2 }), "farmland");
     if (mode === "partial") blocks.set(key({ ...plant, x: 2 }), "wheat");
   }
+  const hidden = ["screened", "on plot", "other row", "hidden locked"].includes(
+    mode,
+  );
+  if (mode === "other row") blocks.set(key({ ...anchor, z: 3 }), "farmland");
+  if (hidden) {
+    blocks.set(key({ ...plant, z: 1 }), "cobblestone");
+    blocks.set(key({ ...anchor, x: -1 }), "dirt");
+    blocks.set(key({ ...plant, x: -1 }), "air");
+    blocks.set(key({ ...plant, x: -1, y: 71 }), "air");
+  }
   const room = new ControlRoom(
     store,
     {
       ...world,
       foodCrops: () => [],
+      visibleFloor: (p) => !hidden || p.z === 3,
       context: () => ({
         ...world.context(),
-        position: mode === "remote" ? work : { ...origin, x: 0.5, z: 0.5 },
+        position:
+          mode === "on plot" || mode === "other row"
+            ? plant
+            : mode === "remote"
+              ? work
+              : { ...origin, x: 0.5, z: 0.5 },
         health: 13,
         food: 16,
         stock: {
@@ -853,6 +873,26 @@ it.each([
         } as unknown as PlayerBodyObservation)
       : view;
   const action = room.provision(observation, () => false);
+  if (mode === "screened") {
+    expect(action).toMatchObject({
+      garden: anchor,
+      op: {
+        kind: "move_to",
+        position: { x: -0.5, y: 70, z: 2.5 },
+        range: 0.65,
+      },
+    });
+    return;
+  }
+  if (mode === "other row") {
+    expect(action?.op).toMatchObject({
+      kind: "place",
+      item: "wheat_seeds",
+      position: { ...plant, z: 3 },
+    });
+    return;
+  }
+  if (hidden) expect(action ?? {}).not.toHaveProperty("garden");
   if (
     mode === "flooded" ||
     mode === "crater" ||

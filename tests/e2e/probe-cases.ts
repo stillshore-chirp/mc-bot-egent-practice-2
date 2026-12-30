@@ -184,6 +184,7 @@ export const cases = [
   "garden-recovery",
   "field-trampled",
   "field-deficit",
+  "field-screened",
   "field-washout",
   "field-flooded",
   "field-starving",
