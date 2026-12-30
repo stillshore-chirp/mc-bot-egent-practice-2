@@ -378,8 +378,10 @@ export async function blastAlleyTrial(
   r: LocalRcon,
   bot: string,
   owner: string,
-  crossing: boolean | "elbow" = false,
+  variant: boolean | "elbow" | "lower" = false,
 ) {
+  const lower = variant === "lower";
+  const crossing = lower ? false : variant;
   const store = CompanionStore.open(":memory:");
   const dimension = client.survey.context().dimension;
   const enemy = "@e[type=creeper,tag=alley_pursuit,limit=1]";
@@ -436,6 +438,17 @@ export async function blastAlleyTrial(
     checkpoint("alley-plan-" + (plan?.op?.kind ?? "none"));
     if (!plan || !("repair" in plan) || plan.op?.kind !== "move_to")
       throw new SmokeError("WORLD_FIXTURE_FAILED");
+    // Change the side lane after selecting the repair, before the threat.
+    // The retreat must use the current surface rather than the prior plan.
+    if (lower) {
+      for (const cmd of [
+        "fill 0 205 1 0 205 3 stone",
+        "fill 0 206 1 0 207 3 air",
+        "setblock 0 206 4 glass",
+        "setblock 0 207 4 air",
+      ])
+        await r.command(cmd);
+    }
     if (crossing) {
       await r.command("effect give " + bot + " instant_damage 1 1");
       await r.command(
@@ -517,7 +530,22 @@ export async function blastAlleyTrial(
         "crossing-advance-" +
           ((await readServerPosition(r, enemy)).z - before.z).toFixed(1),
       );
+    } else if (lower) {
+      // Once the player drops out of sight the pursuer can wander back.
+      // Confirm actual pursuit on the upper ledge before starting the move.
+      for (let i = 0; i < 15; i++) {
+        await delay(100);
+        const current = await readServerPosition(r, enemy);
+        if (current.x - before.x >= 1) break;
+      }
     } else await delay(250);
+    const approach = lower
+      ? (await readServerPosition(r, enemy)).x - before.x
+      : 0;
+    if (lower) {
+      checkpoint("alley-approach-" + approach.toFixed(1));
+      if (approach < 1) throw new SmokeError("WORLD_FIXTURE_FAILED");
+    }
     const sprint = { escapeSprint: true };
     const walk = body.execute(step, undefined, true, {
       ...sprint,
@@ -539,6 +567,11 @@ export async function blastAlleyTrial(
     const turn = await readServerPosition(r, bot);
     if (turn.z < 1 || turn.z - from.z < 0.9)
       throw new SmokeError("MOVE_NOT_CONFIRMED");
+    if (lower) {
+      checkpoint("alley-level-" + turn.y.toFixed(1));
+      if (Math.abs(turn.y - 206) > 0.1)
+        throw new SmokeError("MOVE_NOT_CONFIRMED");
+    }
     checkpoint("alley-turn-" + String(Math.floor(turn.z)));
     // Follow the original repair approach down the lane. Replan the actual
     // placement from fresh observations without teleporting either actor.
@@ -546,7 +579,9 @@ export async function blastAlleyTrial(
     const end = await readServerPosition(r, bot);
     const after = await readServerPosition(r, enemy);
     const gap = Math.hypot(end.x - after.x, end.z - after.z);
-    const advance = crossing ? after.z - before.z : after.x - before.x;
+    const advance = crossing
+      ? after.z - before.z
+      : Math.max(approach, after.x - before.x);
     const survived = async () => {
       const health = (await body.observe()).self.health;
       return crossing
