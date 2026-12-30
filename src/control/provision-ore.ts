@@ -334,10 +334,10 @@ export function visibleMinerals(
         p = { x, y, z };
       const op = { kind: "dig", position: p } as const,
         phase = "露出鉱物を採掘";
-      // Collect what is in reach without adding a detour before repairs.
+      // Local repairs already took precedence above. A remote job must
+      // not change whether the same visible vein is worth approaching.
       let reject: OreOutcome | undefined;
-      if (s.repairs.length && range(c.position, p) > 4) reject = "repair";
-      else if (restricted(p) || protectedWall(s, c.dimension, p))
+      if (restricted(p) || protectedWall(s, c.dimension, p))
         reject = "protected";
       else if (w.block(p) !== b.name) reject = "changed";
       else if (supportsPlayer(w, c, s, p)) reject = "support";

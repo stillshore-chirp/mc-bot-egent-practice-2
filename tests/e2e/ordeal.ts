@@ -75,6 +75,7 @@ import {
   surfaceFurnaceTrial,
   workshopPickTrial,
   ironArrivalTrial,
+  remoteRepairOreTrial,
   ironDetourTrial,
   ironStackTrial,
   mineralStackTrial,
@@ -573,6 +574,7 @@ export async function verifyOrdeal(
       "surface-furnace": () => surfaceFurnaceTrial(client, body, r, bot),
       "return-batch": () => surfaceFurnaceTrial(client, body, r, bot, true),
       "iron-arrival": () => ironArrivalTrial(client, body, r, bot),
+      "ore-approach": () => remoteRepairOreTrial(client, body, r, bot),
       "ore-screen": () => ironArrivalTrial(client, body, r, bot, true),
       "ore-corner": () => ironArrivalTrial(client, body, r, bot, "corner"),
       "iron-approach": () =>

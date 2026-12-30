@@ -45,6 +45,130 @@ function startMineTrip(store: CompanionStore) {
   );
 }
 
+// The first ore is outside direct reach. Its removal reveals a second
+// mineral, so continuing the trip requires a fresh observation and dig.
+export async function remoteRepairOreTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+) {
+  const store = CompanionStore.open(":memory:");
+  startMineTrip(store);
+  const remote = { x: -4, y: 208, z: -15 };
+  const ore = { x: 17, y: 208, z: -15 };
+  const next = { ...ore, x: 18 };
+  try {
+    const state = roomSchema.parse(store.readRoom());
+    state.repairs.push({
+      position: remote,
+      dimension: "overworld",
+      item: "stone",
+      evidence: "design",
+      at: Date.now() - 15000,
+    });
+    store.writeRoom(state);
+    for (const cmd of [
+      "fill -5 207 -17 20 207 -13 stone",
+      "fill -5 208 -17 20 211 -13 air",
+      "setblock 17 208 -15 diamond_ore",
+      "setblock 18 208 -15 coal_ore",
+      "tp " + bot + " 10.5 208 -14.5 -90 9",
+      "clear " + bot,
+      "item replace entity " + bot + " weapon.mainhand with iron_pickaxe",
+      "give " + bot + " bread 8",
+      "give " + bot + " torch 12",
+      "give " + bot + " iron_sword",
+    ])
+      await r.command(cmd);
+    await delay(1100);
+    const room = makeRoom(client, store);
+    let mined = false;
+    for (let i = 0; i < 10; i++) {
+      const view = await body.observe();
+      const inSight = view.perception.blocks.some(
+        (b) => b.name === "diamond_ore" && key(b.position) === key(ore),
+      );
+      const step = room.provision(view, () => false, "selection");
+      const op = step?.op;
+      checkpoint(
+        "ore-approach-" +
+          (step?.oreSight ?? "none") +
+          "-" +
+          (op?.kind ?? "idle"),
+      );
+      if (
+        !i &&
+        (!inSight ||
+          (await readServerPosition(r, bot)).x > 11 ||
+          (await readInventoryCount(r, bot, "diamond", "#ore", "fixture")) !==
+            0)
+      )
+        throw new SmokeError("WORLD_FIXTURE_FAILED");
+      if (
+        !step ||
+        !op ||
+        (!i &&
+          (step.oreSight !== "camera" ||
+            op.kind !== "move_to" ||
+            key(cell(op.position)) !== key(ore)))
+      )
+        return false;
+      if (op.kind === "dig") {
+        const target = mined ? next : ore;
+        if (
+          key(op.position) !== key(target) ||
+          step.oreSight !== "camera" ||
+          (!mined && (!inSight || (await readServerPosition(r, bot)).x < 13))
+        )
+          return false;
+      } else if (
+        !["move_to", "look", "collect_item", "equip"].includes(op.kind)
+      )
+        return false;
+      await room.supply(
+        step,
+        async (action, _phase, _expected, confirmDig) => {
+          const result = await body.execute(
+            action,
+            undefined,
+            false,
+            confirmDig ? { confirmDig } : undefined,
+          );
+          if (result.status !== "successful")
+            throw new SmokeError("MOVE_NOT_CONFIRMED");
+          return body.observe();
+        },
+        () => true,
+      );
+      await delay(650);
+      if (op.kind === "dig") mined = true;
+      const world = client.survey;
+      if (
+        mined &&
+        world.context().stock.diamond === 1 &&
+        world.context().stock.coal === 1
+      ) {
+        checkpoint("ore-approach-diamond-and-coal");
+        return (
+          world.block(ore) === "air" &&
+          world.block(next) === "air" &&
+          world.block(remote) === "air" &&
+          roomSchema
+            .parse(store.readRoom())
+            .repairs.some((q) => key(q.position) === key(remote)) &&
+          (await readInventoryCount(r, bot, "diamond", "#ore", "fixture")) ===
+            1 &&
+          (await readInventoryCount(r, bot, "coal", "#ore", "fixture")) === 1
+        );
+      }
+    }
+    return false;
+  } finally {
+    store.close();
+  }
+}
+
 export async function oreClimbTrial(
   client: MineflayerClient,
   body: PlayerBody,
