@@ -1135,6 +1135,7 @@ export async function mealReturnTrial(
     | "berries"
     | "pantry"
     | "furnace"
+    | "sighting"
     | "reserve"
     | "recovering"
     | "choice"
@@ -1142,15 +1143,16 @@ export async function mealReturnTrial(
     | "work" = "bread",
 ) {
   const wild = source !== "bread",
+    sighting = source === "sighting",
     work = source === "work",
     recovering = source === "recovering",
     onFurnace = source === "furnace",
     pantry = source === "pantry" || onFurnace,
-    reserve = source === "reserve" || recovering || pantry,
+    reserve = sighting || source === "reserve" || recovering || pantry,
     second = source === "second",
     emergency = reserve || source === "choice" || second;
   const store = CompanionStore.open(":memory:", { ownerUsername: owner });
-  const home = { x: wild ? 10 : 16, y: 208, z: -16 },
+  const home = { x: sighting ? -10 : wild ? 10 : 16, y: 208, z: -16 },
     anchor = { x: 18, y: pantry ? 224 : 207, z: -16 };
   store.writeRoom(
     roomSchema.parse({
@@ -1274,12 +1276,18 @@ export async function mealReturnTrial(
     await r.command(
       "damage " +
         bot +
-        (recovering
-          ? " 11 minecraft:generic"
-          : emergency
-            ? " 16 minecraft:generic"
-            : " 13 minecraft:generic"),
+        (sighting
+          ? " 9 minecraft:generic"
+          : recovering
+            ? " 11 minecraft:generic"
+            : emergency
+              ? " 16 minecraft:generic"
+              : " 13 minecraft:generic"),
     );
+    if (sighting)
+      await r.command(
+        'summon husk 20.5 208 -15.5 {NoAI:1b,IsBaby:0b,PersistenceRequired:1b,Tags:["meal_sighting"]}',
+      );
     if (second)
       await r.command(
         'summon item 12.5 208 -15.5 {Item:{id:"minecraft:sweet_berries",count:1},Motion:[0.0d,0.0d,0.0d]}',
@@ -1295,7 +1303,7 @@ export async function mealReturnTrial(
       (start.self.food ?? 20) >= 18 ||
       (emergency &&
         (start.self.food !== 15 ||
-          start.self.health !== (recovering ? 9 : 4) ||
+          start.self.health !== (sighting ? 11 : recovering ? 9 : 4) ||
           (client.survey.context().stock.rotten_flesh ?? 0) !==
             (pantry ? 0 : 6))) ||
       (wild
@@ -1305,6 +1313,24 @@ export async function mealReturnTrial(
           ) || !client.survey.baseChests().some((p) => p.x === -12))
     )
       throw new SmokeError("WORLD_FIXTURE_FAILED");
+    if (sighting) {
+      const [enemy, other] = visibleThreats(start, owner);
+      if (
+        other ||
+        enemy?.name !== "husk" ||
+        Math.abs(enemy.distance - 10) > 0.1
+      )
+        throw new SmokeError("WORLD_FIXTURE_FAILED");
+      // With no held meal to recheck, the same view should lead home.
+      const back = room.provision(start, () => false, "preview");
+      if (
+        !back?.retreat ||
+        back.op?.kind !== "move_to" ||
+        back.op.position.x >= 0
+      )
+        throw new SmokeError("WORLD_FIXTURE_FAILED");
+      checkpoint("recover-visible-10");
+    }
     if (work) {
       const back = room.provision(start, () => false);
       if (!back?.retreat || back.op?.kind !== "move_to") return false;
@@ -1366,6 +1392,28 @@ export async function mealReturnTrial(
         to: new Date().toISOString(),
         limit: 60,
       }).records;
+      if (sighting && !fed) {
+        const meal = ops.find(
+          (e) => e.operation.kind === "consume" && e.status === "successful",
+        );
+        if (!meal && c.position.x < 10) {
+          checkpoint("recover-left-before-meal");
+          return false;
+        }
+        if (meal) {
+          const pos = meal.bodyEvidence.before.position;
+          if (
+            !pos ||
+            Math.floor(pos.x) !== 10 ||
+            Math.floor(pos.z) !== -16 ||
+            meal.operation.kind !== "consume" ||
+            meal.operation.item !== "rotten_flesh" ||
+            c.food < 18
+          )
+            return false;
+          checkpoint("recover-fed-at-origin");
+        }
+      }
       if (onFurnace) {
         const open = ops.find((o) => o.operation.kind === "open_window");
         if (open) {
@@ -1564,6 +1612,7 @@ export async function mealReturnTrial(
   } finally {
     await runtime.shutdown();
     store.close();
+    if (sighting) await r.command("kill @e[tag=meal_sighting]");
   }
 }
 

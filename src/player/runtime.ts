@@ -1782,16 +1782,18 @@ export class CompanionRuntime {
       if (
         this.#room?.mode === "auto" &&
         this.#body.worksite &&
-        this.#escape.atMeal(
-          observation,
-          visibleThreats(observation, this.#ownerUsername),
-          Date.now(),
-        ) &&
-        this.#meals.priority(observation, this.#room) === "eat" &&
         this.#room.permits({ kind: "consume" }, observation.dimension)
       ) {
-        this.#fireWake({ reason: "Check separation before periodic meal" });
-        return;
+        const mobs = visibleThreats(observation, this.#ownerUsername);
+        const priority = this.#meals.priority(observation, this.#room);
+        if (
+          (priority === "eat" &&
+            this.#escape.atMeal(observation, mobs, Date.now())) ||
+          (priority === "check-reserve" && mobs.length > 0)
+        ) {
+          this.#fireWake({ reason: "Check separation before periodic meal" });
+          return;
+        }
       }
       this.#maintenanceActionInFlight = true;
       let finishMaintenanceAction!: () => void;

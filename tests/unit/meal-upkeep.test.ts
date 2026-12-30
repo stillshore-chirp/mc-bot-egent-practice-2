@@ -99,3 +99,25 @@ it.each(["recovered", "hurt", "danger", "hungry", "timeout", "failed"])(
     expect(meals.recovering(healing, now + 11500)).toBe(false);
   },
 );
+
+it.each([
+  ["zombie", 9.87, "check-reserve"],
+  ["zombie", 4.5, "provision"],
+  ["creeper", 8, "provision"],
+  ["skeleton", 10, "provision"],
+] as const)(
+  "rechecks emergency food with %s at %s blocks",
+  (name, distance, priority) => {
+    const { meals, inventory } = fixture();
+    const v = makeObservation({
+      health: 6,
+      food: 13,
+      inventory,
+      nearbyHostiles: makeNearbyHostiles([
+        { ...hostileEntity(4, distance), name },
+      ]),
+    });
+    expect(meals.priority(v, { permits: () => true })).toBe(priority);
+    expect(meals.priority(v, { permits: () => false })).toBe("provision");
+  },
+);
