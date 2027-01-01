@@ -1,23 +1,23 @@
 {
-  "checksum": "c62a252103e60469261d687bf7398e31226cb079442727b9c93c208f1bdf158a",
-  "inputs": "3b33b4d58cad92ccfc801e5797cfab10a7c894c98cf19bd4232caaa0995213b5",
+  "checksum": "b3fa37aa92eb649a28afe5cacd8bdf650378aaade5aab9efe2050433433cff0b",
+  "inputs": "2192d56380358d96fe95ca9efa513056953d2fc76d674d08fac69f3cbcd06989",
   "meta": {
-    "started": "2027-01-01T11:11:42.218Z",
-    "elapsedMs": 1496741,
-    "revision": "97ba52a7e0be8d31991765f2d6e40a50f0c92ec7",
+    "started": "2027-01-01T18:13:33.675Z",
+    "elapsedMs": 1449810,
+    "revision": "53b13c842464d42a31c48e05b287fe34cdb36663",
     "environment": "af1ef126d894e554c9a4ce83dbecd89c3514bfb1361d58591e56971e17b2cea2",
-    "core": "e9b49a8ff775e086e1a69084f34cbb8279b226d4e0581bf41744015158aa16ac",
+    "core": "f2c521d6e0353406574fac6b3479bceff961dbf6cfdece7830427719e1ceff87",
     "byScene": {
-      "kiln": "40268a813fc2c0abfeb5b11a7051ed238b0ad7932cd3756316e9cc253f444a11",
-      "lower": "193e888657bd0f99e9cb74cb6e45ac02bbfad4183b37c151e0125603014b7e58",
-      "rock": "1045563149220ae6bacec8f2bd43f79eee15d4f938454b54d36da63487b02807",
-      "timber": "3494ba98d28b457d7f2fcd1fa611373262ed0fa8b5335535860766fc9a66bd6d",
-      "repairs": "95c15f48f600bf17c432889815ac167f716b1e452ef06415c88325fa77cca62a",
-      "storage": "83857c47165d99e44bb6e2242734e2ae79fbc6e81326a443bf07816ee5cef99a",
-      "escape": "019f1b931fc49e87b0820183c75dfaa7bb1cddbc856bed652b943e06d5c4832f"
+      "kiln": "16c73737388a6f544083723535164aaf6da6a7379ae26e0616a05b0c8e8eac9a",
+      "lower": "39f9d40c9d40038fd1a966b0a1ae6e728f9be5d91dbbee15bfd711574279ce1b",
+      "rock": "a3164e0bf5dc6db319c991a779f1efa098c2064f406a2ac71196445e68fc9ed5",
+      "timber": "ecd09ff9c16ce405dbfdff7cac570d91a07a3e4527bf05049592e8b35adcd942",
+      "repairs": "626bb0984af1fee1df169211f649bf08d6d8df99142180977e15cbebda678738",
+      "storage": "1f8eb90f49f9643ddd52d5996cc65c3706973a4c081837f06fc07e858ebd6d7e",
+      "escape": "5985c0dd2bfd64ceea26e03915db770c5607e57c77247e10c0aef37a557fb84e"
     }
   },
-  "completed": "2027-01-01T11:36:38.961Z",
+  "completed": "2027-01-01T18:37:43.496Z",
   "result": {
     "status": "pass",
     "scope": "isolated-local-minecraft-no-provider",
@@ -49,11 +49,11 @@
         "beforeRestVisits": 1,
         "torchLight": 14,
         "peakDistance": 40,
-        "found": 31,
-        "acquired": 32,
+        "found": 25,
+        "acquired": 26,
         "crafted": true,
         "worn": 1,
-        "steps": 285
+        "steps": 272
       }
     },
     "cleanup": {
