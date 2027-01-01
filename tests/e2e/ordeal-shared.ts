@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { lstat, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { inflateSync } from "node:zlib";
 import nbt from "prismarine-nbt";
@@ -50,17 +50,26 @@ export interface OrdealResult {
 export async function savedLight(serverDirectory: string, p: Point) {
   const x = p.x >> 4;
   const z = p.z >> 4;
-  const data = await readFile(
-    join(
-      serverDirectory,
-      "companion-fixture",
-      "dimensions",
-      "minecraft",
-      "overworld",
-      "region",
-      `r.${x >> 5}.${z >> 5}.mca`,
-    ),
-  );
+  // Direct 1.21.11 and dimension-scoped Paper store the same overworld
+  // under different roots. Select by directory, never by which file passes.
+  const world = join(serverDirectory, "companion-fixture");
+  const regions = [];
+  for (const path of [
+    join(world, "region"),
+    join(world, "dimensions", "minecraft", "overworld", "region"),
+  ]) {
+    const info = await lstat(path).catch((error: unknown) => {
+      if (error instanceof Error && "code" in error && error.code === "ENOENT")
+        return undefined;
+      throw error;
+    });
+    if (!info) continue;
+    if (!info.isDirectory()) throw new SmokeError("WORLD_FIXTURE_FAILED");
+    regions.push(path);
+  }
+  if (regions.length !== 1 || !regions[0])
+    throw new SmokeError("WORLD_FIXTURE_FAILED");
+  const data = await readFile(join(regions[0], `r.${x >> 5}.${z >> 5}.mca`));
   const start = data.readUIntBE(((x & 31) + (z & 31) * 32) * 4, 3) * 4096;
   if (!start || data[start + 4] !== 2)
     throw new SmokeError("SERVER_READBACK_MISMATCH");
