@@ -1,6 +1,7 @@
 """Read-only checks. Never infer completion from a PR, a test run or a checklist."""
 import argparse
 import base64
+import functools
 import hashlib
 import json
 import os
@@ -273,6 +274,12 @@ def verify_remote(repo, number, complete, start=False):
             parents[n] = ancestry(repo, n, start and n == number)
         return parents[n]
 
+    # Each child must be reachable from its parent. Read and validate all
+    # pages once per parent, never carry the snapshot into a later check.
+    @functools.cache
+    def children_of(n):
+        return child_list(root + str(n), read(n))
+
     def visit(n, done, chain, expected=None):
         require(n not in chain, "依存関係の循環")
         issue = read(n)
@@ -293,11 +300,10 @@ def verify_remote(repo, number, complete, start=False):
                 require(linked != n, "自己参照")
                 read(linked)
             if rel["parent"]:
-                require(any(c["number"] == n for c in child_list(
-                    root + str(rel["parent"]), read(rel["parent"]))), "親から辿れません")
+                require(any(c["number"] == n for c in children_of(rel["parent"])), "親から辿れません")
         if expected is not None:
             require(parent(n) == expected, "子からの所属が不一致")
-        children = child_list(root + str(n), issue) if done else []
+        children = children_of(n) if done else []
         # Preserve old, closed live evidence. Reopened or newly accepted
         # actions declare their scope before completion.
         check_issue(n, text, done, children, legacy=n < 850 and (
@@ -319,7 +325,7 @@ def verify_remote(repo, number, complete, start=False):
                     current = read(child_id)
                     rel = relation(current["body"], True)
                     require(not set(rel["blocks"]).intersection(chain | {n})
-                            and not child_list(root + str(child_id), current),
+                            and not children_of(child_id),
                             "独立追跡に目標の阻害または子課題あり")
                     require(parent(child_id) == n and rel["parent"] == n, "独立追跡の所属が不一致")
                     continue

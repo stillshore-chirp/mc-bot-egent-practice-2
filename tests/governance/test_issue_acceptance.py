@@ -224,6 +224,40 @@ class Graph(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.check(1)
 
+    def test_full_page_of_siblings_shares_only_this_checks_verified_listing(self):
+        from unittest.mock import patch
+        from scripts.issue_acceptance import api
+
+        self.items[1]["sub_issues_summary"]["total"] = 100
+        siblings = []
+        for n in range(10, 110):
+            self.parent[n] = 1
+            self.items[n] = dict(self.items[2], number=n,
+                body=self.items[2]["body"].replace("#2", f"#{n}"),
+                url=f"https://api.github.com/repos/owner/repo/issues/{n}",
+                sub_issues_summary={"total": 0})
+            siblings.append(self.items[n])
+
+        pages = []
+        def request(path):
+            if "/sub_issues?" not in path:
+                return api(path)
+            if "/issues/1/" in path:
+                pages.append(path)
+                return siblings if path.endswith("page=1") else []
+            return []
+
+        with patch("scripts.issue_acceptance.api", side_effect=request):
+            self.check(1)
+            self.assertEqual(len(pages), 2)  # Full page plus end of list.
+            self.items[109]["body"] = START
+            with self.assertRaises(ValueError):
+                self.check(1)
+            self.assertEqual(len(pages), 4)
+            siblings.pop()
+            with self.assertRaisesRegex(ValueError, "子課題の件数不一致"):
+                self.check(1)
+
     def test_missing_page_and_api_error(self):
         from unittest.mock import patch
         from scripts.issue_acceptance import child_list
