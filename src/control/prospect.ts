@@ -1267,6 +1267,34 @@ export class Prospect {
   get undergroundWork() {
     return !!this.opening || !!this.wallStop || !!this.branch;
   }
+  // A workshop can be deep underground itself. Its vertical offset
+  // alone cannot distinguish the workshop from a previously visited
+  // working tread. Require the actual stop, never just a nearby marker.
+  revisitedLanding(c: Context, e: Experience, now: number) {
+    const here = cell(c.position);
+    if (
+      !this.wallStop ||
+      !this.home ||
+      this.relayEntry ||
+      this.misses ||
+      this.dimension !== c.dimension ||
+      e.dimension !== c.dimension ||
+      !e.depart ||
+      !canWorkAtDepth(this.home, here.y, this.resumedFace) ||
+      !onIronLevel(this.home, here.y)
+    )
+      return false;
+    if (this.branch) return true;
+    if (!e.alarm || distance(here, this.wallStop) !== 0) return false;
+    const stop = address(this.galleryStop ? "gallery" : "stairs", here);
+    return e.sites.some(
+      (s) =>
+        s.key === stop &&
+        s.at >= (e.depart ?? now) &&
+        s.at <= now &&
+        s.result === "再訪・目標差分なし",
+    );
+  }
   branchStep(
     w: World,
     c: Context,

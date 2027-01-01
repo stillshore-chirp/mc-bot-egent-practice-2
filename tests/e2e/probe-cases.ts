@@ -293,6 +293,7 @@ export const cases = [
   "ledge-bank",
   "ledge-shut",
   "grass-bank",
+  "dry-landing",
   "relay-drop",
   "field-exit",
   "auto-iron",

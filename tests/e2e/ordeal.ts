@@ -218,6 +218,7 @@ import {
   mineHutTrial,
   tableTrial,
   workbenchTrial,
+  landingTrial,
   workshopTrial,
 } from "./ordeal-workshop.js";
 
@@ -942,6 +943,7 @@ export async function verifyOrdeal(
       "wading-store": () => wadingStoreTrial(client, body, r, bot),
       "auto-iron": () =>
         automaticIronTrial(client, body, r, bot, owner, create),
+      "dry-landing": () => landingTrial(client, body, r, bot, owner),
       "relay-drop": () => workshopTrial(client, body, r, bot, owner, true),
       "shore-contact": () =>
         shoreContactTrial(client, body, r, bot, owner, create),
