@@ -286,30 +286,67 @@ function siteNear(p: Point, map: Worksite) {
   return null;
 }
 
+const air = (name: string | null) => name === "air" || name === "cave_air";
+const walkable = (terrain: Worksite, feet: Point) =>
+  air(terrain.cell(feet)) &&
+  air(terrain.cell(offset(feet, 0, 1, 0))) &&
+  /^(?:stone|deepslate|andesite|diorite|granite|tuff|dirt|grass_block|gravel|sand|sandstone|cobblestone|moss_block|calcite|netherrack)$/.test(
+    terrain.cell(offset(feet, 0, -1, 0)) ?? "",
+  );
+
+// While a shooter is still nearby, favor another observed way out of cover.
+// Do not count an unavailable optional walk as a failed attempt.
+export function onwardHeading(
+  w: Work,
+  view: View,
+  terrain: Worksite,
+  from: Point,
+) {
+  const here = floor(view.self.position);
+  for (let turn = 0; turn < 4; turn++) {
+    const direction = (w.direction + turn) % 4;
+    const [dx, dz] = heading(direction);
+    if (dx * (from.x - here.x - 0.5) + dz * (from.z - here.z - 0.5) > 0.5)
+      continue;
+    let steps = 0;
+    while (
+      steps < 6 &&
+      walkable(terrain, offset(here, (steps + 1) * dx, 0, (steps + 1) * dz))
+    )
+      steps++;
+    if (steps === 6) return direction;
+  }
+}
+function heading(direction: number) {
+  const angle = ((direction % 4) * Math.PI) / 2;
+  return [Math.round(Math.cos(angle)), Math.round(Math.sin(angle))] as const;
+}
 function walk(w: Work, v: View, terrain?: Worksite): PlayerOperation {
-  const angle = [0, Math.PI / 2, Math.PI, -Math.PI / 2][w.direction % 4] ?? 0;
-  const dx = Math.round(Math.cos(angle)),
-    dz = Math.round(Math.sin(angle));
+  const [dx, dz] = heading(w.direction);
   const here = floor(v.self.position);
   if (terrain) {
     // Use a nearby height only when we can see a supported two-block gap.
     // Pathfinder still decides reachability, detours and permissible drops.
     const ahead = offset(here, 6 * dx, 0, 6 * dz);
-    const air = (name: string | null) => name === "air" || name === "cave_air";
     for (const dy of [0, 1, -1, 2, -2, 3, -3]) {
       const feet = offset(ahead, 0, dy, 0);
-      if (!air(terrain.cell(feet)) || !air(terrain.cell(offset(feet, 0, 1, 0))))
-        continue;
-      const floorName = terrain.cell(offset(feet, 0, -1, 0));
-      if (
-        !floorName ||
-        !/^(?:stone|deepslate|andesite|diorite|granite|tuff|dirt|grass_block|gravel|sand|sandstone|cobblestone|moss_block|calcite|netherrack)$/.test(
-          floorName,
+      if (walkable(terrain, feet))
+        return dy === 0 ? go(offset(here, 8 * dx, 0, 8 * dz), 2) : go(feet, 1);
+    }
+    // A bend can be closer than the ordinary target's acceptance radius
+    // allows. Aim at its center, only on a continuous observed approach.
+    if (air(terrain.cell(offset(ahead, 0, -1, 0)))) {
+      for (let i = 1; i < 6; i++) {
+        const step = offset(here, i * dx, 0, i * dz);
+        if (!walkable(terrain, step)) break;
+        if (
+          i >= 2 &&
+          air(terrain.cell(offset(step, dx, -1, dz))) &&
+          (walkable(terrain, offset(step, -dz, 0, dx)) ||
+            walkable(terrain, offset(step, dz, 0, -dx)))
         )
-      )
-        continue;
-      if (dy !== 0) return go(feet, 1);
-      break;
+          return go(step, 0.4);
+      }
     }
   }
   return go(offset(here, 8 * dx, 0, 8 * dz), 2);

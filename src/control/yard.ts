@@ -52,7 +52,7 @@ const paving = (name: string) =>
 function openAbove(w: World, p: Point) {
   return w.block(offset(p)) === "air" && w.block(offset(p, 0, 2)) === "air";
 }
-function walkableGap(w: World, p: Point) {
+export function walkableGap(w: World, p: Point) {
   return (
     openAbove(w, p) &&
     /^(?:dirt|grass_block|stone|andesite|diorite|granite|deepslate|tuff)$/u.test(

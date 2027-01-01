@@ -3,6 +3,8 @@ import { probeIndex } from "../../scripts/ordeal-index.js";
 import { expect, it } from "vitest";
 import {
   bridgeMismatch,
+  routeStopFailure,
+  routeFailureStage,
   diamondMismatch,
   diamondStages,
   junctionProgress,
@@ -160,4 +162,17 @@ it("maps each registered probe to a trial and rejects missing or duplicate dispa
   expect(() =>
     probeIndex(source.replace("() => tableTrial(", "() => unknownTrial(")),
   ).toThrow(/target/u);
+});
+
+it("keeps both server samples within the existing endpoint tolerance", () => {
+  expect(routeStopFailure(0.5, 0)).toBeUndefined();
+  expect(routeStopFailure(0, 0.5)).toBeUndefined();
+  expect(routeStopFailure(0.501, 0.1)).toBe("route-late");
+  expect(routeStopFailure(0.3, 0.501)).toBe("route-drift");
+  expect(routeStopFailure(1, 1)).toBe("route-missed");
+  expect(routeStopFailure(NaN, 0)).toBe("route-unreadable");
+  expect(routeFailureStage("ordeal-stage route-late extra")).toBeUndefined();
+  expect(
+    routeFailureStage("ordeal-stage route-out\nordeal-stage route-drift\n"),
+  ).toBe("route-drift");
 });

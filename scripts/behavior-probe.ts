@@ -5,6 +5,7 @@ import {
   parseProbe,
   cases,
   pickupFailureStage,
+  routeFailureStage,
 } from "../tests/e2e/probe-cases.js";
 const args = process.argv.slice(2);
 const probe = parseProbe(args);
@@ -72,7 +73,9 @@ if (args.length === 1 && args[0] === "--list") {
       stage:
         code === "ITEM_COLLECTION_NOT_CONFIRMED"
           ? pickupFailureStage(run.stdout)
-          : undefined,
+          : !passed && id === "route-lighting"
+            ? routeFailureStage(run.stdout)
+            : undefined,
       elapsedMs: Math.round(performance.now() - start),
     }),
   );

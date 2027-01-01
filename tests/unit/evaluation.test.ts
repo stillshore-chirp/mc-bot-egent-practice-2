@@ -909,3 +909,48 @@ it("records the exposed stop even when cover and patrol are never reached", () =
     expect(row?.values).not.toHaveProperty("entityId");
   }
 });
+
+it.each([
+  "return-shots",
+  "return-mirror",
+  "return-resume",
+  "return-quiet",
+  "return-blocked",
+  "return-clear",
+])(
+  "retains construction and later re-exposure as separate facts in %s",
+  (scenario) => {
+    const [row] = trialRows(
+      scenario,
+      {
+        botConnected: true,
+        shooterReturn: {
+          healthAtReturn: 12.5,
+          placements: 1,
+          returnedMs: 10862,
+          explorationMs: 11082,
+          outsideMs: 12382,
+          reexposureMs: 12382,
+          reexposed: true,
+          protectedAfter: false,
+        },
+      },
+      {},
+      "SERVER_READBACK_MISMATCH",
+    );
+    expect(observation.parse(row)).toMatchObject({
+      subject: scenario,
+      status: "unmet",
+      values: {
+        healthAtReturn: 12.5,
+        placements: 1,
+        returnedMs: 10862,
+        explorationMs: 11082,
+        outsideMs: 12382,
+        reexposureMs: 12382,
+        reexposed: 1,
+        protectedAfter: 0,
+      },
+    });
+  },
+);

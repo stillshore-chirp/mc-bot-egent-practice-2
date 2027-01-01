@@ -421,3 +421,156 @@ it.each([
     expect(result.sprint).toBe(mode === "follow");
   },
 );
+
+it.each([
+  "same",
+  "different",
+  "expired",
+  "new life",
+  "closed",
+  "unseen",
+  "not displaced",
+  "no chase",
+])(
+  "compares a covered side leg with another open sprint under the same bow (%s)",
+  (mode) => {
+    const policy = new EscapePolicy();
+    const shooter = {
+      ...hostileEntity(2, -7),
+      name: "pillager",
+      distance: 7.5,
+      position: { x: -7, y: 64, z: 0.5, dimension: "overworld" },
+    };
+    const previous = makeObservation({
+      nearbyHostiles: makeNearbyHostiles(
+        mode === "unseen"
+          ? []
+          : [
+              {
+                ...shooter,
+                id: mode === "different" ? 3 : 2,
+                distance: mode === "not displaced" ? 7.5 : 4.5,
+              },
+            ],
+      ),
+    });
+    Object.assign(previous.self.position, {
+      x: mode === "not displaced" ? 0.5 : -2.5,
+      z: 0.5,
+    });
+    policy.begin(10000, false);
+    policy.recordStep(
+      previous,
+      10000,
+      previous.perception.nearbyHostiles?.entities[0],
+    );
+    if (mode === "new life") policy.newLife(10100);
+    const v = makeObservation({
+      health: 14,
+      food: 20,
+      nearbyHostiles: makeNearbyHostiles([shooter]),
+    });
+    Object.assign(v.self.position, { x: 0.5, z: 0.5 });
+    const context = {
+      v,
+      mobs: [shooter],
+      room: undefined,
+      map: {
+        cell: ({ x, y, z }: { x: number; y: number; z: number }) =>
+          y === 63
+            ? "stone"
+            : z === 0 || (mode !== "closed" && x === 0 && z > 0 && z <= 4)
+              ? "air"
+              : "stone",
+        targets: () => [],
+      },
+      permitted: () => true,
+      hurt: true,
+      freshLife: false,
+      chase: mode !== "no chase",
+      lava: undefined,
+      travelThreat: undefined,
+      now: mode === "expired" ? 16500 : 11200,
+    };
+    const danger = policy.assess(
+      context,
+      { knownFoodInventory: () => [], isRoutineFood: () => false },
+      false,
+      () => undefined,
+    );
+    if (mode === "no chase") {
+      expect(danger).toBeUndefined();
+      return;
+    }
+    if (!danger) throw Error("expected retreat");
+    policy.begin(context.now, false);
+    const step = policy.route(context, danger).exit();
+    if (step.op?.kind !== "move_to") throw Error("expected a passable exit");
+    if (mode === "same") {
+      expect(step.op.position.z).toBeGreaterThan(2);
+      expect(step.op.position.x).toBe(0.5);
+      expect(step.clearance).toBeDefined();
+    } else expect(step.op.position.x).toBeGreaterThan(4);
+  },
+);
+
+it("remembers our exposed footing across hunger changes only while the same threat is near", () => {
+  const rest = (near = () => true) => {
+    const policy = new EscapePolicy();
+    policy.recordStep(
+      makeObservation({ health: 9 }),
+      100,
+      { ...hostileEntity(3, 7), name: "pillager" },
+      near,
+    );
+    return policy;
+  };
+  const view = (health = 10) =>
+    makeObservation({ health, nearbyHostiles: makeNearbyHostiles([]) });
+  const policy = rest();
+  const from = { x: 0, y: 64, z: 0 };
+  expect(policy.exposedApproach(view(), 1000)).toEqual(from);
+  const hungry = { ...view(), self: { ...view().self, food: 17 } };
+  expect(policy.exposedApproach(hungry, 14000)).toEqual(from);
+  const outside = makeObservation({
+    health: 13,
+    nearbyHostiles: makeNearbyHostiles([
+      { ...hostileEntity(3, 20), name: "pillager", distance: 20 },
+    ]),
+  });
+  expect(policy.exposedApproach(outside, 15000)).toEqual(from);
+  expect(policy.exposedApproach(view(17), 30100)).toBeUndefined();
+  let near = true;
+  const lost = rest(() => near);
+  near = false;
+  expect(lost.exposedApproach(view(), 1100)).toBeUndefined();
+  near = true;
+  expect(lost.exposedApproach(view(), 1200)).toBeUndefined();
+  const nextLife = rest();
+  nextLife.newLife(200);
+  expect(nextLife.exposedApproach(view(), 300)).toBeUndefined();
+  for (const other of [
+    view(20),
+    { ...view(), dimension: "the_nether" },
+    makeObservation({ health: 9 }),
+    makeObservation({
+      health: 10,
+      nearbyHostiles: makeNearbyHostiles([hostileEntity(4, 3)]),
+    }),
+    { ...view(), self: { ...view().self, food: 11 } },
+    { ...view(), self: { ...view().self, inWater: true } },
+    { ...view(), self: { ...view().self, onFire: true } },
+    { ...view(), self: { ...view().self, suffocating: true } },
+    {
+      ...view(),
+      perception: {
+        ...view().perception,
+        nearbyHostiles: {
+          ...makeNearbyHostiles([]),
+          candidateSearchMayBeTruncated: true,
+        },
+      },
+    },
+  ])
+    expect(rest().exposedApproach(other, 1100)).toBeUndefined();
+});

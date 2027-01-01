@@ -4,6 +4,7 @@ import {
   startWork,
   recordWork,
   nextWork,
+  onwardHeading,
   workSchema,
 } from "../../src/player/fieldwork.js";
 import { ControlRoom } from "../../src/control/room.js";
@@ -725,6 +726,59 @@ describe("exploration across terrain", () => {
     expect(w.status).toBe("blocked");
   });
 
+  it("prefers a supported side route over retracing the firing lane and does not spend attempts in a dead end", () => {
+    const v = at(0.5),
+      work = startWork("explore", v, false);
+    const from = { x: 7.5, y: 70, z: 0.5 };
+    const map = (branch: number) => ({
+      ...unknown,
+      cell: ({ x, y, z }: typeof from) =>
+        y === 69 && ((x > 0 && z === 0) || (x === 0 && z * branch > 0))
+          ? "stone"
+          : "air",
+    });
+    expect(onwardHeading(work, v, map(1), from)).toBe(1);
+    expect(onwardHeading(work, v, map(-1), from)).toBe(3);
+    expect(onwardHeading(work, v, map(0), from)).toBeUndefined();
+    expect(work).toMatchObject({ direction: 0, attempts: 0, idle: 0 });
+  });
+  it.each([2, 4, 5])(
+    "aims for the turn on a %i block ledge without assuming a way across the void",
+    (length) => {
+      const v = at(0.5);
+      const work = startWork("explore", v, false);
+      const ordinary = nextWork(work, v, unknown);
+      for (const mode of [
+        "turn",
+        "unknown",
+        "gap",
+        "low",
+        "dead end",
+        "level",
+      ]) {
+        const terrain = {
+          ...unknown,
+          cell: ({ x, y, z }: { x: number; y: number; z: number }) => {
+            if (mode === "unknown" && x > length) return null;
+            if (mode === "gap" && x === 1) return "air";
+            if (mode === "low" && x === 1 && y === 71) return "stone";
+            if (y !== 69) return "air";
+            return (z === 0 && (x <= length || mode === "level")) ||
+              (mode !== "dead end" && x === length && z === 1)
+              ? "stone"
+              : "air";
+          },
+        };
+        const next = nextWork(work, v, terrain);
+        if (mode === "turn")
+          expect(next).toMatchObject({
+            position: { x: length + 0.5, y: 70, z: 0.5 },
+            range: 0.4,
+          });
+        else expect(next).toEqual(ordinary);
+      }
+    },
+  );
   it.each([3, -3])("aims at the supported level on a slope (%i)", (dy) => {
     const v = at(0.5);
     const terrain = {

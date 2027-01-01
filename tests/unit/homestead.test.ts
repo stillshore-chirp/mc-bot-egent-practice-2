@@ -22,6 +22,7 @@ import { position, roomSchema, type Stock } from "../../src/control/model.js";
 import { designGarden } from "../../src/control/garden.js";
 import {
   canPatch,
+  pavingDemand,
   findBreach,
   keepsExit,
   surveyYard,
@@ -1187,6 +1188,11 @@ it.each([
 
 it.each([
   "empty",
+  "firing",
+  "short firing",
+  "unsafe firing",
+  "far firing",
+  "full firing",
   "enough",
   "denied",
   "locked",
@@ -1197,6 +1203,7 @@ it.each([
   (mode) => {
     vi.useFakeTimers();
     const { c, stock, state, put, w } = fixture();
+    const firing = mode.endsWith("firing");
     const face = offset(origin, 0, 0, 10);
     const corner = offset(origin, 3, 0, 11);
     for (let z = 0; z <= 11; z++)
@@ -1225,19 +1232,36 @@ it.each([
     const gap = offset(origin, 0, 0, -3);
     put(offset(gap, 0, -1), "grass_block");
     state.repairs.push({
-      item: "cobblestone_wall",
+      item: firing ? "stone_bricks" : "cobblestone_wall",
       position: gap,
       evidence: "blast",
       dimension: c.dimension,
       at: Date.now() - 20000,
     });
+    if (firing) {
+      const furnace = offset(origin, mode === "far firing" ? -16 : -2, 0);
+      put(furnace, "furnace");
+      state.smelting = {
+        position: furnace,
+        ore: "raw_iron",
+        dimension: c.dimension,
+        count: 6,
+        check: Date.now() + (mode === "short firing" ? 37000 : 60000),
+      };
+    }
     Object.assign(stock, {
       iron_pickaxe: 1,
       iron_sword: 1,
       bread: 8,
       torch: 32,
       stick: 4,
-      cobblestone: mode === "enough" ? 6 : 5,
+      cobblestone: firing
+        ? mode === "full firing"
+          ? 4
+          : 3
+        : mode === "enough"
+          ? 6
+          : 5,
     });
     const planner = new Provisioner();
     const storage = new Stores();
@@ -1246,16 +1270,177 @@ it.each([
       exposedStone: () => (mode === "unseen" ? [] : [face]),
     };
     const next = (stage: "preview" | "selection" = "selection") =>
-      planner.next(state, world, c, view, storage, () => false, stage);
+      planner.next(
+        state,
+        world,
+        c,
+        view,
+        storage,
+        (p) => mode === "unsafe firing" && key(p) === key(corner),
+        stage,
+      );
     const scout = {
       op: { kind: "move_to", position: { x: 3.5, y: 64, z: 11.5 } },
     };
-    if (mode === "empty") {
+    if (mode === "empty" || mode === "firing") {
       expect(next("preview")).toMatchObject(scout);
       expect(next()).toMatchObject(scout);
       vi.advanceTimersByTime(3000);
     }
     expect(next()?.op ?? {}).not.toMatchObject(scout.op);
+  },
+);
+
+it.each([
+  "side",
+  "no arrival",
+  "expired",
+  "blocked",
+  "hazard",
+  "full",
+  "no edge",
+] as const)(
+  "continues around an empty quarry side only after a confirmed approach (%s)",
+  (mode) => {
+    vi.useFakeTimers();
+    const { c, state, stock, put, w } = fixture();
+    const face = offset(origin, 0, 0, 10);
+    const rear = offset(origin, -1, 0, 14);
+    const gap = offset(origin, 0, 0, -3);
+    put(offset(gap, 0, -1), "grass_block");
+    state.repairs.push({
+      item: "cobblestone_wall",
+      position: gap,
+      dimension: c.dimension,
+      evidence: "blast",
+      at: Date.now() - 20000,
+    });
+    for (let x = -2; x <= 4; x++)
+      for (let z = 0; z <= 14; z++) {
+        put(offset(origin, x, -1, z), "grass_block");
+        if (x >= -2 && x <= 1 && z >= 9 && z <= 12)
+          put(offset(origin, x, 1, z), "grass_block");
+      }
+    for (let z = 10; z <= 12; z++)
+      for (const x of [-1, 0]) put(offset(origin, x, 0, z), "stone");
+    Object.assign(stock, {
+      iron_sword: 1,
+      iron_pickaxe: 1,
+      bread: 12,
+      torch: 32,
+      stick: 8,
+      cobblestone: 5,
+    });
+    const planner = new Provisioner();
+    const storage = new Stores();
+    let visible = [face];
+    const next = (stage: "preview" | "selection" = "selection") =>
+      planner.next(
+        state,
+        { ...w, exposedStone: () => visible },
+        c,
+        view,
+        storage,
+        (p) => mode === "hazard" && key(p) === key(rear),
+        stage,
+      )?.op;
+    expect(next()).toMatchObject({
+      kind: "move_to",
+      position: { x: 3.5, z: 11.5 },
+    });
+    if (mode !== "no arrival") c.position = { x: 3.5, y: 64, z: 11.5 };
+    visible = [];
+    if (mode === "expired") vi.advanceTimersByTime(125000);
+    if (mode === "blocked") put(offset(rear), "stone");
+    if (mode === "no edge") put(offset(origin, 1, 1, 11), "air");
+    if (mode === "full") stock.cobblestone = 6;
+    const turn = { kind: "move_to", position: { x: -0.5, z: 14.5 } };
+    if (mode === "side") {
+      expect(next("preview")).toMatchObject(turn);
+      expect(next()).toMatchObject(turn);
+    }
+    expect(next() ?? {}).not.toMatchObject(turn);
+  },
+);
+
+it.each([
+  "picked",
+  "no pickup",
+  "no cut",
+  "enough",
+  "blocked",
+  "expired",
+  "preview",
+] as const)(
+  "looks back once after collecting at an overhang outside furnace work (%s)",
+  (mode) => {
+    vi.useFakeTimers();
+    const { c, state, stock, put, w } = fixture();
+    const site = offset(origin, 0, -1, 6);
+    const face = offset(origin, 10, 0);
+    put(offset(origin, -2, 0), "furnace");
+    put(face, "stone");
+    put(offset(face), "grass_block");
+    put(offset(site, 0, -1), "dirt");
+    for (let x = 0; x <= 10; x++) put(offset(origin, x, -1), "stone");
+    state.repairs.push({
+      position: site,
+      dimension: c.dimension,
+      item: "stone_bricks",
+      evidence: "blast",
+      at: Date.now() - 20000,
+    });
+    Object.assign(stock, {
+      stone_pickaxe: 1,
+      stone_sword: 1,
+      bread: 8,
+      torch: 32,
+      stick: 4,
+      coal: 1,
+      cobblestone: 2,
+    });
+    c.position = offset(origin, 9, 0);
+    let seen = true;
+    const planner = new Provisioner(),
+      storage = new Stores();
+    const survey = new Survey(
+      () => ({ registry: minecraftData("1.21.11") }) as unknown as Bot,
+      "test",
+    );
+    const world = {
+      ...w,
+      exposedStone: () => (seen ? [face] : []),
+      ironSites: () => [offset(origin, -2, 0)],
+      recipe: survey.recipe.bind(survey),
+    };
+    const held = {
+      ...view,
+      self: { ...view.self, equipment: { hand: { name: "stone_pickaxe" } } },
+    } as unknown as PlayerBodyObservation;
+    const next = (stage: "selection" | "preview" = "selection") =>
+      planner.next(
+        state,
+        world,
+        c,
+        held,
+        storage,
+        (p) => !seen && mode === "blocked" && p.x === 8,
+        stage,
+      )?.op;
+    expect(next(mode === "preview" ? "preview" : "selection")).toMatchObject({
+      kind: "dig",
+      position: face,
+    });
+    seen = false;
+    if (mode !== "no cut") put(face, "air");
+    if (mode !== "no pickup") stock.cobblestone = mode === "enough" ? 4 : 3;
+    vi.advanceTimersByTime(mode === "expired" ? 60000 : 3000);
+    const inspection = { kind: "move_to", position: { x: 8.5, y: 64, z: 0.5 } };
+    if (mode === "picked") {
+      expect(next("preview")).toMatchObject(inspection);
+      expect(next()).toMatchObject(inspection);
+    }
+    expect(next() ?? {}).not.toMatchObject(inspection);
   },
 );
 
@@ -2146,6 +2331,8 @@ it.each([
   "revisit",
   "seen row",
   "spent row",
+  "at lip",
+  "at lip unsafe",
   "denied row",
   "due",
   "no pickup",
@@ -2190,6 +2377,8 @@ it.each([
       stick: 4,
       cobblestone: 2,
     });
+    const lip = mode.startsWith("at lip");
+    if (lip) c.position = offset(origin, 2, 0);
     const planner = new Provisioner();
     const storage = new Stores();
     let seen = true;
@@ -2215,7 +2404,10 @@ it.each([
         c,
         held,
         storage,
-        (p) => !seen && mode === "risk" && key(p) === key(origin),
+        (p) =>
+          !seen &&
+          ((mode === "risk" && key(p) === key(origin)) ||
+            (mode === "at lip unsafe" && key(p) === key(offset(origin, 1, 0)))),
         stage,
       )?.op;
     expect(next(mode === "preview" ? "preview" : "selection")).toMatchObject({
@@ -2241,19 +2433,110 @@ it.each([
       put(offset(origin, 1, 1), "stone");
     }
     vi.advanceTimersByTime(mode === "due" ? 35000 : 4000);
-    if (mode === "revisit" || row) {
+    if (mode === "revisit" || row || mode === "at lip") {
       const move = {
         kind: "move_to",
         position:
           mode === "seen row"
             ? { x: 1.5, y: 64, z: 1.5 }
-            : { x: 0.5, y: 64, z: 0.5 },
+            : lip
+              ? { x: 1.5, y: 64, z: 0.5 }
+              : { x: 0.5, y: 64, z: 0.5 },
       };
       expect(next("preview")).toMatchObject(move);
       expect(next()).toMatchObject(move);
       vi.advanceTimersByTime(3500);
     }
     expect(next()).toBeUndefined();
+  },
+);
+
+it.each([
+  ["five missing", 4, true],
+  ["seven stones", 7, true],
+  ["eight stones", 8, false],
+  ["finished brick", 4, false],
+  ["missing support", 4, false],
+  ["changed end", 4, false],
+  ["doorway", 4, false],
+  ["reserved", 4, false],
+  ["unregistered", 4, true],
+  ["another dimension", 4, true],
+  ["duplicate", 8, false],
+] as const)(
+  "budgets the full registered road while placing only from the ends (%s)",
+  (mode, amount, needsMore) => {
+    const { c, stock, state, put, w } = fixture();
+    const site = offset(origin, 0, -1, 5);
+    const furnace = offset(origin, -2, 0);
+    const face = offset(origin, 3, 0);
+    put(furnace, "furnace");
+    put(face, "stone");
+    for (const x of [-4, -3, 3, 4]) put(offset(site, x, 0), "stone_bricks");
+    for (let x = -2; x <= 2; x++) {
+      const position = offset(site, x, 0);
+      put(offset(position, 0, -1), "dirt");
+      if (mode === "unregistered" && x === 0) continue;
+      state.repairs.push({
+        position,
+        item: "stone_bricks",
+        dimension:
+          mode === "another dimension" && x === 0 ? "the_nether" : c.dimension,
+        evidence: "yard",
+        at: Date.now() - 30000,
+      });
+    }
+    if (mode === "duplicate") state.repairs.push(...state.repairs.slice());
+    if (mode === "changed end") put(offset(site, -4, 0), "air");
+    if (mode === "missing support") put(offset(site, 0, -1), "air");
+    if (mode === "doorway") put(offset(site), "oak_door");
+    if (mode === "reserved")
+      state.zones.push({
+        kind: "deny",
+        dimension: c.dimension,
+        a: site,
+        b: site,
+        id: 1,
+      });
+    Object.assign(stock, {
+      stone_pickaxe: 1,
+      stone_sword: 1,
+      torch: 32,
+      bread: 8,
+      stick: 4,
+      cobblestone: amount,
+      stone_bricks: mode === "finished brick" ? 1 : 0,
+    });
+    state.smelting = {
+      position: furnace,
+      dimension: c.dimension,
+      ore: "raw_iron",
+      count: 6,
+      check: Date.now() + 60000,
+    };
+    const eligible = state.repairs
+      .filter((r) => canPatch(state, w, c, r))
+      .map((r) => r.position.x);
+    if (mode === "five missing") expect(eligible).toEqual([-2, 2]);
+    // Until the next survey, an unregistered cell cannot be budgeted.
+    const resurvey = mode === "unregistered" || mode === "another dimension";
+    if (resurvey || mode === "duplicate")
+      expect(pavingDemand(state, w, c, () => false)).toBe(resurvey ? 4 : 5);
+    if (resurvey) {
+      expect(surveyYard(state, w, c)).toBe(1);
+      expect(pavingDemand(state, w, c, () => false)).toBe(5);
+    }
+    const step = new Provisioner().next(
+      state,
+      { ...w, exposedStone: () => [face] },
+      c,
+      view,
+      new Stores(),
+      () => false,
+    );
+    expect(step?.trace?.route.includes("舗装の石材を準備") ?? false).toBe(
+      needsMore,
+    );
   },
 );
 

@@ -2,7 +2,12 @@ import { key, type Point } from "../minecraft/survey.js";
 import { cell } from "./gallery.js";
 import { offset, reservedSite } from "./homestead.js";
 import { furnaceInputs, move, offLimits, type Context } from "./planning.js";
-import { quarryCorners, quarryStands, recessedStone } from "./quarry.js";
+import {
+  quarryBeyond,
+  quarryCorners,
+  quarryStands,
+  recessedStone,
+} from "./quarry.js";
 import { surfaceRoutes } from "./prospect.js";
 import type { Action } from "./provision-action.js";
 import type {
@@ -22,7 +27,7 @@ import {
 } from "./provision-context.js";
 import { range } from "./provision-policy.js";
 import { surfaceBase } from "./relay.js";
-import { canPatch, repairStep } from "./repair.js";
+import { canPatch, pavingDemand, repairStep } from "./repair.js";
 import { workshopExit } from "./workshop-access.js";
 import { sandEdges, sandRadius, soilBanks, supportedLip } from "./yard.js";
 
@@ -409,7 +414,14 @@ export function rememberQuarry(
 // Use one free interval at a time. Never start a second firing or spend
 // reserved materials. Re-evaluate the original receipt before each step.
 export function pavingSupply(
-  {
+  context: SupplyContext,
+  free: Context["stock"],
+  drop: FindDrop,
+  dig: PlanDig,
+  eligible: Eligible,
+  memory: SupplyMemory,
+): Action | undefined {
+  const {
     s,
     w,
     c,
@@ -421,13 +433,7 @@ export function pavingSupply(
     risk,
     threatened,
     indoors,
-  }: SupplyContext,
-  free: Context["stock"],
-  drop: FindDrop,
-  dig: PlanDig,
-  eligible: Eligible,
-  memory: SupplyMemory,
-): Action | undefined {
+  } = context;
   const batch = s.smelting;
   if (
     !batch ||
@@ -462,21 +468,8 @@ export function pavingSupply(
   const total = (item: string) => (free[item] ?? 0) + (stored[item] ?? 0);
   const available = total("stone") + total("cobblestone");
   const bricks = total("stone_bricks");
-  const gaps = new Set<string>();
-  for (const r of s.repairs) {
-    if (
-      r.item !== "stone_bricks" ||
-      restricted(r.position) ||
-      !canPatch(s, w, c, r)
-    )
-      continue;
-    gaps.add(key(r.position));
-  }
-  if (
-    gaps.size <= bricks ||
-    available >= 4 * Math.ceil((gaps.size - bricks) / 4)
-  )
-    return;
+  const gaps = pavingDemand(s, w, c, (p) => restricted(p) || risk(p));
+  if (gaps <= bricks || available >= 4 * Math.ceil((gaps - bricks) / 4)) return;
   const loose = drop(["stone", "cobblestone"], true, (d) => local(d.position));
   if (eligible(loose)) return loose;
   if (s.locks.includes("dig") || s.locks.includes("move_to")) return;
@@ -542,6 +535,7 @@ export function pavingSupply(
   const cut = memory.quarryCut;
   if (
     cut?.dimension === c.dimension &&
+    cut.furnace &&
     cut.check === batch.check &&
     key(cut.furnace) === key(furnace) &&
     (free.stone ?? 0) + (free.cobblestone ?? 0) > cut.held &&
@@ -558,8 +552,15 @@ export function pavingSupply(
           !recessedStone(w, p),
       )
       .flatMap((p) => quarryStands(w, c.position, p, blocked));
-    for (const from of [...stands, cut.from]) {
-      if (key(cell(c.position)) === key(from) || blocked(from)) continue;
+    // If the cut and pickup both happened at the lip, returning to
+    // the same cell reveals nothing. Step back to survey the cut once.
+    const here = cell(c.position);
+    const fallback =
+      key(cut.from) === key(here)
+        ? quarryStands(w, c.position, cut.face, blocked)
+        : [cut.from];
+    for (const from of [...stands, ...fallback]) {
+      if (key(here) === key(from) || blocked(from)) continue;
       const step = move(from, "採取後に岩肌を見直す", 0.35);
       if (
         step.op?.kind === "move_to" &&
@@ -577,6 +578,17 @@ export function pavingSupply(
       }
     }
   }
+  // A visible but recessed face cannot be harvested. A look from
+  // the edge can reveal another side without committing to a cut.
+  const scout = inspectQuarry(
+    context,
+    memory,
+    visible.filter(local),
+    free,
+    eligible,
+    (p) => (local(p) ? Math.ceil(outbound(p)) - 1 : 0),
+  );
+  if (scout) return scout;
   // Revisit the vantage once. A later decision must see the face again
   // before it may dig. Budget the detour as well as the return to the kiln.
   for (const { from, faces, dimension, until } of memory.quarryViews) {
@@ -617,20 +629,19 @@ function shortOfMasonry(
   { s, w, c, restricted, risk }: SupplyContext,
   total: TotalStock,
 ) {
-  const paving = new Set<string>();
+  const blocked = (p: Point) =>
+    range(c.position, p) > 48 || restricted(p) || risk(p);
   const walls = new Set<string>();
   for (const r of s.repairs) {
     if (
-      (r.item !== "stone_bricks" && r.item !== "cobblestone_wall") ||
-      range(c.position, r.position) > 48 ||
-      restricted(r.position) ||
-      risk(r.position) ||
+      r.item !== "cobblestone_wall" ||
+      blocked(r.position) ||
       !canPatch(s, w, c, r)
     )
       continue;
-    (r.item === "stone_bricks" ? paving : walls).add(key(r.position));
+    walls.add(key(r.position));
   }
-  const bricks = paving.size - total("stone_bricks");
+  const bricks = pavingDemand(s, w, c, blocked) - total("stone_bricks");
   const wall = walls.size - total("cobblestone_wall");
   if (bricks <= 0 || wall <= 0) return false;
   const firing = 4 * Math.ceil(bricks / 4) - total("stone");
@@ -643,6 +654,7 @@ function inspectQuarry(
   faces: readonly Point[],
   free: Context["stock"],
   eligible: Eligible,
+  steps?: (p: Point) => number,
 ) {
   const { s, w, c, now, commit, restricted, risk } = context;
   if (
@@ -660,17 +672,50 @@ function inspectQuarry(
     return;
   const blocked = (p: Point) =>
     restricted(p) || risk(p) || protectedWall(s, c.dimension, p);
+  const avoid = (q: Point) => restricted(q) || risk(q);
+  const cut = memory.quarryCut;
+  if (
+    !steps &&
+    !faces.length &&
+    cut?.dimension === c.dimension &&
+    !cut.furnace &&
+    cut.check > now &&
+    (free.stone ?? 0) + (free.cobblestone ?? 0) > cut.held &&
+    range(c.position, cut.face) < 4 &&
+    w.block(cut.face) === "air" &&
+    !blocked(cut.face) &&
+    ["grass_block", "dirt"].includes(w.block(offset(cut.face)) ?? "")
+  ) {
+    const here = cell(c.position);
+    for (const p of quarryStands(w, c.position, cut.face, blocked)) {
+      if (key(here) === key(p)) continue;
+      const step = move(p, "採取後に岩肌を見直す", 0.35);
+      if (!eligible(step) || !surfaceRoutes(w, c.position, avoid, 6)(p))
+        continue;
+      if (commit) delete memory.quarryCut;
+      return step;
+    }
+  }
   const previews = faces
     .filter((p) => !blocked(p) && w.block(p) === "stone" && recessedStone(w, p))
     .flatMap((p) => quarryCorners(w, p, c.position, blocked))
     .sort((a, b) => range(a, c.position) - range(b, c.position));
+  // An empty survey is meaningful only at the side we just chose.
+  // Give it one more corner, never a chain of blind moves.
+  const side =
+    !steps &&
+    !faces.length &&
+    memory.quarryScouts.findLast(
+      (q) =>
+        q.from &&
+        q.dimension === c.dimension &&
+        q.until > now &&
+        range(q.position, cell(c.position)) === 0,
+    );
+  if (side && side.from)
+    previews.push(...quarryBeyond(w, side.position, side.from, blocked));
   if (!previews.length) return;
-  const route = surfaceRoutes(
-    w,
-    c.position,
-    (q) => restricted(q) || risk(q),
-    40,
-  );
+  const route = steps ? undefined : surfaceRoutes(w, c.position, avoid, 40);
   for (const p of previews) {
     if (
       range(p, c.position) < 1.5 ||
@@ -683,10 +728,18 @@ function inspectQuarry(
     )
       continue;
     const step = move(p, "採石場の側面で露出を再確認", 0.55);
-    if (!eligible(step) || !route(p)) continue;
+    if (!eligible(step) || step.op?.kind !== "move_to") continue;
+    const limit = steps?.(step.op.position) ?? 40;
+    if (
+      limit <= 0 ||
+      !(route ?? surfaceRoutes(w, c.position, avoid, Math.min(40, limit)))(p)
+    )
+      continue;
     if (commit) {
       memory.quarryScouts = memory.quarryScouts.filter((q) => q.until > now);
+      if (side) delete side.from;
       memory.quarryScouts.push({
+        ...(!side && !steps ? { from: cell(c.position) } : {}),
         position: p,
         dimension: c.dimension,
         until: now + 120000,
@@ -802,6 +855,20 @@ export function repairSearch(
               !protectedWall(s, c.dimension, cut.op.position)
             )
               return choose(cut, "拠点の修繕", "舗装と塀の丸石をまとめて確保");
+          }
+          if (
+            context.commit &&
+            found.op?.kind === "dig" &&
+            found.expectedBlock === "stone" &&
+            (r.item === "stone_bricks" || r.item === "cobblestone_wall")
+          ) {
+            memory.quarryCut = {
+              from: cell(c.position),
+              face: found.op.position,
+              dimension: c.dimension,
+              held: (free.stone ?? 0) + (free.cobblestone ?? 0),
+              check: context.now + 30000,
+            };
           }
           return choose(found, "拠点の修繕", "資材を用意");
         }

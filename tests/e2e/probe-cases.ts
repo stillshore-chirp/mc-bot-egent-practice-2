@@ -17,9 +17,12 @@ export const cases = [
   "second-descent",
   "surface-spur",
   "masonry",
+  "masonry-rear",
   "masonry-recessed",
   "paving-while-smelting",
   "paving-hidden",
+  "paving-corner",
+  "paving-road",
   "paving-row",
   "paving-diagonal",
   "quarry-edge",
@@ -324,6 +327,20 @@ export const cases = [
 // No arbitrary progress lines or server text in the diagnostic report.
 export function pickupFailureStage(output: string) {
   return /^ordeal-stage (pickup-(?:gone|unseen|invalid|path|range|timeout|event|unknown)-(?:unread|none|one|many))$/mu.exec(
+    output,
+  )?.[1];
+}
+
+// The movement contract uses cells. This probe also needs the server
+// position at completion and after settling to be near the cell center.
+export function routeStopFailure(first: number, settled: number) {
+  if (![first, settled].every((d) => Number.isFinite(d) && d >= 0))
+    return "route-unreadable";
+  if (first > 0.5) return settled > 0.5 ? "route-missed" : "route-late";
+  if (settled > 0.5) return "route-drift";
+}
+export function routeFailureStage(output: string) {
+  return /^ordeal-stage (route-(?:missed|late|drift|unreadable))$/mu.exec(
     output,
   )?.[1];
 }
