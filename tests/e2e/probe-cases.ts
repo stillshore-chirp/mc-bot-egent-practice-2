@@ -328,6 +328,20 @@ export function pickupFailureStage(output: string) {
   )?.[1];
 }
 
+// The movement contract uses cells. This probe also needs the server
+// position at completion and after settling to be near the cell center.
+export function routeStopFailure(first: number, settled: number) {
+  if (![first, settled].every((d) => Number.isFinite(d) && d >= 0))
+    return "route-unreadable";
+  if (first > 0.5) return settled > 0.5 ? "route-missed" : "route-late";
+  if (settled > 0.5) return "route-drift";
+}
+export function routeFailureStage(output: string) {
+  return /^ordeal-stage (route-(?:missed|late|drift|unreadable))$/mu.exec(
+    output,
+  )?.[1];
+}
+
 export function parseProbe(args: string[]) {
   const id = cases.find((name) => name === args[0]);
   if (!id) return;

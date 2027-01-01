@@ -1,3 +1,4 @@
+import { routeStopFailure } from "./probe-cases.js";
 import { randomUUID } from "node:crypto";
 import { recordWork } from "../../src/control/provision-policy.js";
 import type { Execute } from "../../src/control/room.js";
@@ -1699,9 +1700,9 @@ export async function routeLightingTrial(
     z: -17,
   }));
   const held = () => readInventoryCount(r, bot, "torch", "#route", "fixture");
-  const arrived = async (x: number) => {
+  const distance = async (x: number) => {
     const p = await readServerPosition(r, bot);
-    return Math.hypot(p.x - x - 0.5, p.y - 74, p.z + 16.5) <= 0.5;
+    return Math.hypot(p.x - x - 0.5, p.y - 74, p.z + 16.5);
   };
   const snapshot = () => {
     const torches: Point[] = [];
@@ -1726,7 +1727,7 @@ export async function routeLightingTrial(
       await r.command(cmd);
     await delay(1000);
     if (
-      !(await arrived(-17)) ||
+      !((await distance(-17)) <= 0.5) ||
       (await held()) !== 48 ||
       (await body.observe()).self.equipment.hand?.name !== "iron_sword" ||
       snapshot().length ||
@@ -1761,8 +1762,22 @@ export async function routeLightingTrial(
         { terrain: () => room.navigation(dimension), routeLighting: true },
       );
       checkpoint("route-" + result.status);
-      if (result.status !== "successful" || !(await arrived(x))) return false;
+      if (result.status !== "successful") return false;
+      const first = await distance(x);
       await delay(500);
+      const settled = await distance(x);
+      checkpoint(
+        [
+          "route-distance",
+          Math.round(first * 1000),
+          Math.round(settled * 1000),
+        ].join("-"),
+      );
+      const failure = routeStopFailure(first, settled);
+      if (failure) {
+        checkpoint(failure);
+        return false;
+      }
       const torches = snapshot();
       const remaining = await held();
       checkpoint(["route-stock", remaining, torches.length].join("-"));
