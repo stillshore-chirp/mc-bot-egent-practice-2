@@ -505,6 +505,9 @@ export async function firstFieldTrial(
   const bank = ridge || rebuild === "bank";
   const treeX = ridge ? -30 : 2;
   const lost = !!rebuild;
+  // Keep the old marker within 32 blocks at departure, but outside
+  // that radius when the miner reaches the replacement bank.
+  const oldX = converted ? -31 : 9;
   const store = CompanionStore.open(
     ":memory:",
     converted ? { ownerUsername: converted.owner } : undefined,
@@ -544,15 +547,13 @@ export async function firstFieldTrial(
                 ]
               : ["give " + bot + " stick 3"]),
             "give " + bot + " cobblestone 4",
-            "fill 9 207 1 10 207 2 water",
             ...(converted
               ? [
-                  "setblock 9 207 1 glass",
-                  "setblock 10 207 1 grass_block",
-                  "setblock 9 207 2 air",
+                  `setblock ${oldX} 207 1 glass`,
+                  `setblock ${oldX + 1} 207 1 grass_block`,
                   "give " + bot + " stone_hoe",
                 ]
-              : []),
+              : ["fill 9 207 1 10 207 2 water"]),
           ]
         : ["give " + bot + " stone_hoe"]),
     ])
@@ -604,9 +605,9 @@ export async function firstFieldTrial(
                   },
               garden: {
                 dimension: w.context().dimension,
-                anchor: { x: 9, y: 207, z: 1 },
+                anchor: { x: oldX, y: 207, z: 1 },
                 plots: [1, 2].flatMap((z) =>
-                  [9, 10].map((x) => ({ x, y: 207, z })),
+                  [oldX, oldX + 1].map((x) => ({ x, y: 207, z })),
                 ),
               },
             }
@@ -767,7 +768,7 @@ export async function firstFieldTrial(
         if (lost) return false;
         continue;
       }
-      if (lost && g.anchor.x === 9 && g.anchor.z === 1) {
+      if (lost && g.anchor.x === oldX && g.anchor.z === 1) {
         if (
           w.block(g.anchor) !== (converted ? "glass" : "water") ||
           (step.op.kind === "use" &&
@@ -845,7 +846,7 @@ export async function firstFieldTrial(
                   )
                   .join("");
                 await r.command(
-                  "execute store success score #sown fixture if block 9 207 1 glass" +
+                  `execute store success score #sown fixture if block ${oldX} 207 1 glass` +
                     rows,
                 );
                 checkpoint("sow-fed-" + String(fed));

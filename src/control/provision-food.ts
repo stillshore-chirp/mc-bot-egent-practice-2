@@ -476,7 +476,7 @@ export function firstFieldSearch(
           plan.starting ||
           (c.food < 18 &&
             (free.wheat_seeds ?? 0) < 2 &&
-            range(c.position, plan.anchor) <= 32 &&
+            (range(c.position, plan.anchor) <= 32 || garden.atCandidate(c)) &&
             gardenLost(w, plan) &&
             !w.foodCrops?.().length)
         )

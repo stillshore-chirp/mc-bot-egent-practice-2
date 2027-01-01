@@ -277,6 +277,15 @@ export class Garden {
   private initial: Bed | undefined;
   private retry?: { until: number; dimension: string; origin: Point };
 
+  // The previous garden remains authoritative until the first till
+  // succeeds. The new bank may be outside the old marker's search area.
+  atCandidate(c: Context) {
+    return (
+      this.initial?.dimension === c.dimension &&
+      this.initial.plots.some((p) => distance(c.position, offset(p)) <= 3)
+    );
+  }
+
   private defer(c: Context, ms: number) {
     this.retry = {
       until: Date.now() + ms,

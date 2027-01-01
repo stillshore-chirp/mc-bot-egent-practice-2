@@ -869,6 +869,7 @@ it.each([
   "lost",
   "converted",
   "converted arrival",
+  "converted bank",
   "converted survivor",
   "converted unknown",
   "converted hidden crop",
@@ -924,7 +925,7 @@ it.each([
       check: Date.now() - 100,
     };
     blocks.set(key(s.smelting.position), "furnace");
-    const anchor = { x: 9, y: 69, z: 1 },
+    const anchor = { x: mode === "converted bank" ? -31 : 9, y: 69, z: 1 },
       other = { ...anchor, z: 2 };
     s.garden = {
       dimension,
@@ -995,7 +996,8 @@ it.each([
           stock: {
             stone_hoe: 1,
             bread: mode === "bread" || mode === "converted meal" ? 1 : 0,
-            wheat_seeds: mode.startsWith("walk") ? 1 : 0,
+            wheat_seeds:
+              mode.startsWith("walk") || mode === "converted bank" ? 1 : 0,
           },
         }),
         safeApproach: () => mode !== "unsafe",
@@ -1035,7 +1037,18 @@ it.each([
       ].includes(mode)
     )
       expect(step?.op).toEqual(cut);
-    else if (mode.startsWith("walk"))
+    else if (mode === "converted bank") {
+      expect(step).toMatchObject({
+        op: { kind: "move_to" },
+        firstField: { starting: true },
+      });
+      position = { ...origin, x: 2 };
+      const next = room.provision(view, () => false);
+      expect(next).toMatchObject({
+        op: { kind: "equip", item: "stone_hoe" },
+        firstField: { starting: true },
+      });
+    } else if (mode.startsWith("walk"))
       expect(step).toMatchObject({
         op: { kind: "move_to" },
         firstField: { starting: true },
