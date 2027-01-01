@@ -278,7 +278,7 @@ def test_skill_destinations_keep_product_checks_and_validate_section_links(path)
     assert not result["code"] and not result["workflow_contract"]
 
 
-@pytest.mark.parametrize("monitor", ["movement", "repair", "conversation"])
+@pytest.mark.parametrize("monitor", ["movement", "repair", "conversation", "contact"])
 def test_monitor_selects_its_python_checks(monitor) -> None:
     result = MODULE.classify_paths([f"scripts/{monitor}_monitor.py"])
     assert result["classification_ok"] and result["governance"]
@@ -299,6 +299,7 @@ def test_product_subsets_expand_for_unknown_changes_and_new_tests():
 
 @pytest.mark.parametrize(("path", "governance"), (
     ("docs/research/decision-interruption.md", False),
+    ("docs/research/life-outcomes.md", False),
     ("scripts/decision_trials.py", True),
 ))
 def test_decision_comparison_inputs(path: str, governance: bool) -> None:
