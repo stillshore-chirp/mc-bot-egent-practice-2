@@ -2466,3 +2466,41 @@ export function lavaExit(
   }
   return choice;
 }
+
+// A roof with one wall is not a closed building. When the last exposed
+// footing is behind a solid screen, keep looking for nearby work on this
+// side. Keep no position for a hidden mob.
+export function screenedWork(
+  v: View,
+  map: Worksite,
+  from: BodyBlockCoordinates,
+) {
+  const p = v.self.position;
+  const last = { position: { ...from, dimension: v.dimension } };
+  if (!behindCover(map, last, p.x, Math.floor(p.y), p.z)) return;
+  // Do not send the navigator around the wall for an optional supply.
+  // Validate the intervening line, including headroom and each foothold.
+  return (q: BodyBlockCoordinates) => {
+    const dx = q.x - p.x,
+      dz = q.z - p.z,
+      len = Math.hypot(dx, dz);
+    const y = Math.floor(p.y);
+    if (len > 5 || Math.floor(q.y) !== y) return false;
+    const n = Math.max(1, Math.ceil(2 * len));
+    for (let i = 1; i <= n; i++) {
+      const x = p.x + (dx * i) / n,
+        z = p.z + (dz * i) / n;
+      const at = { x: Math.floor(x), y, z: Math.floor(z) };
+      const floor = map.cell({ ...at, y: y - 1 });
+      if (
+        !clear(map.cell(at)) ||
+        !clear(map.cell({ ...at, y: y + 1 })) ||
+        floor === "magma_block" ||
+        !usableFloor.test(floor ?? "") ||
+        !behindCover(map, last, x, y, z)
+      )
+        return false;
+    }
+    return true;
+  };
+}

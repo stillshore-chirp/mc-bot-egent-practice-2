@@ -13,6 +13,7 @@ import type { Worksite } from "../../src/minecraft/worksite.js";
 import {
   contactEvidence,
   closingMelee,
+  screenedWork,
   circlingPack,
   digContact,
   mealContact,
@@ -3053,4 +3054,42 @@ it("tracks the interrupted contact only while a retreat keeps opening the gap", 
   expect(leaving(3, "creeper", 5, -1)).toBe(true);
   expect(leaving(2, "creeper", 5)).toBe(true);
   expect(travelContact(view([]), "Other", 2)(2, "creeper", 4, -4)).toBe(true);
+});
+
+describe("work on the sheltered side of a wall", () => {
+  const v = view([]);
+  const origin = { x: 9, y: 70, z: 0.5 };
+  function ground(side: number, material = "oak_planks", hole = false) {
+    return {
+      ...floor,
+      cell: (p: { x: number; y: number; z: number }) =>
+        p.y === 69
+          ? hole && p.z === -1
+            ? "magma_block"
+            : "stone"
+          : p.x === 3 * side && p.z >= -4 && p.z <= 1
+            ? material
+            : "air",
+    };
+  }
+  it.each([-1, 1])("allows covered work, not another exit (%s)", (side) => {
+    const from = { ...origin, x: 9 * side };
+    const permits = screenedWork(v, ground(side), from);
+    expect(permits?.({ x: 0.5, y: 70, z: -2.5 })).toBe(true);
+    expect(permits?.({ x: 0.5, y: 70, z: 4.5 })).toBe(false);
+    expect(permits?.({ x: 0.5, y: 70, z: -5.5 })).toBe(false);
+    expect(permits?.({ x: 4 * side + 0.5, y: 70, z: 0.5 })).toBe(false);
+  });
+  it("does not assume shelter in open terrain or allow crossing a hazard", () => {
+    expect(
+      screenedWork(
+        v,
+        ground(1, "stone", true),
+        origin,
+      )?.({ x: 0.5, y: 70, z: -2.5 }),
+    ).toBe(false);
+    expect(screenedWork(v, ground(1, "air"), origin)).toBeUndefined();
+    expect(screenedWork(v, ground(1), { ...origin, y: 75 })).toBeUndefined();
+    expect(screenedWork(v, ground(-1), origin)).toBeUndefined();
+  });
 });

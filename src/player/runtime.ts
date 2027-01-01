@@ -31,6 +31,7 @@ import type { Logger } from "pino";
 import { ReturnTrail } from "./return-trail.js";
 import {
   FieldDefense,
+  screenedWork,
   outmatched,
   travelContact,
   sprintHome,
@@ -361,7 +362,13 @@ export class CompanionRuntime {
   #defense = new FieldDefense();
   readonly #escape = new EscapePolicy();
   #pursuit:
-    undefined | { nearby: () => boolean; dimension: string; until: number };
+    | undefined
+    | {
+        nearby: () => boolean;
+        from: BodyBlockCoordinates;
+        dimension: string;
+        until: number;
+      };
 
   // Keep only the first escape interrupted by a death, never a destination
   // from a different world or a general blacklist of reachable ground.
@@ -1652,7 +1659,9 @@ export class CompanionRuntime {
     )
       return;
     const site = this.#body.worksite?.();
-    return site?.sheltered?.() ? site.sheltered.bind(site) : undefined;
+    if (!site) return;
+    if (site.sheltered?.()) return site.sheltered.bind(site);
+    return screenedWork(observation, site, pursuit.from);
   }
 
   // Opt in only from ordinary work. Escape, defense and owner-follow also
@@ -2421,6 +2430,7 @@ export class CompanionRuntime {
           if (nearby) {
             this.#pursuit = {
               nearby,
+              from: { ...v.self.position },
               dimension: v.dimension,
               until: now + 60000,
             };

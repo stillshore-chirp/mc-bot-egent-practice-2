@@ -2259,17 +2259,19 @@ describe("CompanionRuntime", () => {
     },
   );
 
-  it.each(["contact lost", "time elapsed", "owner request"])(
+  it.each(["contact lost", "time elapsed", "owner request", "open wall"])(
     "resumes after a sheltered escape on %s",
     async (reason) => {
       vi.useFakeTimers();
       const { store } = freshStore();
       let live = true;
+      const wall = reason === "open wall";
       const body = Object.assign(new FakeBody(store), {
         worksite: () => ({
-          cell: ({ y }: { y: number }) => (y === 63 ? "stone" : "air"),
+          cell: ({ x, y }: { x: number; y: number }) =>
+            y === 63 || (wall && x === -3) ? "stone" : "air",
           targets: () => [],
-          sheltered: () => true,
+          sheltered: () => !wall,
         }),
         trackContact: vi.fn(() => () => live),
       });
@@ -2306,6 +2308,7 @@ describe("CompanionRuntime", () => {
       body.executeHandler = async (op) => {
         const before = body.observation;
         body.observation = makeObservation();
+        if (wall) Object.assign(body.observation.self.position, { x: -5.5 });
         return body.result(
           op,
           "escape",
@@ -2333,9 +2336,9 @@ describe("CompanionRuntime", () => {
         await runtime.receiveChat("Builder", "木材を集めて");
         expect(store.work()?.owner).toBe(true);
       } else {
-        if (reason === "contact lost") live = false;
+        if (wall || reason === "contact lost") live = false;
         await vi.advanceTimersByTimeAsync(
-          reason === "contact lost" ? 3000 : 56000,
+          wall || reason === "contact lost" ? 3000 : 56000,
         );
         expect(agent.inputs.length).toBeGreaterThan(0);
       }
