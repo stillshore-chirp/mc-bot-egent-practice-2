@@ -629,18 +629,23 @@ export async function pavingWhileSmeltingTrial(
   r: LocalRcon,
   bot: string,
   owner: string,
-  layout: "direct" | "hidden" | "diagonal" | "row" = "direct",
+  layout: "direct" | "hidden" | "diagonal" | "row" | "corner" = "direct",
 ) {
   const store = CompanionStore.open(":memory:", { ownerUsername: owner });
   const home = { x: 0, y: 208, z: 0 };
   const hidden = layout === "hidden";
+  const corner = layout === "corner";
   const row = layout === "row";
   const diagonal = layout === "diagonal" || row;
-  const count = diagonal ? 6 : 4;
+  const count = diagonal || corner ? 6 : 4;
   const furnace = diagonal ? { ...home, x: 2, z: 2 } : { ...home, x: -2 };
   const at = [furnace.x, furnace.y, furnace.z].join(" ");
   // At least 25 cardinal steps to a stand, but within the local radius.
-  const rock = diagonal ? { ...home, x: 13, z: 14 } : { ...home, x: 6 };
+  const rock = corner
+    ? { ...home, z: 10 }
+    : diagonal
+      ? { ...home, x: 13, z: 14 }
+      : { ...home, x: 6 };
   const face = [rock.x, rock.y, rock.z].join(" ");
   const support = [rock.x, rock.y - 1, rock.z].join(" ");
   const target = { ...home, z: 3, y: 207 };
@@ -659,6 +664,14 @@ export async function pavingWhileSmeltingTrial(
       "setblock 0 207 3 air",
       `fill ${support} ${face} stone`,
       `setblock ${rock.x} 209 ${rock.z} grass_block`,
+      ...(corner
+        ? [
+            "fill -1 207 9 2 207 10 stone",
+            "fill -1 209 9 2 209 10 grass_block",
+            "fill 0 207 10 1 208 11 stone",
+            "fill 0 209 11 1 209 11 grass_block",
+          ]
+        : []),
       ...(row
         ? [
             "fill 14 207 14 16 208 14 stone",
@@ -732,6 +745,9 @@ export async function pavingWhileSmeltingTrial(
       visible() === hidden
     )
       throw new SmokeError("WORLD_FIXTURE_FAILED");
+    if (corner && client.survey.exposedStone().some((p) => p.z === 11))
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
+    let side: Point | undefined;
     checkpoint("paving-loaded");
     let seenAgain = false;
     let stone = false,
@@ -767,6 +783,19 @@ export async function pavingWhileSmeltingTrial(
           (next.op.position.x > 2 || next.op.position.z > -1)
         )
           throw new SmokeError("SERVER_READBACK_MISMATCH");
+      }
+      if (corner && next.op.kind === "dig") {
+        const p = next.op.position;
+        if (
+          side ||
+          p.z !== 11 ||
+          (p.x !== 0 && p.x !== 1) ||
+          p.y !== 208 ||
+          !client.survey.exposedStone().some((q) => key(q) === key(p))
+        )
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
+        side = p;
+        checkpoint("paving-side-visible");
       }
       checkpoint("paving-" + next.op.kind);
       await run(next);
@@ -807,9 +836,16 @@ export async function pavingWhileSmeltingTrial(
     )
       throw new SmokeError("SERVER_READBACK_MISMATCH");
     const road = await check("if block 0 207 3 stone_bricks");
-    const quarry = await check(
-      `if block ${face} air if block ${support} stone`,
-    );
+    const quarry = corner
+      ? !!side &&
+        (await check(
+          "if block 0 208 10 stone if block 1 208 10 stone " +
+            "if block 0 209 9 grass_block if block 1 209 9 grass_block " +
+            "if block 0 207 11 stone if block 1 207 11 stone " +
+            "if block 0 209 11 grass_block if block 1 209 11 grass_block " +
+            `if block ${side.x} 208 11 air if block ${1 - side.x} 208 11 stone`,
+        ))
+      : await check(`if block ${face} air if block ${support} stone`);
     if (row)
       for (let x = 13; x <= 16; x++)
         if (

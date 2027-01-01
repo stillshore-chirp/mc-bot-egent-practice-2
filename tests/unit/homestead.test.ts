@@ -1187,6 +1187,11 @@ it.each([
 
 it.each([
   "empty",
+  "firing",
+  "short firing",
+  "unsafe firing",
+  "far firing",
+  "full firing",
   "enough",
   "denied",
   "locked",
@@ -1197,6 +1202,7 @@ it.each([
   (mode) => {
     vi.useFakeTimers();
     const { c, stock, state, put, w } = fixture();
+    const firing = mode.endsWith("firing");
     const face = offset(origin, 0, 0, 10);
     const corner = offset(origin, 3, 0, 11);
     for (let z = 0; z <= 11; z++)
@@ -1225,19 +1231,36 @@ it.each([
     const gap = offset(origin, 0, 0, -3);
     put(offset(gap, 0, -1), "grass_block");
     state.repairs.push({
-      item: "cobblestone_wall",
+      item: firing ? "stone_bricks" : "cobblestone_wall",
       position: gap,
       evidence: "blast",
       dimension: c.dimension,
       at: Date.now() - 20000,
     });
+    if (firing) {
+      const furnace = offset(origin, mode === "far firing" ? -16 : -2, 0);
+      put(furnace, "furnace");
+      state.smelting = {
+        position: furnace,
+        ore: "raw_iron",
+        dimension: c.dimension,
+        count: 6,
+        check: Date.now() + (mode === "short firing" ? 37000 : 60000),
+      };
+    }
     Object.assign(stock, {
       iron_pickaxe: 1,
       iron_sword: 1,
       bread: 8,
       torch: 32,
       stick: 4,
-      cobblestone: mode === "enough" ? 6 : 5,
+      cobblestone: firing
+        ? mode === "full firing"
+          ? 4
+          : 3
+        : mode === "enough"
+          ? 6
+          : 5,
     });
     const planner = new Provisioner();
     const storage = new Stores();
@@ -1246,11 +1269,19 @@ it.each([
       exposedStone: () => (mode === "unseen" ? [] : [face]),
     };
     const next = (stage: "preview" | "selection" = "selection") =>
-      planner.next(state, world, c, view, storage, () => false, stage);
+      planner.next(
+        state,
+        world,
+        c,
+        view,
+        storage,
+        (p) => mode === "unsafe firing" && key(p) === key(corner),
+        stage,
+      );
     const scout = {
       op: { kind: "move_to", position: { x: 3.5, y: 64, z: 11.5 } },
     };
-    if (mode === "empty") {
+    if (mode === "empty" || mode === "firing") {
       expect(next("preview")).toMatchObject(scout);
       expect(next()).toMatchObject(scout);
       vi.advanceTimersByTime(3000);
@@ -2146,6 +2177,8 @@ it.each([
   "revisit",
   "seen row",
   "spent row",
+  "at lip",
+  "at lip unsafe",
   "denied row",
   "due",
   "no pickup",
@@ -2190,6 +2223,8 @@ it.each([
       stick: 4,
       cobblestone: 2,
     });
+    const lip = mode.startsWith("at lip");
+    if (lip) c.position = offset(origin, 2, 0);
     const planner = new Provisioner();
     const storage = new Stores();
     let seen = true;
@@ -2215,7 +2250,10 @@ it.each([
         c,
         held,
         storage,
-        (p) => !seen && mode === "risk" && key(p) === key(origin),
+        (p) =>
+          !seen &&
+          ((mode === "risk" && key(p) === key(origin)) ||
+            (mode === "at lip unsafe" && key(p) === key(offset(origin, 1, 0)))),
         stage,
       )?.op;
     expect(next(mode === "preview" ? "preview" : "selection")).toMatchObject({
@@ -2241,13 +2279,15 @@ it.each([
       put(offset(origin, 1, 1), "stone");
     }
     vi.advanceTimersByTime(mode === "due" ? 35000 : 4000);
-    if (mode === "revisit" || row) {
+    if (mode === "revisit" || row || mode === "at lip") {
       const move = {
         kind: "move_to",
         position:
           mode === "seen row"
             ? { x: 1.5, y: 64, z: 1.5 }
-            : { x: 0.5, y: 64, z: 0.5 },
+            : lip
+              ? { x: 1.5, y: 64, z: 0.5 }
+              : { x: 0.5, y: 64, z: 0.5 },
       };
       expect(next("preview")).toMatchObject(move);
       expect(next()).toMatchObject(move);

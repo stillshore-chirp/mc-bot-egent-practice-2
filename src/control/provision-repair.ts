@@ -409,7 +409,14 @@ export function rememberQuarry(
 // Use one free interval at a time. Never start a second firing or spend
 // reserved materials. Re-evaluate the original receipt before each step.
 export function pavingSupply(
-  {
+  context: SupplyContext,
+  free: Context["stock"],
+  drop: FindDrop,
+  dig: PlanDig,
+  eligible: Eligible,
+  memory: SupplyMemory,
+): Action | undefined {
+  const {
     s,
     w,
     c,
@@ -421,13 +428,7 @@ export function pavingSupply(
     risk,
     threatened,
     indoors,
-  }: SupplyContext,
-  free: Context["stock"],
-  drop: FindDrop,
-  dig: PlanDig,
-  eligible: Eligible,
-  memory: SupplyMemory,
-): Action | undefined {
+  } = context;
   const batch = s.smelting;
   if (
     !batch ||
@@ -558,8 +559,15 @@ export function pavingSupply(
           !recessedStone(w, p),
       )
       .flatMap((p) => quarryStands(w, c.position, p, blocked));
-    for (const from of [...stands, cut.from]) {
-      if (key(cell(c.position)) === key(from) || blocked(from)) continue;
+    // If the cut and pickup both happened at the lip, returning to
+    // the same cell reveals nothing. Step back to survey the cut once.
+    const here = cell(c.position);
+    const fallback =
+      key(cut.from) === key(here)
+        ? quarryStands(w, c.position, cut.face, blocked)
+        : [cut.from];
+    for (const from of [...stands, ...fallback]) {
+      if (key(here) === key(from) || blocked(from)) continue;
       const step = move(from, "採取後に岩肌を見直す", 0.35);
       if (
         step.op?.kind === "move_to" &&
@@ -577,6 +585,17 @@ export function pavingSupply(
       }
     }
   }
+  // A visible but recessed face cannot be harvested. A look from
+  // the edge can reveal another side without committing to a cut.
+  const scout = inspectQuarry(
+    context,
+    memory,
+    visible.filter(local),
+    free,
+    eligible,
+    (p) => (local(p) ? Math.ceil(outbound(p)) - 1 : 0),
+  );
+  if (scout) return scout;
   // Revisit the vantage once. A later decision must see the face again
   // before it may dig. Budget the detour as well as the return to the kiln.
   for (const { from, faces, dimension, until } of memory.quarryViews) {
@@ -643,6 +662,7 @@ function inspectQuarry(
   faces: readonly Point[],
   free: Context["stock"],
   eligible: Eligible,
+  steps?: (p: Point) => number,
 ) {
   const { s, w, c, now, commit, restricted, risk } = context;
   if (
@@ -665,12 +685,8 @@ function inspectQuarry(
     .flatMap((p) => quarryCorners(w, p, c.position, blocked))
     .sort((a, b) => range(a, c.position) - range(b, c.position));
   if (!previews.length) return;
-  const route = surfaceRoutes(
-    w,
-    c.position,
-    (q) => restricted(q) || risk(q),
-    40,
-  );
+  const avoid = (q: Point) => restricted(q) || risk(q);
+  const route = steps ? undefined : surfaceRoutes(w, c.position, avoid, 40);
   for (const p of previews) {
     if (
       range(p, c.position) < 1.5 ||
@@ -683,7 +699,13 @@ function inspectQuarry(
     )
       continue;
     const step = move(p, "採石場の側面で露出を再確認", 0.55);
-    if (!eligible(step) || !route(p)) continue;
+    if (!eligible(step) || step.op?.kind !== "move_to") continue;
+    const limit = steps?.(step.op.position) ?? 40;
+    if (
+      limit <= 0 ||
+      !(route ?? surfaceRoutes(w, c.position, avoid, Math.min(40, limit)))(p)
+    )
+      continue;
     if (commit) {
       memory.quarryScouts = memory.quarryScouts.filter((q) => q.until > now);
       memory.quarryScouts.push({
