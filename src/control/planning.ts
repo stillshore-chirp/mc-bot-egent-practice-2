@@ -1319,14 +1319,46 @@ export function step(
     Math.floor(c.position.z) === p.z &&
     Math.abs(c.position.y - p.y) < 2
   ) {
-    const escape = [1, -1, 2, -2]
-      .map((dx) => ({ ...p, x: p.x + dx }))
-      .find(
-        (t) =>
-          isAir(world.block(t) ?? "") &&
-          !isAir(world.block({ ...t, y: t.y - 1 }) ?? "air"),
+    // Leave the occupied design cell on either axis. Prefer the side
+    // with room to walk away after the newly placed block closes the gap.
+    const stand = (t: Point) => {
+      const floor = world.block({ ...t, y: t.y - 1 });
+      return (
+        !!floor &&
+        !isAir(floor) &&
+        !/^(?:water|lava|magma_block|fire|soul_fire|powder_snow|cactus|torch|wall_torch|short_grass)$/u.test(
+          floor,
+        ) &&
+        isAir(world.block(t) ?? "") &&
+        isAir(world.block({ ...t, y: t.y + 1 }) ?? "") &&
+        allowed(
+          { kind: "move_to", position: t, range: 0.5 },
+          state,
+          c.dimension,
+        )
       );
-    if (escape) return move(escape, "作業位置を調整", 0.5);
+    };
+    const y = Math.floor(c.position.y);
+    for (const stride of [1, 2]) {
+      let fallback: Point | undefined;
+      for (const [dx, dz] of [
+        [1, 0],
+        [-1, 0],
+        [0, 1],
+        [0, -1],
+      ] as const) {
+        const at = (n: number) => ({ x: p.x + n * dx, y, z: p.z + n * dz });
+        const t = at(stride);
+        if (!stand(t)) continue;
+        if (stand(at(stride + 1))) return move(t, "作業位置を調整", 0.5);
+        fallback ??= t;
+      }
+      if (fallback) return move(fallback, "作業位置を調整", 0.5);
+    }
+    return {
+      phase,
+      ask: "設置位置から離れる足場がありません。隣の足場と移動できる範囲を確認してください",
+    };
   }
   return approach(
     c,

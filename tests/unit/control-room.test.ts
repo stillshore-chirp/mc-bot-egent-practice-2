@@ -124,6 +124,46 @@ const design = {
   cells: [{ ...target, item: "dirt", stage: "base" }],
 };
 
+it.each(["east", "north", "ceiling", "denied", "water", "none"])(
+  "vacates the build cell before placing (%s)",
+  async (mode) => {
+    const { send, add, state, blocks, world } = setup();
+    await send({
+      op: "save",
+      design: {
+        ...design,
+        cells: [{ ...origin, item: "dirt", stage: "base" }],
+      },
+    });
+    await add({ kind: "build", version: 1 });
+    const east = { ...origin, x: 1 },
+      north = { ...origin, z: -1 };
+    if (mode !== "none") blocks.set(key({ ...north, y: 69 }), "stone");
+    if (mode !== "north" && mode !== "none")
+      blocks.set(key({ ...east, y: 69 }), mode === "water" ? "water" : "stone");
+    if (mode === "ceiling") blocks.set(key({ ...east, y: 71 }), "stone");
+    if (mode === "denied")
+      await send({ op: "zone", zone: { kind: "deny", a: east, b: east } });
+    const room = state(),
+      job = room.jobs[0];
+    if (!job) throw Error();
+    const decision = missionStep(room, job, view, world, world.context());
+    if (mode === "none") {
+      expect(decision.op).toBeUndefined();
+      return;
+    }
+    const at = mode === "east" ? east : north;
+    expect(decision.op).toMatchObject({
+      kind: "move_to",
+      position: { x: at.x + 0.5, z: at.z + 0.5 },
+    });
+    expect(
+      missionStep(room, job, view, world, { ...world.context(), position: at })
+        .op,
+    ).toMatchObject({ kind: "place", position: origin });
+  },
+);
+
 it("checks actual cells before completion even if dispatch claims success, then repairs after restart", async () => {
   const { room, store, send, add, state, run, blocks, world, agent } = setup();
   await send({ op: "save", design });
