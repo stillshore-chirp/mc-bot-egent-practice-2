@@ -1,3 +1,4 @@
+import { diagnose } from "./ordeal-fault.js";
 import {
   shooterReturn,
   isReturnTrial,
@@ -285,6 +286,7 @@ async function runScenario(
 ): Promise<boolean> {
   const state: SmokeState = { evidence: freshEvidence() };
   let failure: SmokeCode | undefined;
+  let fault: ReturnType<typeof diagnose>;
   try {
     await executeSmoke(state, scenario, evaluation);
   } catch (error) {
@@ -295,34 +297,7 @@ async function runScenario(
     )
       state.evidence.fixtureStage =
         String(state.evidence.fixtureStage) + "-" + error.message;
-    if (
-      scenario === "ordeal" &&
-      process.env.COMPANION_SMOKE_PROGRESS === "1" &&
-      error instanceof Error &&
-      !(error instanceof SmokeError)
-    ) {
-      const kind =
-        "code" in error && error.code === "ENOENT"
-          ? "missing-file"
-          : error instanceof TypeError
-            ? "type"
-            : error instanceof RangeError
-              ? "range"
-              : error.name === "ZodError"
-                ? "schema"
-                : "other";
-      // No error text or full stack: server and database values are private.
-      const sites = [
-        ...(error.stack ?? "").matchAll(
-          /\/(?:src|tests)\/[a-z-]+\/([a-z-]+\.ts):(\d+):\d+/gu,
-        ),
-      ]
-        .slice(0, 3)
-        .map((m) => String(m[1]) + "-" + String(m[2]));
-      process.stdout.write(
-        "ordeal-stage unexpected-" + kind + "-" + sites.join("-") + "\n",
-      );
-    }
+    if (scenario === "ordeal") fault = diagnose(error);
     failure = error instanceof SmokeError ? error.code : "UNEXPECTED_FAILURE";
   }
   const cleanup = await cleanupSmoke(state);
@@ -351,6 +326,7 @@ async function runScenario(
         ? { scenario }
         : {}),
       ...(failure === undefined ? {} : { code: failure }),
+      ...(fault && { fault }),
       scope: "isolated-local-minecraft-no-provider",
       actions:
         scenario === "decision" ||

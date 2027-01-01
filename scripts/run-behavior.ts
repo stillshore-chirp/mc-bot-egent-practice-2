@@ -1,3 +1,4 @@
+import { readFailure } from "../tests/e2e/ordeal-fault.js";
 import { spawn } from "node:child_process";
 import { appendFileSync, mkdirSync } from "node:fs";
 import { z } from "zod";
@@ -75,6 +76,7 @@ for await (const chunk of run.stdout.setEncoding("utf8")) {
   if (process.env.COMPANION_SMOKE_PROGRESS === "1") process.stdout.write(s);
 }
 let phase = "process";
+let fault: ReturnType<typeof readFailure>;
 try {
   const rows = output.split("\n").filter((line) => line.startsWith("{"));
   if ((await done) !== 0 || rows.length !== 1 || !rows[0]) throw Error();
@@ -167,6 +169,8 @@ try {
         console.error(line);
     }
   }
+  fault = readFailure(output, snapshot.root);
+  if (fault) console.error("Paper exception", fault.kind, ...fault.sites);
   const last = output
     .split("\n")
     .filter((line) => /^ordeal-stage [a-zA-Z-]{1,24}$/u.test(line))
@@ -187,6 +191,7 @@ try {
       started: meta.started,
       elapsedMs: Math.round(performance.now() - started),
       phase,
+      fault,
       stage: Array.from(stages).at(-1)?.[1] ?? "startup",
       passed: phase === "held" || phase === "complete",
     }) + "\n",
