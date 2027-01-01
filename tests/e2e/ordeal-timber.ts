@@ -101,6 +101,11 @@ export async function timberBlastTrial(
     const wood = () =>
       readInventoryCount(r, bot, "birch_log", "#wood", "fixture");
     if ((await wood()) !== 4) throw new SmokeError("WORLD_FIXTURE_FAILED");
+    // The failed outward move defers planning for 500 ms. Wait only
+    // during setup, before the creeper and the first return decision.
+    if (!room.provisionDue) checkpoint("blast-log-outbound-cooldown");
+    for (let i = 0; i < 20 && !room.provisionDue; i++) await delay(50);
+    if (!room.provisionDue) throw new SmokeError("WORLD_FIXTURE_FAILED");
     const initial = w.context().health;
     const back = room.provision(await body.observe(), () => false);
     if (!back?.timberReturn || back.op?.kind !== "move_to")

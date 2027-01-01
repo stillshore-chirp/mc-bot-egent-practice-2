@@ -3451,15 +3451,20 @@ it.each(["contact", "cancel", "gone", "other", "expired", "realm"] as const)(
               : "air",
     };
     const room = new ControlRoom(store, w, agent);
+    const start = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(start);
+    onTestFinished(() => {
+      clock.mockRestore();
+    });
     await room.supply(
       { ...move(origin, "採木"), timber: origin },
       async () => null,
       () => true,
     );
-    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 1000);
-    onTestFinished(() => {
-      clock.mockRestore();
-    });
+    expect(room.provisionDue).toBe(false);
+    expect(room.provision(view, () => false)).toBeUndefined();
+    clock.mockReturnValue(start + 1000);
+    expect(room.provisionDue).toBe(true);
     const first = room.provision(view, () => false);
     if (!first?.timberReturn || first.op?.kind !== "move_to")
       throw Error("missing return");
