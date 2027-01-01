@@ -4054,6 +4054,22 @@ export class Provisioner {
       !free.raw_iron &&
       v.self.inventory.length < 31
     ) {
+      // A spare bench can consume the last four planks just gathered for
+      // a handle. Restore the missing tool at a usable bench before packing
+      // more equipment. Do not start a second material trip from here.
+      if (
+        !pickCount &&
+        (free.cobblestone ?? 0) >= 3 &&
+        !supportTable({ ...c, stock: free }, w, zones)
+      ) {
+        const pick = materials("stone_pickaxe", 1);
+        if (
+          pick?.op?.kind === "craft" &&
+          (pick.op.item === "stone_pickaxe" || pick.op.item === "stick") &&
+          eligible(pick)
+        )
+          return choose(pick, "採掘具の補充");
+      }
       for (const item of ["crafting_table", "chest"] as const) {
         if (free[item] || s.relay?.placed.includes(item)) continue;
         const make = materials(item, 1);

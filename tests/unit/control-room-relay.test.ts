@@ -3296,6 +3296,74 @@ it.each([
   },
 );
 
+it.each(["missing", "equipped", "no bench", "protected", "no stone"] as const)(
+  "uses the last boards for a missing pick before packing the relay (%s)",
+  (mode) => {
+    const { store, world, blocks, agent } = setup();
+    const stock: Record<string, number> = {
+      bread: 10,
+      torch: 59,
+      stone_axe: 1,
+      stone_hoe: 1,
+      stone_shovel: 1,
+      stone_sword: 1,
+      cobblestone: mode === "no stone" ? 2 : 3,
+      birch_planks: 4,
+    };
+    if (mode === "equipped") stock.stone_pickaxe = 1;
+    if (mode !== "no bench") blocks.set(key(target), "crafting_table");
+    store.writeRoom(
+      roomSchema.parse({
+        landmarks: { home: origin },
+        zones:
+          mode === "protected"
+            ? [
+                {
+                  id: 1,
+                  dimension: "overworld",
+                  kind: "noUse",
+                  a: target,
+                  b: target,
+                },
+              ]
+            : [],
+        expedition: {
+          started: 1,
+          initial: 0,
+          made: 68,
+          used: 9,
+          frequent: true,
+          withdrawn: 0,
+          deposited: 0,
+          returned: 0,
+        },
+      }),
+    );
+    const recipes = new Survey(
+      () => ({ registry: minecraftData("1.21.11") }) as unknown as Bot,
+      "test",
+    );
+    const room = new ControlRoom(
+      store,
+      {
+        ...world,
+        context: () => ({ ...world.context(), stock }),
+        recipe: recipes.recipe.bind(recipes),
+      },
+      agent,
+    );
+    const next = () => room.provision(view, () => false)?.op;
+    if (mode !== "missing") {
+      expect(next()).toMatchObject({ kind: "craft", item: "crafting_table" });
+      return;
+    }
+    expect(next()).toMatchObject({ kind: "craft", item: "stick" });
+    stock.stick = 4;
+    stock.birch_planks = 2;
+    expect(next()).toMatchObject({ kind: "craft", item: "stone_pickaxe" });
+  },
+);
+
 it("reserves workshop fuel beside the bed after topping up the travel kit", () => {
   const { state, store, w, stock, agent, v } = relayWorkshop();
   state.landmarks = { home: { ...origin, y: 78 } };
