@@ -5741,12 +5741,30 @@ export class CompanionRuntime {
     if (
       event.type !== "state_changed" ||
       event.reason === "time" ||
-      this.#activeBody !== undefined ||
-      this.#worldChangeTimer !== undefined
+      this.#activeBody !== undefined
     )
       return;
+    // A stationary, wounded player may not survive a first projectile.
+    // Re-observe immediately; the sample alone never decides a route.
+    const urgent =
+      event.reason === "entities" &&
+      event.visibleHostile &&
+      event.sample?.trident &&
+      (event.sample.health ?? 20) <= 10 &&
+      this.#room?.mode === "auto" &&
+      !this.#pendingWake &&
+      !this.#damageReflexPending &&
+      !this.#pendingOwnerRequest &&
+      !this.#maintenanceActionInFlight;
+    if (this.#worldChangeTimer !== undefined && !urgent) return;
     if (this.#activeDecision !== undefined) {
       this.#worldChangedDuringDecision = true;
+      return;
+    }
+    if (urgent) {
+      clearTimeout(this.#worldChangeTimer);
+      this.#worldChangeTimer = undefined;
+      this.#fireWake({ reason: "recheck visible trident while wounded" });
       return;
     }
     this.#worldChangeTimer = setTimeout(() => {
