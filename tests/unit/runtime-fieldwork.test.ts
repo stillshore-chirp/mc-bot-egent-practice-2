@@ -4,6 +4,7 @@ import {
   startWork,
   recordWork,
   nextWork,
+  onwardHeading,
   workSchema,
 } from "../../src/player/fieldwork.js";
 import { ControlRoom } from "../../src/control/room.js";
@@ -725,6 +726,22 @@ describe("exploration across terrain", () => {
     expect(w.status).toBe("blocked");
   });
 
+  it("prefers a supported side route over retracing the firing lane and does not spend attempts in a dead end", () => {
+    const v = at(0.5),
+      work = startWork("explore", v, false);
+    const from = { x: 7.5, y: 70, z: 0.5 };
+    const map = (branch: number) => ({
+      ...unknown,
+      cell: ({ x, y, z }: typeof from) =>
+        y === 69 && ((x > 0 && z === 0) || (x === 0 && z * branch > 0))
+          ? "stone"
+          : "air",
+    });
+    expect(onwardHeading(work, v, map(1), from)).toBe(1);
+    expect(onwardHeading(work, v, map(-1), from)).toBe(3);
+    expect(onwardHeading(work, v, map(0), from)).toBeUndefined();
+    expect(work).toMatchObject({ direction: 0, attempts: 0, idle: 0 });
+  });
   it.each([2, 4, 5])(
     "aims for the turn on a %i block ledge without assuming a way across the void",
     (length) => {

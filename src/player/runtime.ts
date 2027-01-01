@@ -43,6 +43,7 @@ import {
   blockedInflow,
   blastPursuitRadius,
   visibleThreats,
+  canShoot,
   mealContact,
   mealCover,
   shouldInterruptWork,
@@ -89,6 +90,7 @@ import {
   matchesHarvestLog,
   initiative,
   nextWork,
+  onwardHeading,
   recordWork,
   startWork,
   title,
@@ -2348,6 +2350,10 @@ export class CompanionRuntime {
       : undefined;
     const blastContact =
       creeper && this.#body.trackContact?.(creeper.id, blastPursuitRadius);
+    const shooter = mobs.length === 1 ? mobs.find(canShoot) : undefined;
+    // A seven-block escape can put a visible contact just outside the
+    // sixteen-block threat radius. Keep one leg of margin.
+    const inRange = shooter && this.#body.trackContact?.(shooter.id, 23);
     const nearby = throwing && this.#body.trackContact?.(throwing.id, 16);
     this.#escapingSince = now;
     this.#lavaSwimGuard = lava?.guard;
@@ -2404,7 +2410,7 @@ export class CompanionRuntime {
               await this.#closeIndoorDoor(result.observation, generation);
             if (!this.#isBodyDispatchAllowed(generation)) return true;
           }
-          this.#escape.recordStep(v, now);
+          this.#escape.recordStep(v, now, shooter, inRange);
         }
         if (pursuer && op.kind === "move_to" && result.confirmed) {
           this.#escape.recordContact(v, stillClose, now, pursuer);
@@ -3678,8 +3684,12 @@ export class CompanionRuntime {
       !this.#isBodyDispatchAllowed(generation)
     )
       return;
+    const approach =
+      !work.owner && work.activity === "explore" && !work.returning
+        ? this.#escape.exposedApproach(view, Date.now())
+        : undefined;
     if (
-      (view.self.food ?? 20) < 14 &&
+      (view.self.food ?? 20) < (approach ? 18 : 14) &&
       view.self.inventory.some((item) => this.#meals.isRoutineFood(item.name))
     ) {
       this.#store.saveWork(work, { goal: goalFor(work), plan: null });
@@ -3693,6 +3703,18 @@ export class CompanionRuntime {
       view = food.observation ?? view;
     }
     const map = this.#body.worksite();
+    if (approach) {
+      const direction = onwardHeading(work, view, map, approach);
+      if (direction === undefined) {
+        this.#setWakeTimer(
+          1250,
+          { reason: "reassess shelter before free exploration" },
+          true,
+        );
+        return;
+      }
+      work.direction = direction;
+    }
     const exploring = work.owner && work.activity === "explore";
     if (!exploring || work.attempts === 0)
       this.#returnTrail = new ReturnTrail();

@@ -1,3 +1,9 @@
+import {
+  shooterReturn,
+  isReturnTrial,
+  returnTrials,
+  type ReturnEvidence,
+} from "./shooter-return.js";
 import { bankTrial, openWaterTrial, type BankEvidence } from "./bank-trial.js";
 import { dawnTrial, type DawnEvidence } from "./dawn-trial.js";
 import { safeMeal, type MealEvidence } from "./meal-trial.js";
@@ -114,6 +120,7 @@ interface SmokeEvidence {
   respawn?: RespawnEvidence;
   pursuit?: PursuitEvidence;
   potion?: PotionEvidence;
+  shooterReturn?: ReturnEvidence;
   bankShots?: BankShotsEvidence;
   patrol?: PatrolEvidence;
   dawn?: DawnEvidence;
@@ -373,6 +380,7 @@ async function runScenario(
         scenario === "bank-home" ||
         scenario === "bank-shelf" ||
         scenario === "potion-exit" ||
+        isReturnTrial(scenario) ||
         scenario === "bank-shots" ||
         scenario === "bank-corner" ||
         scenario === "sentry" ||
@@ -452,6 +460,7 @@ async function executeSmoke(
         "pursuit-home",
         "supply-contact",
         "potion-exit",
+        ...returnTrials,
         "bank-shots",
         "bank-corner",
         "sentry",
@@ -846,6 +855,7 @@ async function executeSmoke(
     scenario === "bank-home" ||
     scenario === "bank-shelf" ||
     scenario === "potion-exit" ||
+    isReturnTrial(scenario) ||
     scenario === "bank-shots" ||
     scenario === "bank-corner" ||
     scenario === "safe-meal" ||
@@ -1027,6 +1037,41 @@ async function executeSmoke(
           scenario === "bank-shallow" || scenario === "bank-shelf",
           scenario === "bank-home",
           scenario === "bank-diagonal",
+        );
+        return;
+      }
+      if (isReturnTrial(scenario)) {
+        const evidence: ReturnEvidence = {
+          actualHit: false,
+          deaths: 0,
+          minHealth: 20,
+          escapeMoves: 0,
+          atEdge: false,
+          shelterMs: null,
+          protectedAfter: false,
+          placements: 0,
+          returnedMs: null,
+          reexposed: false,
+          distance: null,
+          clearedMs: null,
+          food: null,
+          healthAtReturn: null,
+          health: null,
+          explorationMs: null,
+          outsideMs: null,
+          reexposureMs: null,
+        };
+        state.evidence.shooterReturn = evidence;
+        await shooterReturn(
+          scenario,
+          rcon,
+          botName,
+          room,
+          store,
+          body,
+          runtime,
+          evidence,
+          beginRecording,
         );
         return;
       }

@@ -97,7 +97,16 @@ export class EscapePolicy {
     z: number;
     dimension: string;
     at: number;
+    shooter?: number;
   }[] = [];
+  #recovery:
+    | {
+        dimension: string;
+        inRange: () => boolean;
+        from: BodyBlockCoordinates;
+        until: number;
+      }
+    | undefined;
   #spawnPursuit = false;
   fatalExit:
     | undefined
@@ -132,6 +141,7 @@ export class EscapePolicy {
   }
   newLife(now: number) {
     this.clearMealContact();
+    this.#recovery = undefined;
     this.#recentMelee = undefined;
     this.#recentBlast = undefined;
     this.respawnAt = now;
@@ -510,12 +520,26 @@ export class EscapePolicy {
     // For a blast, penalize turning back only on the next leg after
     // melee contact. The sole way out must still be available.
     const last = this.#lastRetreat;
-    const previous =
-      last?.dimension === v.dimension &&
-      (melee ||
-        (now - last.at < escapeDuration &&
-          (mobs.some(canShoot) ||
-            (last.at === this.#retreatTrail.at(-1)?.at && blastThreat(mobs)))))
+    // A successful sprint may still leave the same bow in sight. Use
+    // our own last footing for the next turn, never a hidden target.
+    const leg = this.#retreatTrail.at(-1);
+    const exposed =
+      chase &&
+      leg?.dimension === v.dimension &&
+      leg.shooter !== undefined &&
+      now - leg.at < escapeDuration &&
+      mobs.length === 1 &&
+      near?.id === leg.shooter &&
+      canShoot(near) &&
+      Math.hypot(leg.x - s.position.x, leg.z - s.position.z) >= 1;
+    const previous = exposed
+      ? leg
+      : last?.dimension === v.dimension &&
+          (melee ||
+            (now - last.at < escapeDuration &&
+              (mobs.some(canShoot) ||
+                (last.at === this.#retreatTrail.at(-1)?.at &&
+                  blastThreat(mobs)))))
         ? last
         : undefined;
 
@@ -663,12 +687,60 @@ export class EscapePolicy {
         ? { x: from.x, y: from.y, z: from.z, dimension: from.dimension }
         : { ...s.position };
   }
-  recordStep(v: PlayerBodyObservation, now: number) {
+  // Losing the ability to regenerate does not mean the firing lane is
+  // clear. Only remember our own exposed footing. The connection-bound
+  // contact confirms proximity without disclosing a hidden target.
+  exposedApproach(v: PlayerBodyObservation, now: number) {
+    const rest = this.#recovery;
+    if (!rest) return;
+    const s = v.self,
+      seen = v.perception.nearbyHostiles;
+    if (
+      rest.dimension !== v.dimension ||
+      now >= rest.until ||
+      !s.health ||
+      s.health >= 20 ||
+      (s.food ?? 0) < 12 ||
+      !rest.inRange()
+    ) {
+      this.#recovery = undefined;
+      return;
+    }
+    if (
+      s.onFire ||
+      s.inWater ||
+      s.inLava ||
+      s.suffocating ||
+      v.window ||
+      seen?.source !== "client_received_unoccluded_nearby_hostiles" ||
+      seen.entities.some((entity) => entity.distance <= 16) ||
+      seen.candidateSearchMayBeTruncated ||
+      seen.omittedEntityCandidates
+    )
+      return;
+    return rest.from;
+  }
+  recordStep(
+    v: PlayerBodyObservation,
+    now: number,
+    shooter?: BodyVisibleEntity,
+    inRange?: () => boolean,
+  ) {
     const s = v.self;
+    this.#recovery =
+      shooter && inRange && s.health && s.health < 20
+        ? {
+            dimension: v.dimension,
+            inRange,
+            from: { x: s.position.x, y: s.position.y, z: s.position.z },
+            until: now + 30000,
+          }
+        : undefined;
     this.#retreatTrail.push({
       ...s.position,
       dimension: v.dimension,
       at: now,
+      ...(shooter ? { shooter: shooter.id } : {}),
     });
     if (this.#retreatTrail.length > 16) this.#retreatTrail.shift();
   }

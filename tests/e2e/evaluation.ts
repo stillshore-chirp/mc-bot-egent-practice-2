@@ -62,6 +62,7 @@ export function trialRows(
     "pursuit",
     "potion",
     "bankShots",
+    "shooterReturn",
     "sentry",
     "patrol",
     "doors",
