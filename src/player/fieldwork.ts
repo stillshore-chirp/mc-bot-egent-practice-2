@@ -296,20 +296,31 @@ function walk(w: Work, v: View, terrain?: Worksite): PlayerOperation {
     // Pathfinder still decides reachability, detours and permissible drops.
     const ahead = offset(here, 6 * dx, 0, 6 * dz);
     const air = (name: string | null) => name === "air" || name === "cave_air";
+    const walkable = (feet: Point) =>
+      air(terrain.cell(feet)) &&
+      air(terrain.cell(offset(feet, 0, 1, 0))) &&
+      /^(?:stone|deepslate|andesite|diorite|granite|tuff|dirt|grass_block|gravel|sand|sandstone|cobblestone|moss_block|calcite|netherrack)$/.test(
+        terrain.cell(offset(feet, 0, -1, 0)) ?? "",
+      );
     for (const dy of [0, 1, -1, 2, -2, 3, -3]) {
       const feet = offset(ahead, 0, dy, 0);
-      if (!air(terrain.cell(feet)) || !air(terrain.cell(offset(feet, 0, 1, 0))))
-        continue;
-      const floorName = terrain.cell(offset(feet, 0, -1, 0));
-      if (
-        !floorName ||
-        !/^(?:stone|deepslate|andesite|diorite|granite|tuff|dirt|grass_block|gravel|sand|sandstone|cobblestone|moss_block|calcite|netherrack)$/.test(
-          floorName,
+      if (walkable(feet))
+        return dy === 0 ? go(offset(here, 8 * dx, 0, 8 * dz), 2) : go(feet, 1);
+    }
+    // A bend can be closer than the ordinary target's acceptance radius
+    // allows. Aim at its center, only on a continuous observed approach.
+    if (air(terrain.cell(offset(ahead, 0, -1, 0)))) {
+      for (let i = 1; i < 6; i++) {
+        const step = offset(here, i * dx, 0, i * dz);
+        if (!walkable(step)) break;
+        if (
+          i >= 2 &&
+          air(terrain.cell(offset(step, dx, -1, dz))) &&
+          (walkable(offset(step, -dz, 0, dx)) ||
+            walkable(offset(step, dz, 0, -dx)))
         )
-      )
-        continue;
-      if (dy !== 0) return go(feet, 1);
-      break;
+          return go(step, 0.4);
+      }
     }
   }
   return go(offset(here, 8 * dx, 0, 8 * dz), 2);

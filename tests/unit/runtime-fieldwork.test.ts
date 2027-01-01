@@ -725,6 +725,43 @@ describe("exploration across terrain", () => {
     expect(w.status).toBe("blocked");
   });
 
+  it.each([2, 4, 5])(
+    "aims for the turn on a %i block ledge without assuming a way across the void",
+    (length) => {
+      const v = at(0.5);
+      const work = startWork("explore", v, false);
+      const ordinary = nextWork(work, v, unknown);
+      for (const mode of [
+        "turn",
+        "unknown",
+        "gap",
+        "low",
+        "dead end",
+        "level",
+      ]) {
+        const terrain = {
+          ...unknown,
+          cell: ({ x, y, z }: { x: number; y: number; z: number }) => {
+            if (mode === "unknown" && x > length) return null;
+            if (mode === "gap" && x === 1) return "air";
+            if (mode === "low" && x === 1 && y === 71) return "stone";
+            if (y !== 69) return "air";
+            return (z === 0 && (x <= length || mode === "level")) ||
+              (mode !== "dead end" && x === length && z === 1)
+              ? "stone"
+              : "air";
+          },
+        };
+        const next = nextWork(work, v, terrain);
+        if (mode === "turn")
+          expect(next).toMatchObject({
+            position: { x: length + 0.5, y: 70, z: 0.5 },
+            range: 0.4,
+          });
+        else expect(next).toEqual(ordinary);
+      }
+    },
+  );
   it.each([3, -3])("aims at the supported level on a slope (%i)", (dy) => {
     const v = at(0.5);
     const terrain = {
