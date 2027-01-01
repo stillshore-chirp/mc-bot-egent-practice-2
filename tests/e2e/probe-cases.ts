@@ -221,6 +221,8 @@ export const cases = [
   "field-blast",
   "field-margin",
   "field-unripe",
+  "field-stairs-alarm",
+  "field-alarm",
   "field-unripe-reserve",
   "field-empty-reserve",
   "field-view",

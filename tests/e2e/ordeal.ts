@@ -762,6 +762,14 @@ export async function verifyOrdeal(
         withFixedGround(r, () =>
           fieldReserveTrial(client, body, r, bot, owner, create, true),
         ),
+      "field-alarm": () =>
+        withFixedGround(r, () =>
+          fieldClimbTrial(client, body, r, bot, owner, create, "alarm"),
+        ),
+      "field-stairs-alarm": () =>
+        withFixedGround(r, () =>
+          fieldClimbTrial(client, body, r, bot, owner, create, "stairs-alarm"),
+        ),
       "field-unripe": () =>
         withFixedGround(r, () =>
           fieldClimbTrial(client, body, r, bot, owner, create, "unripe"),

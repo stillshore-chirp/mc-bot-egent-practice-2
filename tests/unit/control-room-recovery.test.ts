@@ -557,6 +557,8 @@ it.each([
   "remote",
   "empty",
   "danger",
+  "danger ordinary",
+  "danger empty",
   "closed",
   "locked",
   "blocked",
@@ -590,10 +592,12 @@ it.each([
     {
       position: box,
       dimension: "overworld",
-      stock:
-        mode === "empty"
-          ? {}
-          : { rotten_flesh: 6, ...(mode === "ordinary" ? { bread: 1 } : {}) },
+      stock: mode.endsWith("empty")
+        ? {}
+        : {
+            rotten_flesh: 6,
+            ...(mode.endsWith("ordinary") ? { bread: 1 } : {}),
+          },
       space: {},
       at: Date.now() - 7200000,
     },
@@ -635,7 +639,7 @@ it.each([
         ...view.perception,
         blocks: [],
         entities: [],
-        ...(mode === "danger"
+        ...(mode.startsWith("danger")
           ? {
               nearbyHostiles: {
                 entities: [
@@ -654,13 +658,18 @@ it.each([
     () => false,
     "selection",
   );
+  if (mode.startsWith("danger")) expect(room.awaitingHarvest).toBe(false);
+  if (mode === "empty" || mode === "danger empty" || mode === "danger") {
+    expect(action).toBeUndefined();
+    expect(room.decisions[0]?.reason).toContain("食料を再確認");
+  }
   if (mode === "near" || mode === "no relay")
     expect(action).toMatchObject({
       op: { kind: "move_to" },
       storage: { position: box },
       take: { item: "rotten_flesh", count: 1 },
     });
-  else if (mode === "ordinary") expect(action?.take?.item).toBe("bread");
+  else if (mode.endsWith("ordinary")) expect(action?.take?.item).toBe("bread");
   else if (mode === "bake")
     expect(action?.op).toMatchObject({ kind: "craft", item: "bread" });
   else expect(action?.take?.item).not.toBe("rotten_flesh");
