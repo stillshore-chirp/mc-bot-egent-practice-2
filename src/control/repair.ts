@@ -17,7 +17,7 @@ import {
   reservedSite,
   withinYard,
 } from "./homestead.js";
-import { boundary, pavedGap, span, yardDamage } from "./yard.js";
+import { boundary, pavedGap, span, walkableGap, yardDamage } from "./yard.js";
 import { shelterLeg, surfaceRoutes } from "./prospect.js";
 import type { Stores, Trip } from "./storage.js";
 
@@ -214,14 +214,65 @@ export function canPatch(s: RoomState, w: World, c: Context, r: Repair) {
   return patchBlocker(s, w, c, r) === null;
 }
 
+// Placement is restricted to the ends of an inferred road. For supply,
+// count every confirmed gap reachable by extending either intact end.
+// Stop at an unregistered, obstructed or protected cell in either direction.
+export function pavingDemand(
+  s: RoomState,
+  w: World,
+  c: Context,
+  excluded: (p: Point) => boolean,
+) {
+  const gaps = new Set<string>();
+  const yard = new Set<string>();
+  const starts: Point[] = [];
+  for (const r of s.repairs) {
+    if (
+      r.item !== "stone_bricks" ||
+      r.dimension !== c.dimension ||
+      excluded(r.position)
+    )
+      continue;
+    if (r.evidence !== "yard") {
+      if (canPatch(s, w, c, r)) gaps.add(key(r.position));
+      continue;
+    }
+    if (walkableGap(w, r.position) && !patchBlocker(s, w, c, r, "estimate")) {
+      yard.add(key(r.position));
+      if (pavedGap(w, r.position, r.item)) starts.push(r.position);
+    }
+  }
+  for (const p of starts) {
+    const line = span(w, p, "stone_bricks");
+    if (!line?.[0]) continue;
+    if (key(line[0]) !== key(p)) line.reverse();
+    for (const q of line) {
+      if (!yard.has(key(q))) break;
+      gaps.add(key(q));
+    }
+  }
+  return gaps.size;
+}
+
 // Report only the first failed prerequisite, in the same order as placement.
 // A second pass over the world could return a different observation.
-function patchBlocker(s: RoomState, w: World, c: Context, r: Repair) {
+function patchBlocker(
+  s: RoomState,
+  w: World,
+  c: Context,
+  r: Repair,
+  mode: "place" | "estimate" = "place",
+) {
   const p = r.position;
   if (!overworld(c.dimension) || r.dimension !== c.dimension)
     return "修繕対象の次元外";
   if (!repairEvidence(s, r)) return "対象外の建材";
-  if (r.evidence === "yard" && !boundary(r.item) && !pavedGap(w, p, r.item))
+  if (
+    mode === "place" &&
+    r.evidence === "yard" &&
+    !boundary(r.item) &&
+    !pavedGap(w, p, r.item)
+  )
     return "舗装の連続性を確認できない";
   if (boundary(r.item)) {
     if (!structuralSupport(w.block(offset(p, 0, -1)) ?? ""))

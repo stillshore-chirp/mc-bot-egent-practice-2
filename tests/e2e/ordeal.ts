@@ -499,6 +499,8 @@ export async function verifyOrdeal(
         pavingWhileSmeltingTrial(client, body, r, bot, owner, "hidden"),
       "paving-corner": () =>
         pavingWhileSmeltingTrial(client, body, r, bot, owner, "corner"),
+      "paving-road": () =>
+        pavingWhileSmeltingTrial(client, body, r, bot, owner, "road"),
       "paving-row": () =>
         pavingWhileSmeltingTrial(client, body, r, bot, owner, "row"),
       "paving-diagonal": () =>

@@ -22,7 +22,7 @@ import {
 } from "./provision-context.js";
 import { range } from "./provision-policy.js";
 import { surfaceBase } from "./relay.js";
-import { canPatch, repairStep } from "./repair.js";
+import { canPatch, pavingDemand, repairStep } from "./repair.js";
 import { workshopExit } from "./workshop-access.js";
 import { sandEdges, sandRadius, soilBanks, supportedLip } from "./yard.js";
 
@@ -463,21 +463,8 @@ export function pavingSupply(
   const total = (item: string) => (free[item] ?? 0) + (stored[item] ?? 0);
   const available = total("stone") + total("cobblestone");
   const bricks = total("stone_bricks");
-  const gaps = new Set<string>();
-  for (const r of s.repairs) {
-    if (
-      r.item !== "stone_bricks" ||
-      restricted(r.position) ||
-      !canPatch(s, w, c, r)
-    )
-      continue;
-    gaps.add(key(r.position));
-  }
-  if (
-    gaps.size <= bricks ||
-    available >= 4 * Math.ceil((gaps.size - bricks) / 4)
-  )
-    return;
+  const gaps = pavingDemand(s, w, c, (p) => restricted(p) || risk(p));
+  if (gaps <= bricks || available >= 4 * Math.ceil((gaps - bricks) / 4)) return;
   const loose = drop(["stone", "cobblestone"], true, (d) => local(d.position));
   if (eligible(loose)) return loose;
   if (s.locks.includes("dig") || s.locks.includes("move_to")) return;
@@ -636,20 +623,19 @@ function shortOfMasonry(
   { s, w, c, restricted, risk }: SupplyContext,
   total: TotalStock,
 ) {
-  const paving = new Set<string>();
+  const blocked = (p: Point) =>
+    range(c.position, p) > 48 || restricted(p) || risk(p);
   const walls = new Set<string>();
   for (const r of s.repairs) {
     if (
-      (r.item !== "stone_bricks" && r.item !== "cobblestone_wall") ||
-      range(c.position, r.position) > 48 ||
-      restricted(r.position) ||
-      risk(r.position) ||
+      r.item !== "cobblestone_wall" ||
+      blocked(r.position) ||
       !canPatch(s, w, c, r)
     )
       continue;
-    (r.item === "stone_bricks" ? paving : walls).add(key(r.position));
+    walls.add(key(r.position));
   }
-  const bricks = paving.size - total("stone_bricks");
+  const bricks = pavingDemand(s, w, c, blocked) - total("stone_bricks");
   const wall = walls.size - total("cobblestone_wall");
   if (bricks <= 0 || wall <= 0) return false;
   const firing = 4 * Math.ceil(bricks / 4) - total("stone");

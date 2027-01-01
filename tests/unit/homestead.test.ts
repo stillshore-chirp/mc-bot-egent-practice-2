@@ -22,6 +22,7 @@ import { position, roomSchema, type Stock } from "../../src/control/model.js";
 import { designGarden } from "../../src/control/garden.js";
 import {
   canPatch,
+  pavingDemand,
   findBreach,
   keepsExit,
   surveyYard,
@@ -2294,6 +2295,95 @@ it.each([
       vi.advanceTimersByTime(3500);
     }
     expect(next()).toBeUndefined();
+  },
+);
+
+it.each([
+  ["five missing", 4, true],
+  ["seven stones", 7, true],
+  ["eight stones", 8, false],
+  ["finished brick", 4, false],
+  ["missing support", 4, false],
+  ["changed end", 4, false],
+  ["doorway", 4, false],
+  ["reserved", 4, false],
+  ["unregistered", 4, true],
+  ["another dimension", 4, true],
+  ["duplicate", 8, false],
+] as const)(
+  "budgets the full registered road while placing only from the ends (%s)",
+  (mode, amount, needsMore) => {
+    const { c, stock, state, put, w } = fixture();
+    const site = offset(origin, 0, -1, 5);
+    const furnace = offset(origin, -2, 0);
+    const face = offset(origin, 3, 0);
+    put(furnace, "furnace");
+    put(face, "stone");
+    for (const x of [-4, -3, 3, 4]) put(offset(site, x, 0), "stone_bricks");
+    for (let x = -2; x <= 2; x++) {
+      const position = offset(site, x, 0);
+      put(offset(position, 0, -1), "dirt");
+      if (mode === "unregistered" && x === 0) continue;
+      state.repairs.push({
+        position,
+        item: "stone_bricks",
+        dimension:
+          mode === "another dimension" && x === 0 ? "the_nether" : c.dimension,
+        evidence: "yard",
+        at: Date.now() - 30000,
+      });
+    }
+    if (mode === "duplicate") state.repairs.push(...state.repairs.slice());
+    if (mode === "changed end") put(offset(site, -4, 0), "air");
+    if (mode === "missing support") put(offset(site, 0, -1), "air");
+    if (mode === "doorway") put(offset(site), "oak_door");
+    if (mode === "reserved")
+      state.zones.push({
+        kind: "deny",
+        dimension: c.dimension,
+        a: site,
+        b: site,
+        id: 1,
+      });
+    Object.assign(stock, {
+      stone_pickaxe: 1,
+      stone_sword: 1,
+      torch: 32,
+      bread: 8,
+      stick: 4,
+      cobblestone: amount,
+      stone_bricks: mode === "finished brick" ? 1 : 0,
+    });
+    state.smelting = {
+      position: furnace,
+      dimension: c.dimension,
+      ore: "raw_iron",
+      count: 6,
+      check: Date.now() + 60000,
+    };
+    const eligible = state.repairs
+      .filter((r) => canPatch(state, w, c, r))
+      .map((r) => r.position.x);
+    if (mode === "five missing") expect(eligible).toEqual([-2, 2]);
+    // Until the next survey, an unregistered cell cannot be budgeted.
+    const resurvey = mode === "unregistered" || mode === "another dimension";
+    if (resurvey || mode === "duplicate")
+      expect(pavingDemand(state, w, c, () => false)).toBe(resurvey ? 4 : 5);
+    if (resurvey) {
+      expect(surveyYard(state, w, c)).toBe(1);
+      expect(pavingDemand(state, w, c, () => false)).toBe(5);
+    }
+    const step = new Provisioner().next(
+      state,
+      { ...w, exposedStone: () => [face] },
+      c,
+      view,
+      new Stores(),
+      () => false,
+    );
+    expect(step?.trace?.route.includes("舗装の石材を準備") ?? false).toBe(
+      needsMore,
+    );
   },
 );
 

@@ -629,13 +629,15 @@ export async function pavingWhileSmeltingTrial(
   r: LocalRcon,
   bot: string,
   owner: string,
-  layout: "direct" | "hidden" | "diagonal" | "row" | "corner" = "direct",
+  layout:
+    "direct" | "hidden" | "diagonal" | "row" | "corner" | "road" = "direct",
 ) {
   const store = CompanionStore.open(":memory:", { ownerUsername: owner });
   const home = { x: 0, y: 208, z: 0 };
   const hidden = layout === "hidden";
   const corner = layout === "corner";
-  const row = layout === "row";
+  const roadGap = layout === "road";
+  const row = layout === "row" || roadGap;
   const diagonal = layout === "diagonal" || row;
   const count = diagonal || corner ? 6 : 4;
   const furnace = diagonal ? { ...home, x: 2, z: 2 } : { ...home, x: -2 };
@@ -660,8 +662,10 @@ export async function pavingWhileSmeltingTrial(
       "fill -12 207 -12 18 207 18 grass_block",
       "fill -12 208 -12 18 214 18 air",
       `setblock ${at} furnace`,
-      "fill -2 207 3 2 207 3 stone_bricks",
-      "setblock 0 207 3 air",
+      roadGap
+        ? "fill -4 207 3 4 207 3 stone_bricks"
+        : "fill -2 207 3 2 207 3 stone_bricks",
+      roadGap ? "fill -2 207 3 2 207 3 air" : "setblock 0 207 3 air",
       `fill ${support} ${face} stone`,
       `setblock ${rock.x} 209 ${rock.z} grass_block`,
       ...(corner
@@ -687,7 +691,7 @@ export async function pavingWhileSmeltingTrial(
         "iron_sword",
         "iron_pickaxe",
         "birch_planks 8",
-        ...(row ? [] : ["cobblestone 3"]),
+        ...(roadGap ? ["cobblestone 4"] : row ? [] : ["cobblestone 3"]),
         "raw_iron " + String(count),
         "coal",
       ].map((i) => "give " + bot + " " + i),
@@ -697,15 +701,13 @@ export async function pavingWhileSmeltingTrial(
     store.writeRoom(
       roomSchema.parse({
         landmarks: { home },
-        repairs: [
-          {
-            position: target,
-            dimension: "overworld",
-            item: "stone_bricks",
-            evidence: "blast",
-            at: Date.now() - 20000,
-          },
-        ],
+        repairs: (roadGap ? [-2, -1, 0, 1, 2] : [0]).map((x) => ({
+          position: { ...target, x },
+          dimension: "overworld",
+          item: "stone_bricks",
+          evidence: roadGap ? "yard" : "blast",
+          at: Date.now() - 20000,
+        })),
       }),
     );
     const room = makeRoom(client, store);
@@ -748,11 +750,16 @@ export async function pavingWhileSmeltingTrial(
     if (corner && client.survey.exposedStone().some((p) => p.z === 11))
       throw new SmokeError("WORLD_FIXTURE_FAILED");
     let side: Point | undefined;
+    if (
+      roadGap &&
+      ((await inventory("cobblestone")) !== 4 || state().repairs.length !== 5)
+    )
+      throw new SmokeError("WORLD_FIXTURE_FAILED");
     checkpoint("paving-loaded");
     let seenAgain = false;
     let stone = false,
       recovered = false;
-    for (let i = 0; i < 28; i++) {
+    for (let i = 0; i < (roadGap ? 44 : 28); i++) {
       const next = room.provision(
         await body.observe(),
         () => false,
@@ -806,7 +813,7 @@ export async function pavingWhileSmeltingTrial(
       }
       if (row && !stone && next.op.kind === "collect_item")
         checkpoint("paving-held-" + String(await inventory("cobblestone")));
-      if (!stone && (await inventory("cobblestone")) === 4) {
+      if (!stone && (await inventory("cobblestone")) === (roadGap ? 8 : 4)) {
         if (Date.now() >= receipt.check || state().smelting?.ore !== "raw_iron")
           throw new SmokeError("SERVER_READBACK_MISMATCH");
         stone = true;
@@ -835,7 +842,14 @@ export async function pavingWhileSmeltingTrial(
         )))
     )
       throw new SmokeError("SERVER_READBACK_MISMATCH");
-    const road = await check("if block 0 207 3 stone_bricks");
+    const road = await check(
+      roadGap
+        ? Array.from(
+            { length: 9 },
+            (_, i) => `if block ${i - 4} 207 3 stone_bricks`,
+          ).join(" ")
+        : "if block 0 207 3 stone_bricks",
+    );
     const quarry = corner
       ? !!side &&
         (await check(
