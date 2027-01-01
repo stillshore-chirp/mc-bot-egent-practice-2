@@ -465,9 +465,11 @@ export async function masonryTrial(
   r: LocalRcon,
   bot: string,
   owner: string,
-  recessed = false,
+  recessed: boolean | "rear" = false,
 ) {
-  const initial = recessed ? 5 : 9;
+  const rear = recessed === "rear";
+  const initial = rear ? 2 : recessed ? 5 : 9;
+  const required = rear ? 4 : 1;
   const store = CompanionStore.open(":memory:", { ownerUsername: owner });
   const home = { x: 0, y: 208, z: 0 };
   const state = () => roomSchema.parse(store.readRoom());
@@ -492,6 +494,13 @@ export async function masonryTrial(
             "fill -1 209 9 2 209 10 grass_block",
             "fill 0 207 10 1 208 11 stone",
             "fill 0 209 11 1 209 11 grass_block",
+            ...(rear
+              ? [
+                  "fill -2 207 9 3 207 12 stone",
+                  "fill -2 209 9 3 209 12 grass_block",
+                  "fill -1 208 10 2 208 12 stone",
+                ]
+              : []),
             "tp " + bot + " 0.5 208 1.5 0 0",
           ]
         : [
@@ -548,7 +557,7 @@ export async function masonryTrial(
       throw new SmokeError("WORLD_FIXTURE_FAILED");
     let acquired = false;
     let cuts = 0;
-    if (recessed && client.survey.exposedStone().some((p) => p.z === 11))
+    if (recessed && client.survey.exposedStone().some((p) => p.z >= 11))
       throw new SmokeError("WORLD_FIXTURE_FAILED");
     for (let i = 0; i < 32; i++) {
       const next = room.provision(
@@ -577,7 +586,8 @@ export async function masonryTrial(
       if (recessed && next.op.kind === "dig") {
         const target = next.op.position;
         if (
-          target.z !== 11 ||
+          target.z !== (rear ? 12 : 11) ||
+          (rear && (target.x < -1 || target.x > 2)) ||
           !client.survey
             .exposedStone()
             .some(
@@ -589,12 +599,15 @@ export async function masonryTrial(
       }
       if (
         (!recessed && i === 0 && next.op.kind !== "dig") ||
-        (next.op.kind === "dig" && ++cuts > 1)
+        (next.op.kind === "dig" && ++cuts > required)
       )
         throw new SmokeError("SERVER_READBACK_MISMATCH");
       await executeRepairStep(room, body, "overworld", next, "masonry");
       await delay(350);
-      if (!acquired && (await inventory("cobblestone")) === initial + 1) {
+      if (
+        !acquired &&
+        (await inventory("cobblestone")) === initial + required
+      ) {
         acquired = true;
         checkpoint(recessed ? "masonry-six" : "masonry-ten");
       }
@@ -604,11 +617,19 @@ export async function masonryTrial(
       "execute store success score #built fixture run execute if block 0 207 3 stone_bricks if block 0 208 -3 cobblestone_wall" +
         (recessed
           ? " if block 0 209 9 grass_block if block 1 209 9 grass_block if block 0 207 9 stone if block 1 207 9 stone if block 0 207 11 stone if block 1 207 11 stone if block 0 209 11 grass_block if block 1 209 11 grass_block if block 0 208 10 stone if block 1 208 10 stone"
-          : " if block 10 207 0 stone if block 11 207 0 stone"),
+          : " if block 10 207 0 stone if block 11 207 0 stone") +
+        (rear
+          ? [-1, 0, 1, 2]
+              .map(
+                (x) =>
+                  ` if block ${x} 208 10 stone if block ${x} 208 11 stone if block ${x} 207 12 stone if block ${x} 208 12 air if block ${x} 209 12 grass_block`,
+              )
+              .join("")
+          : ""),
     );
     if (
       !acquired ||
-      cuts !== 1 ||
+      cuts !== required ||
       state().repairs.length ||
       state().smelting ||
       (await readScore(r, "#built", "fixture")) !== 1 ||

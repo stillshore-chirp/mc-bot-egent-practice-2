@@ -17,6 +17,7 @@ export const cases = [
   "second-descent",
   "surface-spur",
   "masonry",
+  "masonry-rear",
   "masonry-recessed",
   "paving-while-smelting",
   "paving-hidden",

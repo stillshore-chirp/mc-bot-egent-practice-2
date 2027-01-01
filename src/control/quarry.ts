@@ -42,25 +42,52 @@ export function quarryCorners(
       z = from.z - p.z - 0.5;
     if (dx * x + dz * z < Math.abs(dz * x - dx * z)) continue;
     const lip = offset(p, dx, 0, dz);
-    if (w.block(lip) !== "air" || !cap(w, lip) || blocked(lip)) continue;
-    for (const sign of [-1, 1]) {
-      for (let n = 1; n <= 8; n++) {
-        const edge = offset(lip, sign * n * dz, 0, sign * n * dx);
-        if (blocked(edge)) break;
-        if (cap(w, edge)) continue;
-        const view = offset(edge, sign * dz - dx * 2, 0, sign * dx - dz * 2);
-        if (
-          open(w, edge) &&
-          open(w, view) &&
-          footing(w, view) &&
-          !blocked(view)
-        )
-          corners.push(view);
-        break;
-      }
+    corners.push(...aroundLip(w, lip, dx, dz, blocked));
+  }
+  return corners;
+}
+
+function aroundLip(
+  w: World,
+  lip: Point,
+  dx: number,
+  dz: number,
+  blocked: (p: Point) => boolean,
+) {
+  const corners: Point[] = [];
+  if (w.block(lip) !== "air" || !cap(w, lip) || blocked(lip)) return [];
+  for (const sign of [-1, 1]) {
+    for (let n = 1; n <= 8; n++) {
+      const edge = offset(lip, sign * n * dz, 0, sign * n * dx);
+      if (blocked(edge)) break;
+      if (cap(w, edge)) continue;
+      const view = offset(edge, sign * dz - dx * 2, 0, sign * dx - dz * 2);
+      if (open(w, edge) && open(w, view) && footing(w, view) && !blocked(view))
+        corners.push(view);
+      break;
     }
   }
   return corners;
+}
+
+// At a surveyed side, only the open edge of the overhang is visible.
+// Follow it away from the approach. Never infer a stone behind it.
+export function quarryBeyond(
+  w: World,
+  side: Point,
+  from: Point,
+  blocked: (p: Point) => boolean,
+) {
+  return normals.flatMap(([dx, dz]) => {
+    const lip = offset(side, -2 * dx, 0, -2 * dz);
+    const front = offset(side, -dx, 0, -dz);
+    if (!open(w, front) || blocked(front)) return [];
+    return aroundLip(w, lip, dx, dz, blocked).filter((p) =>
+      dx === 0
+        ? (p.x - side.x) * (side.x - from.x) > 0
+        : (p.z - side.z) * (side.z - from.z) > 0,
+    );
+  });
 }
 
 // On a capped outcrop, standing flush against the stone puts the eye
