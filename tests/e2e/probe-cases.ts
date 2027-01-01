@@ -187,6 +187,7 @@ export const cases = [
   "bench",
   "last-slot",
   "goal-handoff",
+  "death-evidence",
   "reconnect-loss",
   "recover",
   "recover-wild",

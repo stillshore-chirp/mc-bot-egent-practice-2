@@ -419,6 +419,7 @@ export class CompanionRuntime {
       options.room,
     );
     this.#store = options.store;
+    this.#store.deaths.begin();
     this.#agent = options.agent;
     this.#say = options.say;
     this.#logger = options.logger;
@@ -1888,6 +1889,7 @@ export class CompanionRuntime {
       s = v.self;
     const freshLife = now - this.#escape.respawnAt < 15000;
     const mobs = visibleThreats(v, this.#ownerUsername);
+    this.#store.deaths.assess(v, mobs, hurt, travelThreat !== undefined);
     const near = mobs[0];
     const retry = () =>
       this.#setWakeTimer(
@@ -2145,7 +2147,15 @@ export class CompanionRuntime {
         this.#store.work()?.status !== "active"
           ? this.#dailySupplies(room, v, "preview")?.hutStep
           : undefined,
+      (risk) =>
+        this.#store.deaths.add({ type: "risk", at: Date.now(), ...risk }),
     );
+    this.#store.deaths.add({
+      at: Date.now(),
+      type: "escape",
+      triggered: !!danger,
+      protectingMeal: danger?.protectingMeal ?? null,
+    });
     if (!danger) return false;
     if (this.#escape.begin(now, freshLife))
       this.#rememberRisk(s.position, v.dimension, now + unsafePickupDuration);
@@ -2189,6 +2199,14 @@ export class CompanionRuntime {
       ? this.#defense.trackRetreat(mobs, this.#body)
       : undefined;
     const { op, clearance, blast, creeper, sprint, stillInReach } = exit();
+    this.#store.deaths.add({
+      at: Date.now(),
+      type: "exit",
+      target:
+        op?.kind === "move_to"
+          ? [op.position.x, op.position.y, op.position.z]
+          : null,
+    });
     // Reaching the centre of the same block does not break a line of fire.
     // Prefer a real exit. If placement fails, let other responses run.
     if (
@@ -5495,6 +5513,12 @@ export class CompanionRuntime {
 
   #onBodyEvent(event: PlayerBodyEvent): void {
     if (this.#disposed) return;
+    const context =
+      event.type === "bot_death"
+        ? this.#body.deathContext?.(event.at)
+        : undefined;
+    this.#store.deaths.body(event, context?.position);
+    if (event.type === "projectile_received") return;
     if (event.type === "passive_pickup") {
       if (
         this.#started &&
@@ -5542,9 +5566,7 @@ export class CompanionRuntime {
           this.#room?.life(
             event.type === "bot_respawn" ? "再出現" : "死亡",
             event.type === "bot_death",
-            event.type === "bot_death"
-              ? this.#body.deathContext?.(event.at)
-              : undefined,
+            context,
           );
       } catch (error) {
         this.#logError(error, "Observed life event could not be persisted");
@@ -5596,7 +5618,14 @@ export class CompanionRuntime {
     if (event.type === "bot_damaged") {
       // Health changes still wake idle work through vitals. A confirmed
       // hunger tick should not interrupt the journey to the next meal.
-      if (event.starvation && event.source === null) return;
+      if (event.starvation && event.source === null) {
+        this.#store.deaths.add({
+          type: "reaction",
+          at: Date.now(),
+          step: "starvation",
+        });
+        return;
+      }
       // The damage wake owns the entire walk, which can outlast the
       // initial knockback grace. A later hit needs a new observation.
       const now = Date.now();
@@ -5619,8 +5648,19 @@ export class CompanionRuntime {
         this.#pendingWake?.ownerMessage !== undefined ||
         this.#pendingWake?.mode === "follow_owner" ||
         this.#isStopped()
-      )
+      ) {
+        this.#store.deaths.add({
+          type: "reaction",
+          at: Date.now(),
+          step: "deferred",
+        });
         return;
+      }
+      this.#store.deaths.add({
+        type: "reaction",
+        at: Date.now(),
+        step: "wake",
+      });
       if (exit) {
         // Superseding the current wake skips its ordinary failure handler.
         this.#escape.noteFailedExit(exit, now);

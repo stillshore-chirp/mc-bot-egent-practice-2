@@ -336,6 +336,12 @@ export class ControlRoom {
     if (row) {
       const before = observe(this.world.context(), view);
       const id = this.store.life.add(row, before);
+      this.store.deaths.supply(
+        row,
+        id,
+        this.provisioner.awaitingHarvest,
+        action,
+      );
       if (action && stage === "selection") {
         const op = action.op;
         const iron =

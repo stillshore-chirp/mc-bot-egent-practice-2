@@ -1,3 +1,7 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { deathReport } from "../../src/player/death-report.js";
 import { initial } from "../../src/control/outcomes.js";
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
@@ -226,6 +230,111 @@ export async function goalHandoffTrial(
       await r.command("tp " + bot + " 0.5 70 0.5");
     }
     await r.command("fill -3 207 -20 15 211 -14 air");
+  }
+}
+
+// Controlled attribution. The stationary arrow tests receipt, not flight.
+export async function deathEvidenceTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+  owner: string,
+  create: Create,
+) {
+  const dir = mkdtempSync(join(tmpdir(), "companion-evidence-"));
+  const path = join(dir, "trial.sqlite");
+  const store = CompanionStore.open(path, { ownerUsername: owner });
+  const runtime = create(body, owner, store, makeRoom(client, store));
+  let at: number | undefined,
+    respawn = false,
+    seen = false;
+  const off = body.onEvent((event) => {
+    if (event.type === "bot_death") at = Date.parse(event.at);
+    if (event.type === "bot_respawn") respawn = true;
+    if (event.type === "projectile_received" && event.kind === "arrow")
+      seen = true;
+  });
+  try {
+    for (const cmd of [
+      "time set 16000",
+      "difficulty normal",
+      "fill -18 69 -18 18 69 18 stone",
+      "fill -18 70 -18 18 79 18 air",
+      "scoreboard objectives add forensic deathCount",
+      "scoreboard players set " + bot + " forensic 0",
+      "spawnpoint " + bot + " 0 70 0",
+      "tp " + bot + " 0.5 70 0.5",
+      'summon skeleton 8 70 0 {Tags:["witness"],NoAI:1b,Silent:1b,Invulnerable:1b}',
+      'summon arrow 4 71 0 {Tags:["test_arrow"],NoGravity:1b}',
+    ])
+      await r.command(cmd);
+    const observed = () => ({ seen, respawn });
+    for (let i = 0; i < 30 && !observed().seen; i++) await delay(100);
+    if (!observed().seen) throw new SmokeError("WORLD_FIXTURE_FAILED");
+    checkpoint("received-arrow");
+    const hit =
+      " minecraft:arrow by @e[tag=test_arrow,limit=1] from @e[tag=witness,limit=1]";
+    await r.command("damage " + bot + " 3" + hit);
+    await delay(200);
+    await runtime.start();
+    await delay(1400);
+    await r.command("damage " + bot + " 100" + hit);
+    for (let i = 0; i < 100 && !observed().respawn; i++) await delay(100);
+    if (
+      !at ||
+      !observed().respawn ||
+      (await readScore(r, bot, "forensic")) !== 1
+    )
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    checkpoint("server-death");
+    await delay(1100);
+    const result = deathReport(path, at);
+    if (
+      result.status !== "found" ||
+      !result.respawn ||
+      result.incomplete ||
+      store.deaths.writeFailures
+    )
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    const cause = result.correction?.cause ?? result.initial;
+    if (cause?.method !== "arrow" || cause.evidence !== "death_notification")
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    checkpoint("arrow-notification");
+    const arrow = result.entries.find(
+      (item) => item.type === "projectile" && item.kind === "arrow",
+    );
+    if (
+      arrow?.type !== "projectile" ||
+      !arrow.ref ||
+      !result.entries.some(
+        (item) =>
+          item.type === "damage" &&
+          item.hit?.method === "arrow" &&
+          item.hit.direct === arrow.ref &&
+          item.hit.cause !== null &&
+          item.hit.cause !== arrow.ref,
+      )
+    )
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    checkpoint("direct-impact");
+    for (const type of [
+      "projectile",
+      "damage",
+      "assess",
+      "risk",
+      "escape",
+      "operation",
+    ] as const) {
+      if (!result.entries.some((item) => item.type === type))
+        throw new SmokeError("SERVER_READBACK_MISMATCH");
+      checkpoint("saved-" + type);
+    }
+  } finally {
+    off();
+    await runtime.shutdown();
+    store.close();
+    rmSync(dir, { recursive: true, force: true });
   }
 }
 
