@@ -868,6 +868,7 @@ it("resumes food work after losing seeds without losing either unplanted cell on
 it.each([
   "lost",
   "converted",
+  "converted arrival",
   "converted survivor",
   "converted unknown",
   "converted hidden crop",
@@ -971,6 +972,9 @@ it.each([
     if (mode === "protected")
       s.zones = [{ id: 1, dimension, kind: "protect", a: grass, b: grass }];
     store.writeRoom(s);
+    let position =
+      mode === "converted arrival" ? { ...origin, x: -21 } : origin;
+    let searches = 0;
     const room = new ControlRoom(
       store,
       {
@@ -981,6 +985,7 @@ it.each([
             : world.block(p),
         context: () => ({
           ...world.context(),
+          position,
           food: mode.startsWith("converted")
             ? 0
             : mode.startsWith("fed")
@@ -995,14 +1000,40 @@ it.each([
         }),
         safeApproach: () => mode !== "unsafe",
         seedGrass: () => [grass],
-        fieldWater: () => [water],
+        fieldWater: () => {
+          searches++;
+          return position.x < 0 ? [] : [water];
+        },
         foodCrops: () => (mode === "crop" ? [{ ...other, y: 70 }] : []),
       },
       agent,
     );
+    if (mode === "converted arrival") {
+      const at = Date.now(),
+        clock = vi.spyOn(Date, "now").mockReturnValue(at);
+      onTestFinished(() => clock.mockRestore());
+      const first = room.provision(view, () => false, "preview");
+      expect(first?.op?.kind).not.toBe("dig");
+      expect(searches).toBe(1);
+      clock.mockReturnValue(at + 6000);
+      room.provision(view, () => false, "selection");
+      expect(searches).toBe(1);
+      position = origin;
+      clock.mockReturnValue(at + 12000);
+    }
     const step = room.provision(view, () => false);
+    if (mode === "converted arrival") expect(searches).toBe(2);
     const cut = { kind: "dig", position: grass };
-    if (["lost", "starter", "bank", "bank rotated", "converted"].includes(mode))
+    if (
+      [
+        "lost",
+        "starter",
+        "bank",
+        "bank rotated",
+        "converted",
+        "converted arrival",
+      ].includes(mode)
+    )
       expect(step?.op).toEqual(cut);
     else if (mode.startsWith("walk"))
       expect(step).toMatchObject({

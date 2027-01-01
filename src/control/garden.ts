@@ -275,7 +275,15 @@ function firstField(
 
 export class Garden {
   private initial: Bed | undefined;
-  private retry = 0;
+  private retry?: { until: number; dimension: string; origin: Point };
+
+  private defer(c: Context, ms: number) {
+    this.retry = {
+      until: Date.now() + ms,
+      dimension: c.dimension,
+      origin: { ...c.position },
+    };
+  }
 
   // The first field only needs enough plants for one loaf. Discover the
   // plot before cutting grass, and never wait for the crop to mature.
@@ -297,7 +305,11 @@ export class Garden {
     const existing =
       rebuild && s.garden && gardenLost(w, s.garden) ? undefined : s.garden;
     if (
-      Date.now() < this.retry ||
+      // A failed survey covers the current neighbourhood. A preview
+      // on the approach must not suppress the first survey at the field.
+      (this.retry?.dimension === c.dimension &&
+        Date.now() < this.retry.until &&
+        distance(this.retry.origin, c.position) < 8) ||
       (existing && !existing.starting) ||
       s.locks.includes("place") ||
       s.locks.includes("use") ||
@@ -337,7 +349,7 @@ export class Garden {
       }
       if (!this.initial) {
         rebuild?.reject("再建できる水辺の四区画なし");
-        this.retry = Date.now() + 30000;
+        this.defer(c, 30000);
         return;
       }
     }
@@ -380,12 +392,12 @@ export class Garden {
         if (eligible({ op, phase }) && eligible(step)) return step;
       }
       rebuild?.reject("作付け候補あり・種の調達先なし");
-      this.retry = Date.now() + 30000;
+      this.defer(c, 30000);
       return;
     }
     const step = this.next(s, w, c, v, free, avoid, eligible, false, plan);
     if (step) return { ...step, firstField: plan };
-    this.retry = Date.now() + 10000;
+    this.defer(c, 10000);
   }
 
   // A planned extension may have been washed away while the original
