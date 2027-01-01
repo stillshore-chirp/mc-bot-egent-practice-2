@@ -689,6 +689,9 @@ export async function localTimberTrial(
           `setblock ${x} 209 ${z} birch_leaves[persistent=true]`,
         ],
       ),
+      ...(mode === "relay"
+        ? ["setblock -14 208 -16 crafting_table", "setblock -15 208 -18 stone"]
+        : []),
       ...(yard ? ["cooked_beef 4"] : stock).map(
         (item) => "give " + bot + " " + item,
       ),
@@ -968,6 +971,46 @@ export async function localTimberTrial(
       if ((await held("birch_log")) !== 0 || (await held("birch_planks")) !== 4)
         throw new SmokeError("SERVER_READBACK_MISMATCH");
       checkpoint("timber-relay-processed");
+      if (mode !== "relay") return;
+      // The expedition also needs a portable bench. Let the planner choose
+      // how to spend the four boards, then exercise the recovered tool.
+      for (const item of ["stick", "stone_pickaxe"]) {
+        const next = room.provision(await body.observe(), () => false);
+        if (next?.op?.kind !== "craft" || next.op.item !== item)
+          throw new SmokeError("JOURNEY_INCOMPLETE");
+        await executeRepairStep(room, body, c.dimension, next, "relay-tool");
+        await delay(500);
+      }
+      if (
+        (await held("stone_pickaxe")) !== 1 ||
+        (await held("cobblestone")) !== 0 ||
+        (await held("birch_planks")) !== 2
+      )
+        throw new SmokeError("SERVER_READBACK_MISMATCH");
+      checkpoint("relay-pick-confirmed");
+      const equip = await body.execute({
+        kind: "equip",
+        item: "stone_pickaxe",
+        destination: "hand",
+      });
+      if (
+        equip.status !== "successful" ||
+        equip.after?.self.equipment.hand?.name !== "stone_pickaxe"
+      )
+        throw new SmokeError("JOURNEY_INCOMPLETE");
+      const cut = await body.execute({
+        kind: "dig",
+        position: { x: -15, y: 208, z: -18 },
+      });
+      await r.command(
+        "execute store success score #cut fixture run execute if block -15 208 -18 air if block -14 208 -16 crafting_table",
+      );
+      if (
+        cut.status !== "successful" ||
+        (await readScore(r, "#cut", "fixture")) !== 1
+      )
+        throw new SmokeError("SERVER_READBACK_MISMATCH");
+      checkpoint("relay-pick-used");
       return;
     }
     await r.command("scoreboard players set #localTree fixture 0");
