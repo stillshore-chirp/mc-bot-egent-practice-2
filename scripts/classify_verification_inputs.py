@@ -101,6 +101,7 @@ PRODUCT_PATTERNS = (
     "evaluation/**",
     "docs/evaluation/**",
     "docs/research/decision-interruption.md",
+    "docs/research/life-outcomes.md",
     "scripts/evaluation_*.py",
     "scripts/decision_trials.py",
     "scripts/render-observation.sh",

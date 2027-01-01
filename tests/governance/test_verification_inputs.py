@@ -299,6 +299,7 @@ def test_product_subsets_expand_for_unknown_changes_and_new_tests():
 
 @pytest.mark.parametrize(("path", "governance"), (
     ("docs/research/decision-interruption.md", False),
+    ("docs/research/life-outcomes.md", False),
     ("scripts/decision_trials.py", True),
 ))
 def test_decision_comparison_inputs(path: str, governance: bool) -> None:
