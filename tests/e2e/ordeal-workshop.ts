@@ -2034,7 +2034,7 @@ export async function landingTrial(
       Date.now(),
     );
     if (
-      arrival?.result !== "再訪・目標差分なし" ||
+      arrival.result !== "再訪・目標差分なし" ||
       client.survey.context().food < 14
     )
       throw new SmokeError("SERVER_READBACK_MISMATCH");
