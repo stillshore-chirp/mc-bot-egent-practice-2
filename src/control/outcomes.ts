@@ -27,6 +27,8 @@ export const experience = z.object({
   dimension: z.string(),
   since: z.number(),
   progress: z.number(),
+  // The vein was worked. This does not identify the source of later drops.
+  oreCutAt: z.number().optional(),
   incidental: z
     .object({
       at: z.number(),
@@ -346,15 +348,10 @@ export function deferPassage(
     ...(e.dryPassages ?? []).filter((d) => d.key !== key && d.retry > now),
   ].slice(0, 8);
 }
-function creditIron(e: Experience, now: number, acquired: boolean) {
+function creditIron(e: Experience, now: number) {
   e.progress = now;
   e.alarm = "";
   e.misses = 0;
-  // Processing carried ore advances equipment, not the yield of a mine.
-  if (acquired) {
-    e.emptyTrips = 0;
-    delete e.dryPassages;
-  }
   delete e.surfacePending;
   e.loop = [];
   e.probes = 0;
@@ -376,7 +373,7 @@ export function recordPassiveIron(e: Experience, pickup: PassivePickup) {
   )
     return false;
   e.incidental = { at, item, before, after };
-  creditIron(e, at, true);
+  creditIron(e, at);
   e.method = "製錬準備";
   return true;
 }
@@ -408,6 +405,7 @@ export function record(
   start: number,
   now: number,
   settledIronMiss = false,
+  witnessedOreCut = false,
 ) {
   if (recorded(e, id)) return;
   e.recentIds = [id, ...(e.recentIds ?? (e.lastId ? [e.lastId] : []))].slice(
@@ -498,8 +496,20 @@ export function record(
   }
   const productive = result.startsWith("鉄");
   const moved = op === "move_to";
+  if (
+    witnessedOreCut &&
+    op === "dig" &&
+    ok &&
+    a &&
+    a.health > 0 &&
+    now >= start &&
+    now >= (e.oreCutAt ?? 0)
+  ) {
+    e.oreCutAt = now;
+    e.emptyTrips = 0;
+  }
   if (productive) {
-    creditIron(e, now, result === "鉄を取得" || balance);
+    creditIron(e, now);
     e.method =
       result === "鉄を取得" || balance
         ? "製錬準備"
@@ -533,14 +543,14 @@ export function record(
   }
   if (arrived && /^(stairs|gallery)\//u.test(k)) e.descended = true;
   if (k === "home/return" && arrived && e.depart) {
-    if (e.progress < e.depart) {
-      e.misses++;
+    if ((e.oreCutAt ?? 0) < e.depart) {
+      if (e.progress < e.depart) e.misses++;
       // New rock is exploration evidence, not iron. Count completed
       // underground trips only, even if a surface visit intervened.
       if (e.descended) {
         e.emptyTrips = (e.emptyTrips ?? 0) + 1;
         const dug = e.probes > (e.checked ?? e.probes);
-        if (dug) e.method = "試掘したが鉄の取得なし";
+        if (dug) e.method = "試掘したが鉄鉱石の掘削未確認";
         // Re-entering an old corridor may yield no new cuts. A relay
         // detour can also set a return anchor, but does not confirm a
         // prospecting walk. Keep the anchor for safe retracing either way.
@@ -550,7 +560,7 @@ export function record(
           e.passage.at >= e.depart &&
           e.passage.at <= now
         ) {
-          if (!dug) e.method = "既設坑道を再訪したが鉄の取得なし";
+          if (!dug) e.method = "既設坑道を再訪したが鉄鉱石の掘削未確認";
           deferPassage(e, e.passage, now);
         }
         if (e.alarm && e.emptyTrips >= 2) {
@@ -641,7 +651,9 @@ export function detect(
       delete e.checked;
       delete e.descended;
       delete e.emptyTrips;
-      delete e.dryPassages;
+      // Even a temporary surplus can end the current order. Keep the
+      // bounded, expiring observations for later orders.
+      delete e.oreCutAt;
       delete e.surfacePending;
       delete e.side;
     }

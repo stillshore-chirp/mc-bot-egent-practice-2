@@ -366,6 +366,11 @@ export async function mineralStackTrial(
   create: Create,
 ) {
   const store = CompanionStore.open(":memory:", { ownerUsername: owner });
+  const experience = initial(client.survey.context().dimension, Date.now());
+  const held = { key: "branch/0/42/0/0/-1", retry: Date.now() + 900000 };
+  experience.emptyTrips = 1;
+  experience.dryPassages = [held];
+  store.writeRoom(roomSchema.parse({ experience }));
   const runtime = create(body, owner, store, makeRoom(client, store));
   try {
     for (const cmd of [
@@ -435,6 +440,16 @@ export async function mineralStackTrial(
       checkpoint(`minerals-coal-${coal}-iron-${iron}`);
       if (coal === 1 && iron === 1) {
         const after = await body.observe();
+        const saved = roomSchema.parse(store.readRoom()).experience;
+        if (
+          !saved?.oreCutAt ||
+          saved.oreCutAt < Date.parse(from) ||
+          saved.emptyTrips !== 0 ||
+          saved.dryPassages?.[0]?.key !== held.key ||
+          saved.dryPassages[0].retry !== held.retry
+        )
+          return false;
+        checkpoint("minerals-cut-remembered");
         return (
           slots(after) === 36 &&
           [12, 13].every(
@@ -594,6 +609,9 @@ export async function automaticIronTrial(
   const store = CompanionStore.open(":memory:", { ownerUsername: owner });
   const experience = initial(client.survey.context().dimension, Date.now());
   experience.probes = 22;
+  experience.emptyTrips = 1;
+  const held = { key: "branch/0/42/0/0/-1", retry: Date.now() + 900000 };
+  experience.dryPassages = [held];
   experience.result = "回収失敗";
   experience.lastId = "miss";
   store.writeRoom(roomSchema.parse({ experience }));
@@ -626,6 +644,12 @@ export async function automaticIronTrial(
     for (let i = 0; i < 80; i++) {
       await delay(250);
       const outcome = store.snapshot().lastOutcome;
+      if (picked && i % 10 === 0) {
+        const n = await count("bread");
+        checkpoint(
+          `auto-follow-${outcome?.operation.kind ?? "none"}-${outcome?.status ?? "missing"}-${n}`,
+        );
+      }
       if (
         outcome?.operation.kind !== "collect_item" ||
         outcome.status !== "successful"
@@ -651,6 +675,13 @@ export async function automaticIronTrial(
         )
           return false;
         checkpoint("auto-progress-2");
+        if (
+          saved.emptyTrips !== 1 ||
+          saved.dryPassages?.[0]?.key !== held.key ||
+          saved.dryPassages[0].retry !== held.retry
+        )
+          return false;
+        checkpoint("auto-remembered");
         picked = true;
         await r.command(
           'summon item 16.5 208 -15.5 {Item:{id:"minecraft:bread",count:3},Motion:[0.0d,0.0d,0.0d]}',
@@ -690,6 +721,13 @@ export async function automaticIronTrial(
         )
           return false;
         checkpoint("passive-progress");
+        if (
+          next.emptyTrips !== 1 ||
+          next.dryPassages?.[0]?.key !== held.key ||
+          next.dryPassages[0].retry !== held.retry
+        )
+          return false;
+        checkpoint("passive-remembered");
         await r.command(
           'summon item 19.5 208 -15.5 {Item:{id:"minecraft:bread",count:2},Motion:[0.0d,0.0d,0.0d]}',
         );
@@ -1300,6 +1338,7 @@ export async function surfaceFurnaceTrial(
   r: LocalRcon,
   bot: string,
   returned = false,
+  transfer = false,
 ) {
   const store = CompanionStore.open(":memory:");
   const dimension = "overworld";
@@ -1308,7 +1347,7 @@ export async function surfaceFurnaceTrial(
   const work = { x: 0, y: 154, z: 0 };
   const chest = { ...work, z: -1 };
   const bed = { x: -1, y: 208, z: -1 };
-  const ore = returned ? 40 : 28;
+  const ore = transfer ? 24 : returned ? 40 : 28;
   const boards = returned ? 1 : 2;
   const amount = returned ? 1 : 3;
   const ingots = returned ? 0 : 1;
@@ -1344,7 +1383,7 @@ export async function surfaceFurnaceTrial(
         ? [`item replace entity ${bot} weapon.offhand with shield`]
         : []),
       ...[
-        `raw_iron ${ore}`,
+        `raw_iron ${transfer ? ore - 1 : ore}`,
         ...(returned
           ? ["iron_hoe", "iron_pickaxe", "spruce_log 9"]
           : ["iron_ingot"]),
@@ -1362,6 +1401,8 @@ export async function surfaceFurnaceTrial(
       await r.command(cmd);
     await delay(1000);
     const experience = initial(dimension, Date.now());
+    const prior = { key: "branch/0/42/0/0/-1", retry: Date.now() + 900000 };
+    if (transfer) experience.dryPassages = [prior];
     if (returned)
       experience.galleries = [
         { y: work.y, line: work.z, alongX: true, low: -5, high: -1 },
@@ -1407,6 +1448,45 @@ export async function surfaceFurnaceTrial(
       }),
     );
     const room = makeRoom(client, store);
+    if (transfer) {
+      // The test supplies the transfer. The planner chooses all subsequent steps.
+      const position = { x: 7, y: 208, z: -2 };
+      await r.command("setblock 7 208 -2 chest");
+      await r.command("item replace block 7 208 -2 container.0 with raw_iron");
+      await delay(450);
+      if ((await held("raw_iron")) !== 23)
+        throw new SmokeError("WORLD_FIXTURE_FAILED");
+      for (const op of [
+        { kind: "look", target: { x: 7.5, y: 208.5, z: -1.5 } },
+        { kind: "open_window", target: { kind: "block", position } },
+        {
+          kind: "window_transfer",
+          item: "raw_iron",
+          count: 1,
+          direction: "window_to_inventory",
+        },
+        { kind: "window_close" },
+      ] as const) {
+        const result = await body.execute(op);
+        if (
+          result.status !== "successful" ||
+          !result.sameLife ||
+          result.recoveryRequired
+        )
+          throw new SmokeError("SERVER_READBACK_MISMATCH");
+      }
+      await r.command(
+        "execute store success score #transfer fixture run execute if block 7 208 -2 chest unless data block 7 208 -2 Items[0]",
+      );
+      if (
+        (await readScore(r, "#transfer", "fixture")) !== 1 ||
+        (await held("raw_iron")) !== 24
+      )
+        throw new SmokeError("SERVER_READBACK_MISMATCH");
+      checkpoint("transfer-23-24");
+      await r.command("setblock 7 208 -2 air");
+      await delay(400);
+    }
     const c = client.survey.context();
     if (
       c.health !== 20 ||
@@ -1510,6 +1590,17 @@ export async function surfaceFurnaceTrial(
       throw new SmokeError("SERVER_READBACK_MISMATCH");
     checkpoint(returned ? "return-received-one" : "surface-received-three");
     const next = await choose();
+    if (transfer) {
+      const saved = state().experience;
+      if (
+        !saved ||
+        saved.oreCutAt !== undefined ||
+        saved.dryPassages?.[0]?.key !== prior.key ||
+        saved.dryPassages[0].retry !== prior.retry
+      )
+        return false;
+      checkpoint("transfer-remembered");
+    }
     if (returned)
       return (
         next?.op?.kind === "craft" &&

@@ -665,6 +665,8 @@ export async function verifyOrdeal(
       upslope: () => repairSupplyTrial(client, body, r, bot, "upslope"),
       workshop: () => repairSupplyTrial(client, body, r, bot, "workshop"),
       "workshop-pick": () => workshopPickTrial(client, body, r, bot),
+      "iron-transfer": () =>
+        surfaceFurnaceTrial(client, body, r, bot, false, true),
       "surface-furnace": () => surfaceFurnaceTrial(client, body, r, bot),
       "return-batch": () => surfaceFurnaceTrial(client, body, r, bot, true),
       "iron-arrival": () => ironArrivalTrial(client, body, r, bot),

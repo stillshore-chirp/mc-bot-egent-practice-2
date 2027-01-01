@@ -1,4 +1,9 @@
-import { initial as initialExperience } from "../../src/control/outcomes.js";
+import {
+  initial as initialExperience,
+  observe,
+  record,
+  experience,
+} from "../../src/control/outcomes.js";
 import { prepare, remaining } from "../../src/control/expedition.js";
 import type { Bot } from "mineflayer";
 import minecraftData from "minecraft-data";
@@ -161,6 +166,113 @@ it("keeps iron as the floor for tools and armor; preserves stronger gear and nev
   stock.iron_ingot = 3;
   expect(next()).toMatchObject({ kind: "craft", item: "iron_pickaxe" });
 });
+
+it.each(["vein", "recovered", "transferred", "unknown"])(
+  "uses the same stock for smelting but only credits a witnessed vein (%s)",
+  (source) => {
+    const { world, store, agent, blocks, state } = setup();
+    blocks.set(key(target), "furnace");
+    const now = Date.now();
+    const held = { key: "branch/1/42/0/0/1", retry: now + 900000 };
+    const s = state();
+    s.experience = {
+      ...initialExperience("overworld", now - 500),
+      emptyTrips: 1,
+      dryPassages: [held],
+      depart: now - 200,
+      descended: true,
+    };
+    store.writeRoom(s);
+    if (source === "recovered") {
+      new ControlRoom(store, world, agent).life("死亡", true);
+      expect(
+        roomSchema.parse(store.readRoom()).experience?.depart,
+      ).toBeUndefined();
+    }
+    const e = experience.parse(roomSchema.parse(store.readRoom()).experience);
+    const empty = observe(
+      { ...world.context(), stock: { raw_iron: 23, coal: 3 } },
+      view,
+    );
+    const full = { ...empty, raw: 24 };
+    const mined = source === "vein";
+    const op = mined
+      ? "dig"
+      : source === "transferred"
+        ? "window_transfer"
+        : "collect_item";
+    const site = mined
+      ? "dig/1"
+      : source === "transferred"
+        ? "storage/1"
+        : "pickup/1";
+    record(
+      e,
+      "stock",
+      site,
+      op,
+      empty,
+      full,
+      true,
+      now - 50,
+      now,
+      false,
+      mined,
+    );
+    record(
+      e,
+      "stock",
+      site,
+      op,
+      empty,
+      full,
+      true,
+      now - 50,
+      now + 1,
+      false,
+      mined,
+    );
+    expect(e.oreCutAt).toBe(mined ? now : undefined);
+    expect(e.emptyTrips).toBe(mined ? 0 : 1);
+    expect(e.sites[0]?.gained).toBe(source === "transferred" ? 0 : 1);
+    expect(e.dryPassages).toEqual([held]);
+    store.writeRoom({ ...roomSchema.parse(store.readRoom()), experience: e });
+    const room = new ControlRoom(
+      store,
+      {
+        ...world,
+        context: () => ({
+          ...world.context(),
+          stock: { raw_iron: 24, coal: 3 },
+        }),
+        ironSites: () => [target],
+      },
+      agent,
+    );
+    expect(room.provision(view, () => false)?.trace?.route).toEqual([
+      "鉄の確保",
+      "製錬",
+    ]);
+    const smelted = { ...full, raw: 0, ingots: 24 };
+    const gear = { ...smelted, ingots: 16, armor: 1 };
+    record(e, "fire", "", "smelt", full, smelted, true, now + 2, now + 3);
+    record(e, "craft", "", "craft", smelted, gear, true, now + 4, now + 5);
+    record(
+      e,
+      "wear",
+      "",
+      "equip",
+      gear,
+      { ...gear, armor: 0, worn: 1 },
+      true,
+      now + 6,
+      now + 7,
+    );
+    expect(e.result).toBe("鉄防具を装着");
+    expect(e.dryPassages).toEqual([held]);
+    expect(e.oreCutAt).toBe(mined ? now : undefined);
+  },
+);
 
 it("leaves an occupied furnace untouched and checks a prior batch before withdrawing", async () => {
   const { world, store, agent, blocks } = setup();

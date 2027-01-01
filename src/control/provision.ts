@@ -6025,7 +6025,7 @@ export class Provisioner {
         e.dimension === after.dimension &&
         e.passage.at >= e.depart &&
         e.passage.at <= Date.now() &&
-        e.progress < e.passage.at
+        (e.oreCutAt ?? 0) < e.passage.at
       ) {
         const { origin, dx, dz, walkedTo } = e.passage;
         const at = key(cell(after.position));

@@ -854,7 +854,7 @@ export class Prospect {
         this.relayEntry && switchRoute && experience.depart
           ? Math.max(
               experience.depart,
-              experience.progress,
+              experience.oreCutAt ?? 0,
               experience.sites.find((s) => s.result === "新しい岩面")?.at ?? 0,
             )
           : Infinity;
