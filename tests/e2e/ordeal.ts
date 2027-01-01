@@ -1,4 +1,5 @@
 import { bedsideTrial, nightReturnTrial } from "./ordeal-night-return.js";
+import { fieldTridentTrial } from "./ordeal-trident.js";
 import { runProbe } from "./probe-cases.js";
 import { withFixedGround } from "./fixture-ground.js";
 import { timberTrial, edgeTrial, treePostsTrial } from "./timber-trial.js";
@@ -748,6 +749,18 @@ export async function verifyOrdeal(
       "field-view": () =>
         withFixedGround(r, () =>
           fieldViewTrial(client, body, r, bot, owner, create),
+        ),
+      "field-clear": () =>
+        withFixedGround(r, () =>
+          fieldTridentTrial(client, body, r, bot, owner, create, "clear"),
+        ),
+      "field-trident": () =>
+        withFixedGround(r, () =>
+          fieldTridentTrial(client, body, r, bot, owner, create, "trident"),
+        ),
+      "field-bare": () =>
+        withFixedGround(r, () =>
+          fieldTridentTrial(client, body, r, bot, owner, create, "bare"),
         ),
       "field-blast": () =>
         withFixedGround(r, () =>

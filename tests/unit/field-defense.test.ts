@@ -1033,6 +1033,39 @@ describe("escape direction under sustained pursuit", () => {
     },
   );
 
+  it("takes cover before a visible trident can end a wounded food search", () => {
+    const shooter = enemy("drowned", 14, {
+      equipment: { mainHand: "trident" },
+    });
+    const exposed = view([shooter], 1);
+    const hungry = { ...exposed, self: { ...exposed.self, food: 0 } };
+    const wall: Worksite = {
+      ...floor,
+      cell: (p) =>
+        p.z === 2 && p.x >= 1 && p.y >= 70 && p.y <= 71
+          ? "stone"
+          : floor.cell(p),
+    };
+    const run = (v: View, permit: (p: { x: number }) => boolean = allowed) =>
+      escapeRoute(v, wall, [shooter.position], permit);
+    expect(shouldInterruptWork(hungry, "Builder")).toBe(true);
+    const covered = run(hungry);
+    if (covered?.kind !== "move_to") throw Error("missing cover");
+    expect(covered.position.x).toBeGreaterThan(1.5);
+    expect(run(hungry, (p) => p.x === 0)).toMatchObject({
+      position: { z: -6.5 },
+    });
+    for (const other of [
+      view([], 1),
+      view([enemy("drowned", 14)], 1),
+      view([enemy("drowned", 14, { equipment: { mainHand: null } })], 1),
+      view([shooter], 20),
+    ]) {
+      expect(shouldInterruptWork(other, "Builder")).toBe(false);
+      expect(run(other)).toMatchObject({ position: { z: -6.5 } });
+    }
+  });
+
   it("breaks line of fire before a meal even when the open corridor is longer", () => {
     const archer = enemy("skeleton", 6);
     const v = view([archer], 13, null, ["bread"]);

@@ -188,6 +188,12 @@ export function visibleThreats(v: View, owner: string) {
     .sort((a, b) => a.distance - b.distance);
 }
 
+// Only use a confirmed trident for a pre-emptive escape. An unarmed
+// drowned, or an incomplete equipment sample, is not a ranged contact.
+function carriesTrident(mob: Mob) {
+  return mob.name === "drowned" && mob.equipment?.mainHand === "trident";
+}
+
 export function canShoot(mob: Mob) {
   const held = mob.equipment?.mainHand;
   return (
@@ -417,7 +423,9 @@ export function escapeRoute(
       m.position.dimension === view.dimension &&
       hazards.some((h) => h.x === m.position.x && h.z === m.position.z),
   );
-  const shooters = contacts.filter((m) => ranged.has(m.name));
+  const shooters = contacts.filter(
+    (m) => ranged.has(m.name) || carriesTrident(m),
+  );
   // A pursuer can cover about four blocks during a seven-step leg.
   // Budget that distance before turning home across a blast threat or
   // advancing melee contacts. Keep the ordinary exits available.
@@ -439,7 +447,7 @@ export function escapeRoute(
   const rangedOnly =
     view.perception.nearbyHostiles?.source ===
       "client_received_unoccluded_nearby_hostiles" &&
-    shooters.some(canShoot) &&
+    shooters.some((m) => canShoot(m) || carriesTrident(m)) &&
     hazards.every((h) =>
       shooters.some((m) => m.position.x === h.x && m.position.z === h.z),
     );
@@ -455,6 +463,10 @@ export function escapeRoute(
       ? single
       : undefined;
   const avoidShortHop = rangedOnly || !!loneThrower;
+  // A wounded forager cannot afford to wait for the first hit, even
+  // when no food is in hand. Keep an open exit if cover is unavailable.
+  const seekTridentCover =
+    rangedOnly && badlyHurt(view) && shooters.some(carriesTrident);
   const seekMealCover =
     rangedOnly &&
     (view.self.health ?? 20) < 20 &&
@@ -851,7 +863,9 @@ export function escapeRoute(
   // melee approach. Leave the original route available if it cannot.
   if (
     shelter &&
-    (seekMealCover || (rangedOnly && previous && !shelterReverses))
+    (seekTridentCover ||
+      seekMealCover ||
+      (rangedOnly && previous && !shelterReverses))
   ) {
     preserveClearance?.(minimumGap);
     return shelter;
@@ -1125,7 +1139,7 @@ export function outmatched(v: View, mobs: readonly Mob[]) {
     mobs.some(potionThreat) ||
     !!blastThreat(mobs) ||
     mobs.filter((m) => m.distance <= 7).length >= 2 ||
-    (badlyHurt(v) && mobs.some((m) => m.distance <= 12))
+    (badlyHurt(v) && mobs.some((m) => m.distance <= 12 || carriesTrident(m)))
   );
 }
 
