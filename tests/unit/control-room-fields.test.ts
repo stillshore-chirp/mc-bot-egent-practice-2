@@ -867,6 +867,13 @@ it("resumes food work after losing seeds without losing either unplanted cell on
 
 it.each([
   "lost",
+  "converted",
+  "converted survivor",
+  "converted unknown",
+  "converted hidden crop",
+  "converted soil",
+  "converted meal",
+  "converted locked",
   "walk",
   "walk across",
   "bank",
@@ -925,6 +932,13 @@ it.each([
     };
     blocks.set(key(anchor), "water");
     blocks.set(key(other), mode.endsWith("survivor") ? "farmland" : "air");
+    if (mode.startsWith("converted")) {
+      blocks.set(key(anchor), mode === "converted soil" ? "dirt" : "glass");
+      blocks.set(key({ ...anchor, x: 10 }), "grass_block");
+      if (mode === "converted hidden crop")
+        blocks.set(key({ ...other, y: 70 }), "wheat");
+      if (mode === "converted locked") s.locks.push("place");
+    }
     if (mode !== "dry") blocks.set(key(water), "water");
     blocks.set(key(grass), "short_grass");
     blocks.set(key({ ...grass, y: 69 }), "grass_block");
@@ -967,11 +981,15 @@ it.each([
             : world.block(p),
         context: () => ({
           ...world.context(),
-          food: mode.startsWith("fed") ? 19 : 16,
-          health: 20,
+          food: mode.startsWith("converted")
+            ? 0
+            : mode.startsWith("fed")
+              ? 19
+              : 16,
+          health: mode.startsWith("converted") ? 1 : 20,
           stock: {
             stone_hoe: 1,
-            bread: mode === "bread" ? 1 : 0,
+            bread: mode === "bread" || mode === "converted meal" ? 1 : 0,
             wheat_seeds: mode.startsWith("walk") ? 1 : 0,
           },
         }),
@@ -984,7 +1002,7 @@ it.each([
     );
     const step = room.provision(view, () => false);
     const cut = { kind: "dig", position: grass };
-    if (["lost", "starter", "bank", "bank rotated"].includes(mode))
+    if (["lost", "starter", "bank", "bank rotated", "converted"].includes(mode))
       expect(step?.op).toEqual(cut);
     else if (mode.startsWith("walk"))
       expect(step).toMatchObject({

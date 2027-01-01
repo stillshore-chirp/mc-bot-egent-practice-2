@@ -153,6 +153,7 @@ export const cases = [
   "grass-pickup",
   "rebuild-ridge",
   "rebuild-bank",
+  "rebuild-converted",
   "rebuild-field",
   "first-field",
   "till-bank",

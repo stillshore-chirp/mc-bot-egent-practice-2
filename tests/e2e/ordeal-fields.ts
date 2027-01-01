@@ -14,7 +14,12 @@ import {
   readServerPosition,
   SmokeError,
 } from "./server-checks.js";
-import { checkpoint, executeRepairStep, makeRoom } from "./ordeal-shared.js";
+import {
+  type Create,
+  checkpoint,
+  executeRepairStep,
+  makeRoom,
+} from "./ordeal-shared.js";
 
 export async function fieldExitTrial(
   client: MineflayerClient,
@@ -494,12 +499,16 @@ export async function firstFieldTrial(
   bot: string,
   injured = false,
   rebuild: boolean | "bank" | "ridge" = false,
+  converted?: { owner: string; create: Create },
 ) {
   const ridge = rebuild === "ridge";
   const bank = ridge || rebuild === "bank";
   const treeX = ridge ? -30 : 2;
   const lost = !!rebuild;
-  const store = CompanionStore.open(":memory:");
+  const store = CompanionStore.open(
+    ":memory:",
+    converted ? { ownerUsername: converted.owner } : undefined,
+  );
   const w = client.survey;
   try {
     for (const cmd of [
@@ -536,6 +545,14 @@ export async function firstFieldTrial(
               : ["give " + bot + " stick 3"]),
             "give " + bot + " cobblestone 4",
             "fill 9 207 1 10 207 2 water",
+            ...(converted
+              ? [
+                  "setblock 9 207 1 glass",
+                  "setblock 10 207 1 grass_block",
+                  "setblock 9 207 2 air",
+                  "give " + bot + " stone_hoe",
+                ]
+              : []),
           ]
         : ["give " + bot + " stone_hoe"]),
     ])
@@ -576,13 +593,15 @@ export async function firstFieldTrial(
                 placed: ["chest", "crafting_table"],
                 visits: 1,
               },
-              smelting: {
-                dimension: w.context().dimension,
-                position: { x: 1, y: 156, z: 0 },
-                ore: "birch_log",
-                count: 2,
-                check: Date.now() - 1000,
-              },
+              smelting: converted
+                ? undefined
+                : {
+                    dimension: w.context().dimension,
+                    position: { x: 1, y: 156, z: 0 },
+                    ore: "birch_log",
+                    count: 2,
+                    check: Date.now() - 1000,
+                  },
               garden: {
                 dimension: w.context().dimension,
                 anchor: { x: 9, y: 207, z: 1 },
@@ -601,18 +620,22 @@ export async function firstFieldTrial(
         "preview",
       );
       checkpoint("sow-fed-" + (full?.visitField ? "old" : "other"));
-      if (w.context().food < 18 || full?.visitField) return false;
+      if (w.context().food < 18 || (!converted && full?.visitField))
+        return false;
     }
     if (injured || lost) {
       await r.command("difficulty normal");
       await r.command(
         "effect give " +
           bot +
-          (lost
-            ? " minecraft:hunger 2 220 true"
-            : " minecraft:hunger 2 205 true"),
+          (converted
+            ? " minecraft:hunger 5 255 true"
+            : lost
+              ? " minecraft:hunger 2 220 true"
+              : " minecraft:hunger 2 205 true"),
       );
-      await delay(2300);
+      await delay(converted ? 5250 : 2300);
+      if (converted) await r.command("damage " + bot + " 19 minecraft:generic");
       if (injured) await r.command("damage " + bot + " 9 minecraft:generic");
       await delay(500);
       if (lost)
@@ -622,7 +645,11 @@ export async function firstFieldTrial(
             "-" +
             String(w.context().food),
         );
-      if (w.context().health !== (lost ? 20 : 11) || w.context().food >= 18)
+      if (
+        converted
+          ? w.context().health !== 1 || w.context().food !== 0
+          : w.context().health !== (lost ? 20 : 11) || w.context().food >= 18
+      )
         return false;
       checkpoint(lost ? "sow-lost" : "sow-injured");
     }
@@ -742,7 +769,7 @@ export async function firstFieldTrial(
       }
       if (lost && g.anchor.x === 9 && g.anchor.z === 1) {
         if (
-          w.block(g.anchor) !== "water" ||
+          w.block(g.anchor) !== (converted ? "glass" : "water") ||
           (step.op.kind === "use" &&
             step.op.target.kind === "block" &&
             w.block(step.op.target.position) === "farmland")
@@ -771,6 +798,69 @@ export async function firstFieldTrial(
         if ((await readScore(r, "#planted", "fixture")) !== 1) return false;
       }
       checkpoint(`sow-cuts-${cuts}-plants-${planted.length}-walks-${longest}`);
+      if (converted) {
+        // Advance only the plants whose placement Paper just confirmed.
+        for (const { x, y, z } of planted)
+          await r.command(`setblock ${x} ${y + 1} ${z} wheat[age=7]`);
+        await delay(500);
+        const runtime = converted.create(body, converted.owner, store, room);
+        const from = new Date().toISOString();
+        try {
+          await runtime.start();
+          let last = 0,
+            harvested = 0,
+            baked = false;
+          for (let i = 0; i < 160; i++) {
+            await delay(250);
+            const ops = store.readOutcomeHistory({
+              from,
+              to: new Date().toISOString(),
+              limit: 80,
+            }).records;
+            for (const a of ops.slice(last)) {
+              const op = a.operation;
+              checkpoint("sow-meal-" + op.kind + "-" + a.status);
+              if (!a.bodyEvidence.sameLife) return false;
+              if (a.status !== "successful") continue;
+              if (
+                op.kind === "dig" &&
+                planted.some(
+                  (p) => key({ ...p, y: p.y + 1 }) === key(op.position),
+                )
+              )
+                harvested++;
+              if (op.kind === "craft" && op.item === "bread" && harvested >= 3)
+                baked = true;
+              if (op.kind === "consume" && baked) {
+                await r.command(
+                  "execute store result score #fed fixture run data get entity " +
+                    bot +
+                    " foodLevel",
+                );
+                const fed = await readScore(r, "#fed", "fixture");
+                const rows = planted
+                  .map(
+                    ({ x, y, z }) =>
+                      ` if block ${x} ${y + 1} ${z} wheat[age=0]`,
+                  )
+                  .join("");
+                await r.command(
+                  "execute store success score #sown fixture if block 9 207 1 glass" +
+                    rows,
+                );
+                checkpoint("sow-fed-" + String(fed));
+                return (
+                  fed > 0 && (await readScore(r, "#sown", "fixture")) === 1
+                );
+              }
+            }
+            last = ops.length;
+          }
+          return false;
+        } finally {
+          await runtime.shutdown();
+        }
+      }
       await delay(500);
       const next = room.provision(await body.observe(), () => false);
       if (injured) {

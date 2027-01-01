@@ -629,6 +629,10 @@ export async function verifyOrdeal(
         firstFieldTrial(client, body, r, bot, false, "ridge"),
       "rebuild-bank": () =>
         firstFieldTrial(client, body, r, bot, false, "bank"),
+      "rebuild-converted": () =>
+        withFixedGround(r, () =>
+          firstFieldTrial(client, body, r, bot, false, true, { owner, create }),
+        ),
       "rebuild-field": () => firstFieldTrial(client, body, r, bot, false, true),
       "first-field": () => firstFieldTrial(client, body, r, bot),
       "till-bank": () => tillBankTrial(client, body, r, bot),

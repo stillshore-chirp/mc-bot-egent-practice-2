@@ -24,10 +24,19 @@ export function plotsWashedOut(w: World, plan: Bed) {
   );
 }
 
-// A valid marker, even with empty plots, still belongs to the old field.
+// The marker can be replaced by a building, not just washed away.
+// Keep existing soil and any surviving row. An unloaded plot or an
+// unseen plant is not evidence of loss. Do not clear or dig the old site.
 export function gardenLost(w: World, plan: Bed) {
+  if (!plan.plots.length) return false;
   const anchor = w.block(plan.anchor);
-  return (anchor === "water" || anchor === "air") && plotsWashedOut(w, plan);
+  if (!anchor || isSoil(anchor)) return false;
+  return [plan.anchor, ...plan.plots].every((p) => {
+    const soil = w.block(p);
+    if (!soil || soil === "farmland") return false;
+    const crop = w.block(offset(p));
+    return !!crop && crop !== "wheat";
+  });
 }
 
 export interface GardenWork extends Step {
