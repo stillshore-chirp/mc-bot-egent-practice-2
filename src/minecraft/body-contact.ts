@@ -366,10 +366,37 @@ export async function dispatchContact(
             throw Error("Sheep changed");
           active.shearing = { uuid: entity.uuid, item: wool.item };
         }
-        // Both shearing and feeding require a hit relative to the animal.
+        // Bridges can handle the relative hit alone. Native 1.21.11
+        // separates INTERACT_AT from the ordinary main-hand interaction.
         const hit = entity.position.offset(0, entity.height * 0.55, 0);
         await waitForAction(bot.activateEntityAt(entity, hit), signal);
         await waitTicks(5, signal);
+        if (active.shearing && bot.version === "1.21.11") {
+          const wool = fleece(bot, entity);
+          const current = animalInfo(bot, entity);
+          if (
+            wool?.item === active.shearing.item &&
+            !wool.sheared &&
+            current?.age === "adult" &&
+            !current.kept &&
+            entity.isValid &&
+            entity.uuid === active.shearing.uuid &&
+            bot.entities[entity.id] === entity &&
+            heldItemOrNull(bot)?.name === "shears" &&
+            active.checks.confirmFeed("shears")
+          ) {
+            requireVisibleEntity(bot, entity.id, interactRange);
+            throwIfAborted(signal);
+            const client = bot._client as unknown as PacketClient;
+            client.write("use_entity", {
+              target: entity.id,
+              mouse: 0,
+              sneaking: false,
+              hand: 0,
+            });
+            await waitTicks(5, signal);
+          }
+        }
         return;
       }
       await activateEntityCancellable(bot, entity, signal);
