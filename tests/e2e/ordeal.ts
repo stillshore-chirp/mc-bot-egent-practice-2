@@ -165,6 +165,7 @@ import {
   vanishedChestTrial,
   goalHandoffTrial,
   reconnectLossTrial,
+  deathEvidenceTrial,
   visitTrial,
 } from "./ordeal-runtime.js";
 import {
@@ -720,6 +721,8 @@ export async function verifyOrdeal(
       "gear-pair": () => gearTrial(client, body, r, bot, owner, create, true),
       "goal-handoff": () =>
         goalHandoffTrial(client, body, r, bot, owner, create),
+      "death-evidence": () =>
+        deathEvidenceTrial(client, body, r, bot, owner, create),
       "reconnect-loss": () =>
         reconnectLossTrial(client, body, r, bot, owner, create),
       "recover-wild": () =>

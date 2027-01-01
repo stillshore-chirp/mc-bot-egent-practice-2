@@ -194,6 +194,13 @@ export class EscapePolicy {
     meals: Pick<MealUpkeep, "knownFoodInventory" | "isRoutineFood">,
     interruptedMeal: boolean,
     shelter: () => HutStep | undefined,
+    observeRisk?: (value: {
+      consideredHazards: number | null;
+      rangedDanger: boolean;
+      unseen: boolean;
+      intercepted: boolean;
+      repeated: boolean;
+    }) => void,
   ) {
     const near = mobs[0],
       s = v.self;
@@ -211,10 +218,11 @@ export class EscapePolicy {
     const unseen =
       hurt && !lava && !near && (mealHit || repeated || (s.health ?? 20) <= 12);
     if (unseen) this.#projectileUntil = now + 6000;
-    const missiles =
+    const candidates =
       now < this.#projectileUntil || hurt || freshLife
-        ? (map.rangedHazards?.() ?? [])
-        : [];
+        ? map.rangedHazards?.()
+        : undefined;
+    const missiles = candidates ?? [];
     // A nearby drowned also appears in rangedHazards without a trident.
     // In water use the contact assessment to decide, and the full set of
     // hazards for the direction of the swim.
@@ -228,6 +236,13 @@ export class EscapePolicy {
     const intercepted =
       travelThreat !== undefined &&
       mobs.some((m) => m.id === travelThreat && m.distance <= 10);
+    observeRisk?.({
+      consideredHazards: candidates?.length ?? null,
+      rangedDanger,
+      unseen,
+      intercepted,
+      repeated,
+    });
     // A bend can hide a close pursuer for the first observation after
     // escape. Clear the bend once before eating or turning back for
     // supplies while wounded. The tracker proves proximity in this life,

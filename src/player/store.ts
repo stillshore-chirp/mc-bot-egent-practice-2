@@ -1,3 +1,4 @@
+import { DeathEvidence } from "./death-evidence.js";
 import { contactEvidence } from "./field-defense.js";
 import { Traffic } from "../control/traffic.js";
 import { Archive } from "../control/archive.js";
@@ -532,6 +533,10 @@ const stateJsonSchema = `
     seq INTEGER PRIMARY KEY, at INTEGER NOT NULL, dimension TEXT NOT NULL,
     steps TEXT NOT NULL, gaps INTEGER NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS death_evidence (
+    seq INTEGER PRIMARY KEY, at INTEGER NOT NULL UNIQUE, payload TEXT NOT NULL,
+    notice TEXT, respawn INTEGER
+  );
   CREATE TABLE IF NOT EXISTS life_decisions (
     seq INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, boot INTEGER NOT NULL,
     missed INTEGER NOT NULL, payload TEXT NOT NULL, report TEXT
@@ -609,6 +614,7 @@ export class CompanionStore {
   public get traffic() {
     return (this.travel ??= new Traffic(this.#database));
   }
+  readonly deaths: DeathEvidence;
   private archive: Archive | undefined;
   get life() {
     return (this.archive ??= new Archive(this.#database));
@@ -624,6 +630,7 @@ export class CompanionStore {
     options: CompanionStoreOptions,
   ) {
     this.#database = database;
+    this.deaths = new DeathEvidence(database);
     this.#evaluation = options.evaluation;
     this.#now = options.now ?? (() => new Date().toISOString());
     this.#journalLimit = options.maxJournalEntries ?? DEFAULT_JOURNAL_LIMIT;

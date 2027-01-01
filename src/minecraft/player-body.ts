@@ -1,4 +1,8 @@
-import { consumeStarvation } from "./starvation-observer.js";
+import {
+  consumeStarvation,
+  consumeHit,
+  type Hit,
+} from "./starvation-observer.js";
 import { isHostileEntity } from "../decision/hostile-classification.js";
 import { isFrame, wallSign } from "./chest-display.js";
 import type { Access } from "./terrain-route.js";
@@ -368,8 +372,24 @@ export interface PassivePickup {
 export type PlayerBodyEvent =
   | PassivePickup
   | {
+      readonly type: "projectile_received";
+      readonly id: number;
+      readonly at: string;
+      readonly kind: "arrow" | "spectral_arrow" | "trident";
+      readonly position: BodyBlockCoordinates;
+      readonly range: number;
+    }
+  | {
       readonly type: "state_changed";
       readonly visibleHostile?: boolean;
+      readonly sample?: {
+        position: BodyBlockCoordinates;
+        health: number | null;
+        food: number | null;
+        visible: number | null;
+        partial: boolean;
+        trident: boolean | null;
+      };
       readonly at: string;
       readonly reason:
         | "vitals"
@@ -382,6 +402,7 @@ export type PlayerBodyEvent =
     }
   | {
       readonly type: "bot_damaged";
+      readonly hit?: Hit;
       readonly starvation?: true;
       readonly at: string;
       readonly source: PlayerBodyDamageSource | null;
@@ -416,6 +437,7 @@ export type PlayerBodyEvent =
     }
   | {
       readonly type: "operation_started";
+      readonly target?: BodyBlockCoordinates;
       readonly at: string;
       readonly operationId: string;
       readonly operation: PlayerOperationName;
@@ -1219,6 +1241,9 @@ export class MineflayerPlayerBody implements PlayerBody {
       this.pendingOperationAdmissions.delete(admissionController);
       this.emit({
         type: "operation_started",
+        ...(operation.kind === "move_to"
+          ? { target: { ...operation.position } }
+          : {}),
         at: active.startedAt,
         operationId: active.id,
         operation: operation.kind,
@@ -2449,6 +2474,35 @@ export class MineflayerPlayerBody implements PlayerBody {
     listen("time", state("time"));
     listen("move", state("position"));
     listen("entitySpawn", state("entities"));
+    // Receipt may mean tracking an existing projectile, not its launch.
+    listen("entitySpawn", (e?: Entity) => {
+      if (!e) return;
+      const kind = e.name;
+      const self: Partial<Bot> = bot;
+      if (
+        (kind !== "arrow" && kind !== "trident" && kind !== "spectral_arrow") ||
+        !self.entity ||
+        this.boundBot !== bot ||
+        this.botLifeDead
+      )
+        return;
+      const p = e.position,
+        s = bot.entity.position;
+      const range = Math.hypot(p.x - s.x, p.y - s.y, p.z - s.z);
+      if (range <= 32)
+        this.emit({
+          type: "projectile_received",
+          id: e.id,
+          kind,
+          at: new Date().toISOString(),
+          range,
+          position: {
+            x: Math.floor(p.x),
+            y: Math.floor(p.y),
+            z: Math.floor(p.z),
+          },
+        });
+    });
     listen("entityGone", state("entities"));
     listen("entityMoved", state("entities"));
     listen("entityUpdate", state("entities"));
@@ -2471,8 +2525,10 @@ export class MineflayerPlayerBody implements PlayerBody {
           ? { contact: { entity: new WeakRef(source), repeated } }
           : {}),
       };
+      const hit = consumeHit(bot);
       this.emit({
         type: "bot_damaged",
+        ...(hit ? { hit } : {}),
         ...(consumeStarvation(bot) && !source
           ? { starvation: true as const }
           : {}),
@@ -2772,8 +2828,29 @@ export class MineflayerPlayerBody implements PlayerBody {
         const signature = semanticSignature(observation, reason);
         if (this.lastStateSignatures.get(reason) === signature) return;
         this.lastStateSignatures.set(reason, signature);
+        const scan = observation.perception.nearbyHostiles;
         this.emit({
           type: "state_changed",
+          ...(reason === "entities" || reason === "vitals"
+            ? {
+                sample: {
+                  position: { ...observation.self.position },
+                  health: observation.self.health,
+                  food: observation.self.food,
+                  visible: scan?.entities.length ?? null,
+                  partial:
+                    !!scan &&
+                    (scan.candidateSearchMayBeTruncated ||
+                      scan.omittedEntityCandidates > 0),
+                  trident:
+                    scan?.entities.some(
+                      (e) =>
+                        e.name === "drowned" &&
+                        e.equipment?.mainHand === "trident",
+                    ) ?? null,
+                },
+              }
+            : {}),
           ...(reason === "entities" &&
           observation.perception.nearbyHostiles?.entities.length
             ? { visibleHostile: true }
