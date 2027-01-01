@@ -24,10 +24,19 @@ export function plotsWashedOut(w: World, plan: Bed) {
   );
 }
 
-// A valid marker, even with empty plots, still belongs to the old field.
+// The marker can be replaced by a building, not just washed away.
+// Keep existing soil and any surviving row. An unloaded plot or an
+// unseen plant is not evidence of loss. Do not clear or dig the old site.
 export function gardenLost(w: World, plan: Bed) {
+  if (!plan.plots.length) return false;
   const anchor = w.block(plan.anchor);
-  return (anchor === "water" || anchor === "air") && plotsWashedOut(w, plan);
+  if (!anchor || isSoil(anchor)) return false;
+  return [plan.anchor, ...plan.plots].every((p) => {
+    const soil = w.block(p);
+    if (!soil || soil === "farmland") return false;
+    const crop = w.block(offset(p));
+    return !!crop && crop !== "wheat";
+  });
 }
 
 export interface GardenWork extends Step {
@@ -266,7 +275,24 @@ function firstField(
 
 export class Garden {
   private initial: Bed | undefined;
-  private retry = 0;
+  private retry?: { until: number; dimension: string; origin: Point };
+
+  // The previous garden remains authoritative until the first till
+  // succeeds. The new bank may be outside the old marker's search area.
+  atCandidate(c: Context) {
+    return (
+      this.initial?.dimension === c.dimension &&
+      this.initial.plots.some((p) => distance(c.position, offset(p)) <= 3)
+    );
+  }
+
+  private defer(c: Context, ms: number) {
+    this.retry = {
+      until: Date.now() + ms,
+      dimension: c.dimension,
+      origin: { ...c.position },
+    };
+  }
 
   // The first field only needs enough plants for one loaf. Discover the
   // plot before cutting grass, and never wait for the crop to mature.
@@ -288,7 +314,11 @@ export class Garden {
     const existing =
       rebuild && s.garden && gardenLost(w, s.garden) ? undefined : s.garden;
     if (
-      Date.now() < this.retry ||
+      // A failed survey covers the current neighbourhood. A preview
+      // on the approach must not suppress the first survey at the field.
+      (this.retry?.dimension === c.dimension &&
+        Date.now() < this.retry.until &&
+        distance(this.retry.origin, c.position) < 8) ||
       (existing && !existing.starting) ||
       s.locks.includes("place") ||
       s.locks.includes("use") ||
@@ -328,7 +358,7 @@ export class Garden {
       }
       if (!this.initial) {
         rebuild?.reject("再建できる水辺の四区画なし");
-        this.retry = Date.now() + 30000;
+        this.defer(c, 30000);
         return;
       }
     }
@@ -371,12 +401,12 @@ export class Garden {
         if (eligible({ op, phase }) && eligible(step)) return step;
       }
       rebuild?.reject("作付け候補あり・種の調達先なし");
-      this.retry = Date.now() + 30000;
+      this.defer(c, 30000);
       return;
     }
     const step = this.next(s, w, c, v, free, avoid, eligible, false, plan);
     if (step) return { ...step, firstField: plan };
-    this.retry = Date.now() + 10000;
+    this.defer(c, 10000);
   }
 
   // A planned extension may have been washed away while the original

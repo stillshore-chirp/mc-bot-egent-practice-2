@@ -218,6 +218,7 @@ import {
   mineHutTrial,
   tableTrial,
   workbenchTrial,
+  landingTrial,
   workshopTrial,
 } from "./ordeal-workshop.js";
 
@@ -628,6 +629,10 @@ export async function verifyOrdeal(
         firstFieldTrial(client, body, r, bot, false, "ridge"),
       "rebuild-bank": () =>
         firstFieldTrial(client, body, r, bot, false, "bank"),
+      "rebuild-converted": () =>
+        withFixedGround(r, () =>
+          firstFieldTrial(client, body, r, bot, false, true, { owner, create }),
+        ),
       "rebuild-field": () => firstFieldTrial(client, body, r, bot, false, true),
       "first-field": () => firstFieldTrial(client, body, r, bot),
       "till-bank": () => tillBankTrial(client, body, r, bot),
@@ -942,6 +947,7 @@ export async function verifyOrdeal(
       "wading-store": () => wadingStoreTrial(client, body, r, bot),
       "auto-iron": () =>
         automaticIronTrial(client, body, r, bot, owner, create),
+      "dry-landing": () => landingTrial(client, body, r, bot, owner),
       "relay-drop": () => workshopTrial(client, body, r, bot, owner, true),
       "shore-contact": () =>
         shoreContactTrial(client, body, r, bot, owner, create),

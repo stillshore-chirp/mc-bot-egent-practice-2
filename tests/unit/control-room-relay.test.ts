@@ -3459,3 +3459,89 @@ it.each([0, 8])(
     }
   },
 );
+
+it.each([
+  ["repeat", 20, 20, 15, true],
+  ["first", 20, 20, 15, false],
+  ["hungry", 13, 20, 15, false],
+  ["injured", 20, 13, 15, false],
+  ["dark", 20, 20, 0, false],
+  ["locked", 20, 20, 15, false],
+  ["gallery", 14, 14, 8, true],
+] as const)(
+  "rechecks shallow relay landing (%s)",
+  async (mode, food, health, torches, work) => {
+    const { store, state, stock, w, agent, v, blocks } = relayWorkshop();
+    const e = state.experience;
+    if (!e) throw Error();
+    const home = { ...origin, y: 72, x: 40 };
+    state.landmarks = { home };
+    const end = { x: 16, y: 21, z: 0 };
+    const gallery = mode === "gallery";
+    const wall = { ...end, x: 17, y: 22 };
+    const workshop = state.relay;
+    if (!workshop) throw Error();
+    for (const p of [
+      workshop.work,
+      workshop.entry,
+      workshop.chest,
+      workshop.crafting_table,
+      workshop.furnace,
+    ])
+      if (p) {
+        const was = blocks.get(key(p));
+        p.y = gallery ? 21 : 26;
+        if (was) blocks.set(key(p), was);
+      }
+    if (mode === "locked") state.locks.push("dig");
+    stock.raw_iron = 0;
+    stock.bread = 0;
+    stock.torch = torches;
+    e.alarm = "無収穫の調査が継続";
+    e.misses = 12;
+    const b = readSupplies({ ...w.context(), food, health });
+    for (const id of mode === "first" ? ["first"] : ["first", "prior"])
+      record(
+        e,
+        id,
+        address(gallery ? "gallery" : "stairs", end),
+        "move_to",
+        b,
+        b,
+        true,
+        Date.now() - 5000,
+        Date.now() - 3000,
+      );
+    store.writeRoom(state);
+    let position = { ...end, x: 12 };
+    const room = new ControlRoom(
+      store,
+      { ...w, context: () => ({ ...w.context(), position, food, health }) },
+      agent,
+    );
+    const held = {
+      ...v,
+      self: { ...v.self, equipment: { hand: v.self.inventory[0] } },
+    } as PlayerBodyObservation;
+    for (let x = 12; x <= 16; x++)
+      blocks.set(key({ ...end, x, y: 20 }), "stone");
+    blocks.set(key(wall), "stone");
+    await room.supply(
+      {
+        ...move(end, "調査", 0.45),
+        survey: end,
+        ...(gallery ? { gallery: true as const } : { stairSteps: 5 }),
+        returning: false,
+        restartFrom: home,
+      },
+      async () => {
+        position = end;
+        return held;
+      },
+      () => true,
+    );
+    const step = room.provision(held, () => false, "selection");
+    if (work) expect(step?.op).toEqual({ kind: "dig", position: wall });
+    else expect(step?.op?.kind).not.toBe("dig");
+  },
+);

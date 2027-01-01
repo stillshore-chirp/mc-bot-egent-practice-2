@@ -3339,7 +3339,11 @@ export class Provisioner {
     const workingFace =
       !!onLevel ||
       (front &&
-        c.position.y <= front.work.y - 8 &&
+        (c.position.y <= front.work.y - 8 ||
+          (c.position.y <= front.work.y &&
+            key(cell(c.position)) !== key(front.work) &&
+            exp &&
+            this.prospect.revisitedLanding(c, exp, now))) &&
         this.prospect.undergroundWork &&
         !v.self.inWater &&
         (free.torch ?? 0) > 0);

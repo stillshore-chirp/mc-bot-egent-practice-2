@@ -867,6 +867,15 @@ it("resumes food work after losing seeds without losing either unplanted cell on
 
 it.each([
   "lost",
+  "converted",
+  "converted arrival",
+  "converted bank",
+  "converted survivor",
+  "converted unknown",
+  "converted hidden crop",
+  "converted soil",
+  "converted meal",
+  "converted locked",
   "walk",
   "walk across",
   "bank",
@@ -916,7 +925,7 @@ it.each([
       check: Date.now() - 100,
     };
     blocks.set(key(s.smelting.position), "furnace");
-    const anchor = { x: 9, y: 69, z: 1 },
+    const anchor = { x: mode === "converted bank" ? -31 : 9, y: 69, z: 1 },
       other = { ...anchor, z: 2 };
     s.garden = {
       dimension,
@@ -925,6 +934,13 @@ it.each([
     };
     blocks.set(key(anchor), "water");
     blocks.set(key(other), mode.endsWith("survivor") ? "farmland" : "air");
+    if (mode.startsWith("converted")) {
+      blocks.set(key(anchor), mode === "converted soil" ? "dirt" : "glass");
+      blocks.set(key({ ...anchor, x: 10 }), "grass_block");
+      if (mode === "converted hidden crop")
+        blocks.set(key({ ...other, y: 70 }), "wheat");
+      if (mode === "converted locked") s.locks.push("place");
+    }
     if (mode !== "dry") blocks.set(key(water), "water");
     blocks.set(key(grass), "short_grass");
     blocks.set(key({ ...grass, y: 69 }), "grass_block");
@@ -957,6 +973,9 @@ it.each([
     if (mode === "protected")
       s.zones = [{ id: 1, dimension, kind: "protect", a: grass, b: grass }];
     store.writeRoom(s);
+    let position =
+      mode === "converted arrival" ? { ...origin, x: -21 } : origin;
+    let searches = 0;
     const room = new ControlRoom(
       store,
       {
@@ -967,26 +986,69 @@ it.each([
             : world.block(p),
         context: () => ({
           ...world.context(),
-          food: mode.startsWith("fed") ? 19 : 16,
-          health: 20,
+          position,
+          food: mode.startsWith("converted")
+            ? 0
+            : mode.startsWith("fed")
+              ? 19
+              : 16,
+          health: mode.startsWith("converted") ? 1 : 20,
           stock: {
             stone_hoe: 1,
-            bread: mode === "bread" ? 1 : 0,
-            wheat_seeds: mode.startsWith("walk") ? 1 : 0,
+            bread: mode === "bread" || mode === "converted meal" ? 1 : 0,
+            wheat_seeds:
+              mode.startsWith("walk") || mode === "converted bank" ? 1 : 0,
           },
         }),
         safeApproach: () => mode !== "unsafe",
         seedGrass: () => [grass],
-        fieldWater: () => [water],
+        fieldWater: () => {
+          searches++;
+          return position.x < 0 ? [] : [water];
+        },
         foodCrops: () => (mode === "crop" ? [{ ...other, y: 70 }] : []),
       },
       agent,
     );
+    if (mode === "converted arrival") {
+      const at = Date.now(),
+        clock = vi.spyOn(Date, "now").mockReturnValue(at);
+      onTestFinished(() => clock.mockRestore());
+      const first = room.provision(view, () => false, "preview");
+      expect(first?.op?.kind).not.toBe("dig");
+      expect(searches).toBe(1);
+      clock.mockReturnValue(at + 6000);
+      room.provision(view, () => false, "selection");
+      expect(searches).toBe(1);
+      position = origin;
+      clock.mockReturnValue(at + 12000);
+    }
     const step = room.provision(view, () => false);
+    if (mode === "converted arrival") expect(searches).toBe(2);
     const cut = { kind: "dig", position: grass };
-    if (["lost", "starter", "bank", "bank rotated"].includes(mode))
+    if (
+      [
+        "lost",
+        "starter",
+        "bank",
+        "bank rotated",
+        "converted",
+        "converted arrival",
+      ].includes(mode)
+    )
       expect(step?.op).toEqual(cut);
-    else if (mode.startsWith("walk"))
+    else if (mode === "converted bank") {
+      expect(step).toMatchObject({
+        op: { kind: "move_to" },
+        firstField: { starting: true },
+      });
+      position = { ...origin, x: 2 };
+      const next = room.provision(view, () => false);
+      expect(next).toMatchObject({
+        op: { kind: "equip", item: "stone_hoe" },
+        firstField: { starting: true },
+      });
+    } else if (mode.startsWith("walk"))
       expect(step).toMatchObject({
         op: { kind: "move_to" },
         firstField: { starting: true },

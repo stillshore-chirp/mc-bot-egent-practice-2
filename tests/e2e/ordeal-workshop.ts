@@ -1,7 +1,13 @@
+import { move } from "../../src/control/planning.js";
 import { randomUUID } from "node:crypto";
 import { visibleThreats } from "../../src/player/field-defense.js";
 import type { Execute } from "../../src/control/room.js";
-import { initial } from "../../src/control/outcomes.js";
+import {
+  initial,
+  address,
+  record,
+  observe,
+} from "../../src/control/outcomes.js";
 import { cell } from "../../src/control/gallery.js";
 import { setTimeout as delay } from "node:timers/promises";
 import { key, type Point } from "../../src/minecraft/survey.js";
@@ -1905,5 +1911,171 @@ export async function mineHutTrial(
   } finally {
     store.close();
     await r.command("tp " + bot + " 0.5 70 0.5");
+  }
+}
+
+// Repeat the last leg of a marked approach. Only the approach actions
+// are supplied by the fixture. The planner has to find and work the face.
+export async function landingTrial(
+  client: MineflayerClient,
+  body: PlayerBody,
+  r: LocalRcon,
+  bot: string,
+  owner: string,
+) {
+  const store = CompanionStore.open(":memory:", { ownerUsername: owner });
+  try {
+    const work = { x: -85, y: 26, z: -20 };
+    const home = { ...work, y: 72, x: -118 };
+    const end = { x: -70, y: 21, z: -20 };
+    for (const cmd of [
+      "forceload add -89 -24 -64 -16",
+      "fill -89 20 -24 -64 30 -16 stone",
+      "fill -86 26 -21 -84 28 -19 air",
+      "setblock -85 26 -21 chest",
+      "setblock -85 26 -19 crafting_table",
+      "setblock -84 26 -21 furnace",
+      "fill -78 21 -20 -70 23 -20 air",
+      "setblock -72 21 -20 torch",
+      "clear " + bot,
+      "tp " + bot + " -75.5 21 -19.5",
+      "item replace entity " + bot + " weapon.mainhand with stone_pickaxe",
+      "give " + bot + " torch 15",
+      "give " + bot + " iron_sword",
+    ])
+      await r.command(cmd);
+    await delay(900);
+    const trip = initial("overworld", Date.now());
+    trip.alarm = "無収穫の調査が継続";
+    trip.misses = 12;
+    trip.depart = Date.now();
+    trip.descended = true;
+    const execute: Execute = async (op, _phase, _expected, confirmDig) => {
+      if (
+        (
+          await body.execute(
+            op,
+            undefined,
+            false,
+            confirmDig ? { confirmDig } : undefined,
+          )
+        ).status !== "successful"
+      )
+        throw new SmokeError("SERVER_READBACK_MISMATCH");
+      return body.observe();
+    };
+    // Synthetic survey legs bypass the runtime recorder. Rebuild only
+    // the prior observations from confirmed PlayerBody movement.
+    for (const survey of [end, { ...end, x: -76 }, end, { ...end, x: -76 }]) {
+      const now = Date.now();
+      const before = observe(client.survey.context());
+      const action = move(survey, "既設の照明をたどる", 0.45);
+      if (
+        !action.op ||
+        !(await execute(action.op, action.phase)) ||
+        key(cell(client.survey.context().position)) !== key(survey)
+      )
+        throw new SmokeError("SERVER_READBACK_MISMATCH");
+      record(
+        trip,
+        randomUUID(),
+        address("stairs", survey),
+        "move_to",
+        before,
+        observe(client.survey.context()),
+        true,
+        now,
+        Date.now(),
+      );
+      checkpoint("landing-prior");
+    }
+    store.writeRoom(
+      roomSchema.parse({
+        experience: trip,
+        landmarks: { home },
+        relay: {
+          dimension: "overworld",
+          work,
+          entry: { ...work, x: -86 },
+          chest: { ...work, z: -21 },
+          crafting_table: { ...work, z: -19 },
+          furnace: { ...work, x: -84, z: -21 },
+          placed: ["chest", "crafting_table"],
+          visits: 1,
+        },
+      }),
+    );
+    const room = makeRoom(client, store);
+    const before = observe(client.survey.context());
+    const now = Date.now();
+    await room.supply(
+      {
+        ...move(end, "既設の照明をたどる", 0.45),
+        survey: end,
+        stairSteps: 5,
+        returning: false,
+        restartFrom: home,
+      },
+      execute,
+      () => true,
+    );
+    const arrival = roomSchema.parse(store.readRoom()).experience;
+    if (!arrival || key(cell(client.survey.context().position)) !== key(end))
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    record(
+      arrival,
+      randomUUID(),
+      address("stairs", end),
+      "move_to",
+      before,
+      observe(client.survey.context()),
+      true,
+      now,
+      Date.now(),
+    );
+    if (
+      arrival.result !== "再訪・目標差分なし" ||
+      client.survey.context().food < 14
+    )
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    checkpoint("landing-revisit");
+    const cuts = new Set<string>();
+    for (let i = 0; i < 9; i++) {
+      const action = room.provision(
+        await body.observe(),
+        () => false,
+        "selection",
+      );
+      const op = action?.op;
+      checkpoint("landing-" + (op?.kind ?? "idle"));
+      if (
+        !action ||
+        !op ||
+        !["equip", "dig", "move_to", "look", "place"].includes(op.kind) ||
+        (op.kind === "move_to" && op.position.y !== end.y)
+      )
+        throw new SmokeError("WORLD_FIXTURE_FAILED");
+      await room.supply(action, execute, () => true);
+      if (op.kind !== "dig") continue;
+      await delay(350);
+      const { x, y, z } = op.position;
+      await r.command("scoreboard players set #landing fixture 0");
+      await r.command(
+        `execute if block ${x} ${y} ${z} air if items entity ${bot} weapon.mainhand stone_pickaxe[damage=${cuts.size + 1}] run scoreboard players set #landing fixture 1`,
+      );
+      if (
+        action.expectedBlock !== "stone" ||
+        (await readScore(r, "#landing", "fixture")) !== 1
+      )
+        throw new SmokeError("SERVER_READBACK_MISMATCH");
+      cuts.add(key(op.position));
+      if (cuts.size === 3) {
+        checkpoint("landing-three-cuts");
+        return;
+      }
+    }
+    throw new SmokeError("SERVER_READBACK_MISMATCH");
+  } finally {
+    store.close();
   }
 }
