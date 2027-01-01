@@ -220,6 +220,8 @@ export const cases = [
   "field-climb-contact",
   "field-climb",
   "field-clear",
+  "field-crossing",
+  "field-narrow",
   "field-trident",
   "field-bare",
   "field-blast",

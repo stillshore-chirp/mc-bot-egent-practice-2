@@ -574,3 +574,68 @@ it("remembers our exposed footing across hunger changes only while the same thre
   ])
     expect(rest().exposedApproach(other, 1100)).toBeUndefined();
 });
+it("limits both farm destinations to the covered part of the crossing", () => {
+  const setup = () => {
+    const policy = new EscapePolicy();
+    const shooter = {
+      ...hostileEntity(2, 10.5),
+      name: "skeleton",
+      position: { x: 10.5, y: 64, z: 0.5, dimension: "overworld" },
+    };
+    let near = true;
+    policy.recordStep(makeObservation({ health: 9 }), 100, shooter, () => near);
+    // No further position updates may enter the crossing decision.
+    shooter.position.x = -10;
+    const check = (
+      goal = 17.5,
+      now = 1500,
+      food = 16,
+      allow = () => true,
+      wall = true,
+    ) => {
+      const v = makeObservation({
+        health: 9,
+        food,
+        nearbyHostiles: makeNearbyHostiles([]),
+      });
+      Object.assign(v.self.position, { x: 0.5, z: 4.5 });
+      return policy.fieldDeparture(
+        v,
+        {
+          cell: ({ x, y, z }) =>
+            y === 63 || (wall && x >= 5 && x <= 6 && z === 2) ? "stone" : "air",
+          targets: () => [],
+        },
+        now,
+        { x: goal, y: 64, z: 4.5 },
+        allow,
+      );
+    };
+    return {
+      check,
+      policy,
+      leave: () => {
+        near = false;
+      },
+    };
+  };
+  const { check, leave } = setup();
+  for (const dest of [17.5, 36.5]) {
+    const step = check(dest);
+    if (!step || step === "recheck" || step.kind !== "move_to")
+      throw Error("expected covered progress");
+    expect(step.position.x).toBeGreaterThan(1.5);
+    expect(step.position.x).toBeLessThan(5);
+    expect(step.position.z).toBe(4.5);
+  }
+  expect(check(17, 1500, 16, () => false)).toBe("recheck");
+  expect(check(17, 1500, 16, () => true, false)).toBeUndefined();
+  expect(check(-6)).toBeUndefined();
+  expect(check(17, 6600)).toBeUndefined();
+  leave();
+  expect(check()).toBeUndefined();
+  expect(setup().check(17, 1500, 0)).toBeUndefined();
+  const reset = setup();
+  reset.policy.newLife(300);
+  expect(reset.check()).toBeUndefined();
+});
