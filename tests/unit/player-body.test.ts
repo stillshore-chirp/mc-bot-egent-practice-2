@@ -749,9 +749,19 @@ function emitEatingCompletion(
 }
 
 describe("player body", () => {
-  it.each([false, true])(
-    "aims shears at the selected sheep and verifies actual shearing: %s",
-    async (changed) => {
+  it.each([
+    ["26.1", "relative"],
+    ["26.1", "unchanged"],
+    ["1.21.11", "relative"],
+    ["1.21.11", "ordinary"],
+    ["1.21.11", "unchanged"],
+    ["1.21.11", "cancelled"],
+    ["1.21.11", "despawned"],
+    ["1.21.11", "replaced"],
+    ["1.21.11", "unequipped"],
+  ] as const)(
+    "checks the selected sheep after shearing on %s: %s",
+    async (version, mode) => {
       const fake = makeFakeBot();
       const sheep = {
         id: 2,
@@ -766,7 +776,10 @@ describe("player body", () => {
         metadata: [false, 0] as (boolean | number)[],
       };
       const activate = vi.fn(async () => {
-        if (changed) sheep.metadata[1] = 16;
+        if (mode === "relative") sheep.metadata[1] = 16;
+        if (mode === "replaced") sheep.uuid = "other-sheep";
+        if (mode === "despawned") sheep.isValid = false;
+        if (mode === "unequipped") Object.assign(fake.bot, { heldItem: null });
       });
       Object.assign(fake.bot.registry.entitiesByName, {
         sheep: { metadataKeys: ["baby", "wool"] },
@@ -776,19 +789,43 @@ describe("player body", () => {
         entities: { 1: fake.bot.entity, 2: sheep },
         heldItem: fake.bot.inventory.slots[36],
         activateEntityAt: activate,
+        version,
       });
+      const interact = vi.fn(() => {
+        if (mode === "ordinary") sheep.metadata[1] = 16;
+      });
+      Object.assign(fake.bot._client, { write: interact });
       const body = new MineflayerPlayerBody(() => fake.bot);
       const result = await body.execute(
         { kind: "use", target: { kind: "entity", entityId: 2 } },
         undefined,
         false,
-        { confirmFeed: (held) => held === "shears" },
+        {
+          confirmFeed: (held) =>
+            held === "shears" &&
+            (mode !== "cancelled" || !activate.mock.calls.length),
+        },
       );
       expect(activate).toHaveBeenCalledWith(
         sheep,
         sheep.position.offset(0, sheep.height * 0.55, 0),
       );
-      expect(result.status).toBe(changed ? "successful" : "unverified");
+      if (
+        version === "1.21.11" &&
+        (mode === "ordinary" || mode === "unchanged")
+      ) {
+        expect(interact).toHaveBeenCalledExactlyOnceWith("use_entity", {
+          target: 2,
+          mouse: 0,
+          sneaking: false,
+          hand: 0,
+        });
+      } else expect(interact).not.toHaveBeenCalled();
+      expect(result.status).toBe(
+        mode === "relative" || mode === "ordinary"
+          ? "successful"
+          : "unverified",
+      );
       expect(fake.bot.attack).not.toHaveBeenCalled();
     },
   );
