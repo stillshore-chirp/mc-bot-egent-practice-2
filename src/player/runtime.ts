@@ -2632,6 +2632,38 @@ export class CompanionRuntime {
               return;
             }
           }
+          if (
+            this.#body.worksite &&
+            stock?.op?.kind === "move_to" &&
+            (stock.visitField || stock.fieldDestination) &&
+            room.mode === "auto"
+          ) {
+            const leg = this.#escape.fieldDeparture(
+              observation,
+              this.#body.worksite(),
+              Date.now(),
+              stock.op.position,
+              (step) => room.permits(step, observation.dimension),
+            );
+            if (leg) {
+              if (leg !== "recheck") {
+                await this.#executeLocalAction(
+                  leg,
+                  "遮蔽の続きと射手を再確認",
+                  generation,
+                  "畑への途中で遮蔽に沿って進む",
+                  observation,
+                );
+              }
+              if (current())
+                this.#setWakeTimer(
+                  350,
+                  { reason: "recheck farm crossing after retreat" },
+                  true,
+                );
+              return;
+            }
+          }
           const route: { contact?: { id: number } } = {};
           const execute: Execute = async (
             op,

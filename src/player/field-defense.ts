@@ -80,7 +80,13 @@ export function burialExit(
 
 // Estimate cover using two solid blocks between the candidate and the threat.
 // Only the next observation determines whether visibility actually changed.
-function behindCover(map: Worksite, mob: Mob, x: number, y: number, z: number) {
+function behindCover(
+  map: Worksite,
+  mob: Pick<Mob, "position">,
+  x: number,
+  y: number,
+  z: number,
+) {
   if (Math.abs(mob.position.y - y) > 1) return false;
   const dx = mob.position.x - x,
     dz = mob.position.z - z,
@@ -96,6 +102,59 @@ function behindCover(map: Worksite, mob: Mob, x: number, y: number, z: number) {
       return true;
   }
   return false;
+}
+
+export function coveredFieldLeg(
+  v: View,
+  map: Worksite,
+  sight: Pick<Mob, "position">,
+  goal: BodyBlockCoordinates,
+  permitted: (step: PlayerOperation) => boolean,
+) {
+  const p = v.self.position,
+    y = Math.floor(p.y);
+  const threat = sight.position;
+  if (
+    Math.abs(threat.y - y) > 1 ||
+    (goal.x - p.x) * (threat.x - p.x) + (goal.z - p.z) * (threat.z - p.z) <= 0
+  )
+    return;
+  let best: PlayerOperation | undefined;
+  let distance = Math.hypot(goal.x - p.x, goal.z - p.z) - 1;
+  for (const [dx, dz] of [
+    [1, 0],
+    [-1, 0],
+    [0, 1],
+    [0, -1],
+  ] as const) {
+    if ((goal.x - p.x) * dx + (goal.z - p.z) * dz <= 0) continue;
+    for (let n = 1; n <= 6; n++) {
+      const x = Math.floor(p.x) + dx * n,
+        z = Math.floor(p.z) + dz * n;
+      const position = { x: x + 0.5, y, z: z + 0.5 };
+      const step = { kind: "move_to", position, range: 0.5 } as const;
+      const ground = map.cell({ x, y: y - 1, z });
+      if (
+        !permitted(step) ||
+        !clear(map.cell({ x, y, z })) ||
+        !clear(map.cell({ x, y: y + 1, z })) ||
+        !usableFloor.test(ground ?? "") ||
+        ground === "magma_block" ||
+        !behindCover(map, sight, position.x, y, position.z)
+      )
+        break;
+      const remaining = Math.hypot(goal.x - position.x, goal.z - position.z);
+      if (remaining < distance) {
+        best = step;
+        distance = remaining;
+      }
+    }
+  }
+  // Do not claim arrival at the crop. Recheck the contact after a short
+  // interval, even when no covered advance is possible.
+  if (best) return best;
+  // A distant contact on open ground does not warrant waiting in place.
+  if (behindCover(map, sight, p.x, y, p.z)) return "recheck";
 }
 
 // Only consider short, loaded, level corridors. A missing cell isn't a step.

@@ -1,3 +1,4 @@
+import { fieldCrossingTrial } from "./ordeal-crossing.js";
 import { bedsideTrial, nightReturnTrial } from "./ordeal-night-return.js";
 import { fieldTridentTrial } from "./ordeal-trident.js";
 import { runProbe } from "./probe-cases.js";
@@ -749,6 +750,14 @@ export async function verifyOrdeal(
       "field-view": () =>
         withFixedGround(r, () =>
           fieldViewTrial(client, body, r, bot, owner, create),
+        ),
+      "field-crossing": () =>
+        withFixedGround(r, () =>
+          fieldCrossingTrial(client, body, r, bot, owner, create),
+        ),
+      "field-narrow": () =>
+        withFixedGround(r, () =>
+          fieldCrossingTrial(client, body, r, bot, owner, create, true),
         ),
       "field-clear": () =>
         withFixedGround(r, () =>

@@ -12,6 +12,7 @@ import type { Worksite } from "../minecraft/worksite.js";
 import { type MealUpkeep, canUseRottenFleshLastResort } from "./meal-upkeep.js";
 import {
   canShoot,
+  coveredFieldLeg,
   clearForTravel,
   continuingBlastPursuit,
   finishBlastTurn,
@@ -104,6 +105,8 @@ export class EscapePolicy {
         dimension: string;
         inRange: () => boolean;
         from: BodyBlockCoordinates;
+        sight: Pick<BodyVisibleEntity, "position">;
+        crossingUntil: number;
         until: number;
       }
     | undefined;
@@ -703,7 +706,7 @@ export class EscapePolicy {
         : { ...s.position };
   }
   // Losing the ability to regenerate does not mean the firing lane is
-  // clear. Only remember our own exposed footing. The connection-bound
+  // clear. Exploration uses only our exposed footing. The connection-bound
   // contact confirms proximity without disclosing a hidden target.
   exposedApproach(v: PlayerBodyObservation, now: number) {
     const rest = this.#recovery;
@@ -735,6 +738,21 @@ export class EscapePolicy {
       return;
     return rest.from;
   }
+  // On the next farm leg, test the crossing against the last visible
+  // firing position, never an updated location behind a wall. A different
+  // waypoint can still cut through the very same firing lane.
+  fieldDeparture(
+    v: PlayerBodyObservation,
+    map: Worksite,
+    now: number,
+    goal: BodyBlockCoordinates,
+    permitted: (step: PlayerOperation) => boolean,
+  ) {
+    const rest = this.#recovery;
+    if (!rest || now >= rest.crossingUntil || !this.exposedApproach(v, now))
+      return;
+    return coveredFieldLeg(v, map, rest.sight, goal, permitted);
+  }
   recordStep(
     v: PlayerBodyObservation,
     now: number,
@@ -748,6 +766,8 @@ export class EscapePolicy {
             dimension: v.dimension,
             inRange,
             from: { x: s.position.x, y: s.position.y, z: s.position.z },
+            sight: { position: { ...shooter.position } },
+            crossingUntil: now + escapeDuration,
             until: now + 30000,
           }
         : undefined;
