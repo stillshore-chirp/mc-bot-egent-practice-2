@@ -211,6 +211,8 @@ export async function fieldClimbTrial(
     | "ripe"
     | "contact"
     | "unripe"
+    | "alarm"
+    | "stairs-alarm"
     | "margin"
     | "edge"
     | "starving"
@@ -235,7 +237,10 @@ export async function fieldClimbTrial(
     screened = stage === "screened",
     washout = screened || stage === "washout" || stage === "flooded",
     edge = stage === "edge",
-    delayed = stage === "margin" || stage === "unripe";
+    stairsAlarm = stage === "stairs-alarm",
+    alarm = stage === "alarm" || stairsAlarm,
+    unripe = stage === "unripe" || alarm,
+    delayed = margin || unripe;
   const store = CompanionStore.open(":memory:", { ownerUsername: owner });
   const w = client.survey,
     dimension = w.context().dimension;
@@ -341,6 +346,14 @@ export async function fieldClimbTrial(
         (_, i) => `setblock ${i - 9} ${192 + i} -13 stone`,
       ),
       "fill 6 207 -15 20 207 -10 grass_block",
+      ...(stage === "alarm"
+        ? [
+            "fill 6 207 -22 21 207 -16 stone",
+            "fill 6 207 -9 21 207 -4 stone",
+            "fill 4 206 -12 5 206 -5 stone",
+            "fill 4 206 -21 5 206 -14 stone",
+          ]
+        : []),
       // The remembered anchor survives across an impassable gap.
       // Wheat on the near bank must be observed and harvested locally.
       ...(edge
@@ -400,11 +413,7 @@ export async function fieldClimbTrial(
               ? " 15.5 208 -12.5 -90 0"
               : " 6.5 176 -15.5 90 0"),
       ...[
-        deficit
-          ? "stone_hoe"
-          : stage === "unripe"
-            ? "rotten_flesh 4"
-            : "wheat 2",
+        deficit ? "stone_hoe" : unripe ? "rotten_flesh 4" : "wheat 2",
         ...(supplied ? [] : ["wheat_seeds 4"]),
         "torch 8",
         "stone_pickaxe",
@@ -448,7 +457,7 @@ export async function fieldClimbTrial(
         (restock ? 17 : supplied ? 10 : margin || replacement ? 20 : 13) ||
       start.food !== (starving ? 0 : margin || replacement ? 14 : 16) ||
       (margin && sight.self.foodSaturation !== 0) ||
-      (start.stock.wheat ?? 0) !== (deficit || stage === "unripe" ? 0 : 2) ||
+      (start.stock.wheat ?? 0) !== (deficit || unripe ? 0 : 2) ||
       w.cropAge(crop) !==
         (washout || trampled || replacement
           ? null
@@ -560,12 +569,50 @@ export async function fieldClimbTrial(
       high = (deficit && !supplied) || margin || washout ? 208 : work.y,
       harvested = false,
       crafted = false;
+    let contact: Point | undefined;
+    let escaped = false;
+    let threat: Point | undefined;
     for (let i = 0; i < (supplied ? 240 : 160); i++) {
       await delay(250);
+      if (alarm && !escaped) {
+        if (!contact && room.awaitingHarvest && w.context().position.y >= 207) {
+          contact = { ...w.context().position };
+          await expectRconSuccess(
+            r,
+            "execute at " +
+              bot +
+              ' run summon husk ~4 208 ~ {NoAI:1b,IsBaby:0b,PersistenceRequired:1b,DeathLootTable:"minecraft:empty",Tags:["field_alarm"]}',
+          );
+          await delay(350);
+          const enemy = (
+            await body.observe()
+          ).perception.nearbyHostiles?.entities.find((m) => m.name === "husk");
+          if (!enemy || enemy.distance > 6 || w.cropAge(crop) !== 6)
+            throw new SmokeError("WORLD_FIXTURE_FAILED");
+          threat = enemy.position;
+          checkpoint("field-contact-" + String(Math.round(enemy.distance)));
+        }
+        if (contact && threat) {
+          const p = w.context().position;
+          const danger = threat;
+          const gap = (q: Point) =>
+            Math.hypot(q.x - danger.x, q.y - danger.y, q.z - danger.z);
+          if (
+            Math.hypot(p.x - contact.x, p.z - contact.z) >= 3 &&
+            gap(p) > gap(contact) + 0.5
+          ) {
+            await r.command("kill @e[tag=field_alarm]");
+            escaped = true;
+            reached = 0;
+            checkpoint("field-escaped-y" + String(Math.floor(p.y)));
+          }
+        }
+      }
       if (
         delayed &&
         !ripened &&
-        w.context().position.y > 206 &&
+        (!alarm || escaped) &&
+        w.context().position.y >= 207 &&
         w.foodCrops().length
       ) {
         if (!reached) {
@@ -611,6 +658,14 @@ export async function fieldClimbTrial(
           a.status !== "successful"
         )
           return false;
+        if (
+          contact &&
+          op.kind === "move_to" &&
+          op.position.y < (stairsAlarm ? 198 : 206)
+        ) {
+          checkpoint("field-empty-descent");
+          return false;
+        }
         if (a.status !== "successful") continue;
         if (
           supplied &&
@@ -643,7 +698,8 @@ export async function fieldClimbTrial(
         }
         if (op.kind === "move_to") {
           if (supplied && !loaded) return false;
-          if (y < high - 2) return false;
+          if (y < high - 2 && !(stairsAlarm && contact && !reached && y >= 198))
+            return false;
           high = Math.max(high, y);
         }
         if (
@@ -782,6 +838,7 @@ export async function fieldClimbTrial(
   } finally {
     await runtime.shutdown();
     store.close();
+    if (alarm) await r.command("kill @e[tag=field_alarm]");
   }
 }
 
