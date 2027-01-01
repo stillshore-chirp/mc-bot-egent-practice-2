@@ -227,6 +227,31 @@ it("checks visibility and retry without a lighting or hidden support veto", () =
   ]);
 });
 
+it("does not infer a vein from stock, incomplete digs or a lapsed order", () => {
+  const e = initial("overworld", 1);
+  const held = { key: "branch/0/42/0/0/-1", retry: 900000 };
+  e.dryPassages = [held];
+  record(e, "stone", "dig/1", "dig", b, { ...b, raw: 1 }, true, 2, 3);
+  record(e, "lost", "dig/2", "dig", b, undefined, true, 4, 5, false, true);
+  record(e, "failed", "dig/3", "dig", b, b, false, 6, 7, false, true);
+  record(
+    e,
+    "died",
+    "dig/4",
+    "dig",
+    b,
+    { ...b, health: 0 },
+    true,
+    8,
+    9,
+    false,
+    true,
+  );
+  record(e, "late", "dig/5", "dig", b, b, true, 11, 10, false, true);
+  expect(e.oreCutAt).toBeUndefined();
+  detect(e, 12, "", "", false);
+  expect(experience.parse(e).dryPassages).toEqual([held]);
+});
 it("records a later passive increase without assigning ore to a failed collection", () => {
   const e = initial("overworld", 1);
   const view = { ...b, raw: 17 };
@@ -643,8 +668,17 @@ it("uses a lit intermediate face when the deeper route is exposed, even with an 
     at + 6,
     at + 7,
   );
-  expect(processed.dryPassages).toBeUndefined();
-  expect(processed.emptyTrips).toBe(0);
+  expect(processed.dryPassages).toEqual(prior);
+  expect(processed.emptyTrips).toBe(1);
+  expect(processed.progress).toBe(at + 7);
+  expect(processed.oreCutAt).toBeUndefined();
+  // Do not restore the alarm just to make the alternate face selectable.
+  processed.depart = at;
+  processed.descended = true;
+  expect(trip.branchStep(world, low, () => false, processed)?.p.z).toBe(-1);
+  expect(trip.branchStep(world, low, (p) => p.z < 0, processed)?.p).toEqual(
+    firstDig.p,
+  );
   const otherFace = trip.branchStep(world, low, () => false, resumed);
   expect(otherFace?.kind).toBe("dig");
   expect(otherFace?.p).not.toEqual(firstDig.p);
@@ -1532,7 +1566,7 @@ it.each([
     expect(recordPassageWalk(e, branch, at(origin), at(tip), tip)).toBe(true);
     expect(segment(w, at(tip), branch, clear, e)).toBeUndefined();
     const trip = new Prospect();
-    if (mode === "iron") e.progress = Date.now();
+    if (mode === "iron") e.oreCutAt = Date.now();
     const back = trip.plan(
       w,
       at(tip),
@@ -1759,7 +1793,7 @@ it("returns through a revisited passage after five walks and no dig, even after 
   expect(saved.dryPassages).toBeUndefined();
   expect(retrace(w, context(-5), saved, () => false)).toEqual(route.origin);
   // A relay's return anchor is not evidence of prospecting. Nor should
-  // a passage from an earlier trip or a successful pickup cause a veto.
+  // a passage from an earlier trip or a verified iron cut cause a veto.
   const relay = experience.parse({ ...saved, passage: { ...route, at: now } });
   const stale = experience.parse({
     ...saved,
@@ -1777,7 +1811,11 @@ it("returns through a revisited passage after five walks and no dig, even after 
     now,
     now,
   );
-  for (const state of [relay, stale, found]) {
+  const worked = experience.parse(saved);
+  record(worked, "vein", "dig/1", "dig", b, b, true, now, now, false, true);
+  home(found, true);
+  expect(found.dryPassages?.[0]?.key).toBe(passageKey(route));
+  for (const state of [relay, stale, worked]) {
     home(state, true);
     expect(state.dryPassages).toBeUndefined();
   }
@@ -1786,7 +1824,7 @@ it("returns through a revisited passage after five walks and no dig, even after 
   expect(saved.dryPassages).toEqual([
     { key: "branch/0/42/0/0/-1", retry: now + 1 + 900000 },
   ]);
-  expect(saved.method).toBe("既設坑道を再訪したが鉄の取得なし");
+  expect(saved.method).toBe("既設坑道を再訪したが鉄鉱石の掘削未確認");
   expect(saved.passage).toEqual(e.passage);
 });
 
@@ -2672,7 +2710,8 @@ it("gallery retrace keeps the first descent and escape but avoids repeating a fl
   const later = e.passage.at + 1000;
   const clock = vi.spyOn(Date, "now").mockReturnValue(later);
   try {
-    expect(advance({ ...e, progress: later })).toMatchObject({
+    expect(advance({ ...e, progress: later })).toBeUndefined();
+    expect(advance({ ...e, oreCutAt: later })).toMatchObject({
       kind: "walk",
       p: b,
     });

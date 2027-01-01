@@ -298,6 +298,7 @@ export const cases = [
   "relay-drop",
   "field-exit",
   "auto-iron",
+  "iron-transfer",
   "bed-exit",
   "tree-posts",
   "twin-doors",

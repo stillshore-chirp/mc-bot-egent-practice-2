@@ -473,6 +473,7 @@ export class ControlRoom {
     const observed: {
       view?: PlayerBodyObservation | null;
       ironMiss?: boolean;
+      oreCut?: boolean;
       missedRelay?: boolean;
     } = {};
     // Reactive defense is dispatched separately. Skip explicit retreats,
@@ -489,6 +490,14 @@ export class ControlRoom {
     let settledCraftMiss = false;
     const tracked: Execute = async (...args) => {
       const old = this.store.snapshot().lastOutcome?.operationId;
+      const op = args[0];
+      const ore =
+        op.kind === "dig" &&
+        action.op?.kind === "dig" &&
+        isDeepStrictEqual(op, action.op) &&
+        /^(?:deepslate_)?iron_ore$/u.test(action.expectedBlock ?? "") &&
+        this.world.block(op.position) === action.expectedBlock;
+      observed.oreCut = false;
       const view = await dispatch(...args);
       observed.view = view;
       const actual = this.store.snapshot().lastOutcome;
@@ -503,6 +512,15 @@ export class ControlRoom {
           (actual.status === "failed" || actual.status === "interrupted") &&
           actual.bodyEvidence?.sameLife === true &&
           !actual.bodyEvidence.recoveryRequired;
+        observed.oreCut =
+          ore &&
+          actual.status === "successful" &&
+          actual.bodyEvidence?.sameLife === true &&
+          actual.bodyEvidence.recoveryRequired === false &&
+          current() &&
+          /^(air|cave_air|void_air)$/u.test(
+            this.world.block(op.position) ?? "",
+          );
         observed.ironMiss =
           actual.operation.kind === "collect_item" &&
           actual.operation.entityId === choice?.ironPickup &&
@@ -624,6 +642,7 @@ export class ControlRoom {
               choice.at,
               now,
               observed.ironMiss,
+              observed.oreCut,
             )
           : undefined;
         if (choice.id !== undefined)
@@ -2138,6 +2157,7 @@ export class ControlRoom {
       const e = this.data.experience;
       if (e) {
         delete e.depart;
+        delete e.oreCutAt;
         delete e.checked;
         delete e.descended;
         delete e.side;

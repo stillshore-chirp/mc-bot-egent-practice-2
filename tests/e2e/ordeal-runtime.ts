@@ -1,3 +1,4 @@
+import { initial } from "../../src/control/outcomes.js";
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { key, type Point } from "../../src/minecraft/survey.js";
@@ -239,6 +240,11 @@ export async function reconnectLossTrial(
   create: Create,
 ) {
   const store = CompanionStore.open(":memory:", { ownerUsername: owner });
+  const experience = initial(client.survey.context().dimension, Date.now());
+  const held = { key: "branch/0/42/0/0/-1", retry: Date.now() + 900000 };
+  experience.dryPassages = [held];
+  experience.depart = Date.now();
+  store.writeRoom(roomSchema.parse({ experience }));
   const room = makeRoom(client, store);
   const runtime = create(body, owner, store, room);
   const losses = () => roomSchema.parse(store.readRoom()).losses;
@@ -353,6 +359,15 @@ export async function reconnectLossTrial(
       (await readScore(r, bot, "lives")) !== 1
     )
       throw new SmokeError("SERVER_READBACK_MISMATCH");
+    const saved = roomSchema.parse(store.readRoom()).experience;
+    if (
+      !saved ||
+      saved.oreCutAt !== undefined ||
+      saved.dryPassages?.[0]?.key !== held.key ||
+      saved.dryPassages[0].retry !== held.retry
+    )
+      throw new SmokeError("SERVER_READBACK_MISMATCH");
+    checkpoint("login-reclaimed-12");
     checkpoint("login-resumed");
   } finally {
     off();
