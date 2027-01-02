@@ -64,7 +64,7 @@ export function displayForm(registry: Registry, state: number) {
     };
   }
   if (
-    !/(?:_bed|chest|furnace|smoker|barrel|table|lectern|bookshelf|loom|grindstone|anvil|hopper|campfire|torch|ladder|rail|lantern|beehive|bee_nest|observer|dispenser|dropper|piston|pumpkin|bell|stonecutter|brewing_stand|cauldron|candle|cake|composter|jukebox|decorated_pot|repeater|comparator|_sign|_banner|_door|copper_bulb|redstone_lamp|_button|pressure_plate|lever|flower_pot|mushroom|_rod|beacon|chain|_head|_skull|tnt|_tulip|dandelion|orchid|poppy|daisy|cornflower|lily_of_the_valley|allium|eyeblossom|azure_bluet|_sapling|_fungus|sea_pickle|end_portal_frame)$/u.test(
+    !/(?:^tall_grass|_bed|chest|furnace|smoker|barrel|table|lectern|bookshelf|loom|grindstone|anvil|hopper|campfire|torch|ladder|rail|lantern|beehive|bee_nest|observer|dispenser|dropper|piston|pumpkin|bell|stonecutter|brewing_stand|cauldron|candle|cake|composter|jukebox|decorated_pot|repeater|comparator|_sign|_banner|_door|copper_bulb|redstone_lamp|_button|pressure_plate|lever|flower_pot|mushroom|_rod|beacon|chain|_head|_skull|tnt|_tulip|dandelion|orchid|poppy|daisy|cornflower|lily_of_the_valley|allium|eyeblossom|azure_bluet|_sapling|_fungus|sea_pickle|end_portal_frame)$/u.test(
       block.name,
     )
   )

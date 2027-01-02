@@ -119,3 +119,42 @@ it("invalidates only changed slabs on growth, harvest and replant and replays ei
     [...heights, ...heights.toReversed(), 16].map((h) => [h, h > 0]),
   );
 });
+
+it("keeps every grass cell and matches picking, both tall halves and replay at negative coordinates", () => {
+  const tall = block("tall_grass");
+  const palette = [null, "short_grass", "tall_grass", "tall_grass"];
+  const models = {
+    1: { layer: 0 },
+    2: { layer: 0, form: displayForm(registry, tall.defaultState) },
+    3: { layer: 0, form: displayForm(registry, tall.minStateId) },
+  };
+  const data = Buffer.from(
+    new Uint16Array([
+      ...Array<number>(64).fill(1),
+      ...Array<number>(64).fill(2),
+      ...Array<number>(64).fill(3),
+    ]).buffer,
+  ).toString("base64");
+  expect(
+    render(
+      `
+ const scene=blockScene([data]),replay=blockScene([JSON.parse(JSON.stringify(data))],{});
+ const variants=new Set(),failures=[];
+ for(let x=-8;x<0;x++)for(let z=-8;z<0;z++){
+   const short=scene.at(x,0,z),lower=scene.at(x,1,z),upper=scene.at(x,2,z);
+   variants.add(JSON.stringify(short.boxes));
+   if(!short.boxes.length||short.boxes.some(b=>b[4]>=16)||
+     upper.boxes.some((b,i)=>[0,2,3,5].some((k,j)=>Math.abs(b[k]-lower.boxes[i][k]-16*lower.boxes[i].slope[j])>1e-6)||lower.boxes[i][4]!==16)||
+     JSON.stringify(short.boxes)!==JSON.stringify(replay.at(x,0,z).boxes))failures.push("geometry");
+   const b=short.boxes[0],px=x+(b[0]+b[3])/32,pz=z+(b[2]+b[5])/32;
+   const vertical=(u,v)=>scene.sight({eye:[u,.11,v]},[u,.01,v]);
+   if(!containsPoint(short,px,.1,pz)||containsPoint(short,x,.1,z)||vertical(px,pz)||!vertical(x,z))failures.push("hit");
+ }
+ const solid=scene.mesh(2).solid;
+ layerModes="1000000";const faded=scene.mesh(2);
+ layerModes="2000000";const hidden=scene.mesh(2);
+ [variants.size,failures,solid.length>0,faded.solid.length,faded.faded.length===solid.length,hidden.solid.length,hidden.faded.length]`,
+      { x: -8, z: -8, y: 0, palette, models, data },
+    ),
+  ).toEqual([8, [], true, 0, true, 0, 0]);
+});

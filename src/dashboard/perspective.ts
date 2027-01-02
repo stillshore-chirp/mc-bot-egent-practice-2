@@ -80,6 +80,12 @@ function daylight(view) {
 }
 const unitCube = [[0, 0, 0, 16, 16, 16]];
 function containsPoint(b, x, y, z) {
+  if(b.tufts){
+    const u=(x-b.x)*16, h=(y-b.y)*16, v=(z-b.z)*16;
+    return b.boxes.some(p=>h>=0 && h<p[4] &&
+      u>=p[0]+h*p.slope[0] && u<p[3]+h*p.slope[2] &&
+      v>=p[2]+h*p.slope[1] && v<p[5]+h*p.slope[3]);
+  }
   return (
     !b.boxes ||
     b.boxes.some(
@@ -114,6 +120,7 @@ function blockScene(parts, cache) {
     const i = ((y - t.y) * t.side + x - t.x) * t.side + z - t.z;
     const m = t.models[t.ids[i]];
     if (!m?.name || m.name === "air") return null;
+    if (m.tufts) return { ...m, boxes: tuftBoxes(m, x, z), x, y, z };
     return position ? { ...m, x, y, z } : m;
   }
   const at = (x, y, z) =>
@@ -152,13 +159,15 @@ function blockScene(parts, cache) {
     });
     const models = slab.palette.map((name, id) => {
       const model = slab.models?.[id];
-      const boxes =
+      const tufts = grassVariants(name, model?.form);
+      const boxes = tufts ? tufts[0] :
         name
           ? cropBoxes(name, model?.form) ?? furniture(name, model?.form, model?.boxes)
           : model?.boxes;
       return {
         name,
         tile: tiles[id],
+        tufts,
         boxes,
         feature:
           /chest|_ore$|barrel|furnace|table|magma|lava|cactus|fire$/.test(name),
@@ -269,13 +278,14 @@ function blockScene(parts, cache) {
     for (let i = 0; i < end; i++) {
       const b = models[ids[i]];
       if (!b?.name || b.name === "air") continue;
-      const { name, boxes } = b,
+      const { name } = b,
         mode = layerModes[b.layer];
       const y = t.y + Math.floor(i / (size * size));
       if (mode === "2") continue;
       const x = t.x + (Math.floor(i / size) % size),
         z = t.z + (i % size);
       if (clipped && !inside(x,z)) continue;
+      const boxes=b.tufts?tuftBoxes(b,x,z):b.boxes;
       // Skip buried cells in the interior without allocating face data
       // or looking up neighbouring chunks. Include cut and glass surfaces.
       if (!clipped && !boxes && i >= plane && i+plane < end &&
@@ -285,6 +295,10 @@ function blockScene(parts, cache) {
           covers[ids[i-1]]===mode && covers[ids[i+1]]===mode) continue;
       const opacity = mode === "1" ? b.alpha * 0.32 : b.alpha;
       const output = opacity < 1 ? faded : solid;
+      if(b.tufts){
+        grassFaces(output,boxes,x,y,z,opacity,t.lights.get(i)||0);
+        continue;
+      }
       let color, shadeTop;
       for (const [a, l, c, A, L, C, partColor, partTile, lit] of boxes ||
         unitCube) {
@@ -338,7 +352,7 @@ function blockScene(parts, cache) {
               const above = lookup(x, y + step, z);
               if (
                 above &&
-                above.alpha === 1 &&
+                !above.tufts && above.alpha === 1 &&
                 layerModes[above.layer] === "0"
               ) {
                 shadeTop = 0.77;
@@ -456,6 +470,10 @@ function blockScene(parts, cache) {
       if(cell&&cell.alpha===1&&layerModes[cell.layer]==="0"&&exit>enter){
         for(const box of cell.boxes||unitCube){
           let near=enter,far=exit;
+          if(cell.tufts){
+            if(bladeIntersects(box,point,pos,d,enter,exit))return false;
+            continue;
+          }
           for(let i=0;i<3&&near<far;i++){
             const lo=pos[i]+box[i]/16-point[i],hi=pos[i]+box[i+3]/16-point[i];
             if(!d[i]){if(lo>0||hi<=0)far=-1;continue}
