@@ -1,9 +1,10 @@
 // Page globals are injected by the renderer below. No external URLs or game files.
-/* global blockScene, cameraPose, canvas, figure, layerModes:writable, preview, render, performance, requestAnimationFrame */
+/* global daylight, blockScene, cameraPose, canvas, figure, layerModes:writable, preview, render, performance, requestAnimationFrame */
 import { Buffer } from "node:buffer";
 import process from "node:process";
 import console from "node:console";
 import { chromium } from "playwright-core";
+import { scene as terrain } from "../src/dashboard/scene.ts";
 import { perspective } from "../src/dashboard/perspective.ts";
 
 import {
@@ -166,13 +167,20 @@ try {
       perspective +
       `
  const canvas=document.querySelector("canvas"),render=gpu(canvas);
+ function mapPose(pos,zoom,turn){
+   const defaultElevation=Math.asin(1/Math.sqrt(3)),elevation=defaultElevation,rotation=turn,
+     scale=canvas.height/(22*zoom),focus={x:pos[0],y:pos[1]-1,z:pos[2]},
+     val=()=>"iso",mapCaves={getAttribute:()=>"false"};
+   ${terrain.slice(terrain.indexOf("function terrainAxes("), terrain.indexOf("function project("))}
+   return terrainPose();
+ }
  function preview({parts,entities,pos,zoom,tilt,turn,tick,mode,fade}){
    layerModes=fade?"1111111":"0000000";const view={pitch:-0.12,position:{x:pos[0],y:pos[1]-1,z:pos[2]},yaw:0,equipment:[],entities,tick,dimension:'overworld',rain:false};
-   const scene=blockScene(parts),pose=cameraPose({mode,turn,tilt,zoom,cut:null},view,scene,canvas.width/canvas.height);
+   const scene=blockScene(parts),pose=mode==="map"?mapPose(pos,zoom,turn):cameraPose({mode,turn,tilt,zoom,cut:null},view,scene,canvas.width/canvas.height);
    view.icons=Object.fromEntries(parts.flatMap(part=>part.palette.map((name,i)=>[name,part.models[i]])));
    const day=typeof daylight==="function"?daylight(view):{sky:[.54,.76,.91]};
    const mesh=scene.mesh(10,50,pose.anchor);
-   const a=figure(view,mode==="orbit"||pose.first,"",0,pose,50);
+   const a=mode==="map"?new Float32Array():figure(view,mode==="orbit"||pose.first,"",0,pose,50);
    if(!render)throw Error("no gpu");
    render(mesh,a,pose,day.sky,50,day);
    return [a.length/32,mesh.solid.length/32,mesh.faded.length/32,canvas.getContext("webgl").getError()];
@@ -205,6 +213,212 @@ try {
     if (stats.at(-1)) throw Error("WebGL error");
     await page.screenshot({ path: D + "/" + file + ".png" });
   };
+  fixture.clear();
+  for (const [i, name] of [
+    "wheat",
+    "carrots",
+    "potatoes",
+    "beetroots",
+    "sweet_berry_bush",
+  ].entries()) {
+    for (let x = -4; x < 4; x++) {
+      const z = 2 - i;
+      block(x, -1, z, i === 4 ? "grass_block" : "farmland");
+      block(x, 0, z, name, { age: i < 3 ? x + 4 : Math.floor((x + 4) / 2) });
+    }
+  }
+  const farm = slabs();
+  fixture.clear();
+  function tuft(x, z, tall) {
+    block(x, 0, z, tall ? "tall_grass" : "short_grass", { half: "lower" });
+    if (tall) block(x, 1, z, "tall_grass", { half: "upper" });
+  }
+  for (let x = -9; x < 9; x++) {
+    if (x !== 1) {
+      if (x === -2)
+        block(x, 0, 0, "oak_fence_gate", { open: true, facing: "south" });
+      else if (x < 1)
+        block(x, 0, 0, "oak_fence", { east: x !== 0, west: x !== -9 });
+      else
+        block(x, 0, 0, "cobblestone_wall", {
+          east: "low",
+          west: x === 2 ? "none" : "low",
+          up: x === 2,
+        });
+    }
+    for (const z of [-2, -1, 1, 2]) tuft(x, z, (x + z) % 3 === 0);
+  }
+  const verge = slabs();
+  for (const [name, parts] of [
+    ["farm", farm],
+    ["verge", verge],
+  ]) {
+    await snap(
+      name,
+      parts,
+      [],
+      [0, 1.4, 0],
+      name === "farm" ? 0.56 : 0.67,
+      -0.42,
+      0.08,
+    );
+    await snap(
+      name + "-night",
+      parts,
+      [],
+      [0, 1.4, 0],
+      0.7,
+      -0.21,
+      -0.25,
+      18000,
+    );
+    await snap(
+      name + "-fade",
+      parts,
+      [],
+      [0, 1.4, 0],
+      0.7,
+      -0.21,
+      -0.25,
+      6000,
+      "orbit",
+      true,
+    );
+    await snap(name + "-eye", parts, [], [0, 1, 5], 1, 0, 0, 6000, "eye");
+    await snap(name + "-back", parts, [], [0, 1, 3], 1, -0.15, 0, 6000, "back");
+    await snap(name + "-high", parts, [], [0, 1, 0], 0.42, 0, 0, 6000, "high");
+    await snap(name + "-map", parts, [], [0, 1, 0], 0.43, 0, -0.4, 6000, "map");
+    await snap(name + "-far", parts, [], [0, 1, 0], 2, -0.15, 0.32);
+  }
+  // Render actual palette changes, including a multi-stage jump and a seek.
+  const cycle = [0, 1, 5, 7, null, 0, 7, null, 0, 7, 5, 1, 0].map((age) => {
+    fixture.clear();
+    block(0, -1, 0, "farmland");
+    if (age !== null) block(0, 0, 0, "wheat", { age });
+    return slabs();
+  });
+  const plants = { cycle: {}, dense: [] };
+  for (const mode of ["eye", "back", "high", "map"]) {
+    const counts = await page.evaluate(
+      ({ mode, cycle }) => {
+        const gl = canvas.getContext("webgl"),
+          pixels = new Uint8Array(canvas.width * canvas.height * 4),
+          hashes = [];
+        for (const parts of cycle) {
+          const pos =
+            mode === "eye"
+              ? [0.5, 1, 4]
+              : mode === "back"
+                ? [-0.7, 1, 2]
+                : [0.5, 1, 0.5];
+          preview({
+            parts,
+            entities: [],
+            pos,
+            zoom: mode === "eye" || mode === "back" ? 1 : 0.25,
+            tilt: -0.15,
+            turn: 0,
+            tick: 6000,
+            mode,
+            fade: false,
+          });
+          gl.readPixels(
+            0,
+            0,
+            canvas.width,
+            canvas.height,
+            gl.RGBA,
+            gl.UNSIGNED_BYTE,
+            pixels,
+          );
+          let h = 0;
+          for (const pixel of pixels) h = Math.imul(h ^ pixel, 16777619);
+          hashes.push(h);
+        }
+        return hashes.map((v) => hashes.indexOf(v));
+      },
+      { mode, cycle },
+    );
+    plants.cycle[mode] = counts;
+  }
+  for (const kind of ["empty", "grass", "wheat"]) {
+    fixture.clear();
+    if (kind !== "empty")
+      for (let x = -16; x < 16; x++)
+        for (let z = -16; z < 16; z++) {
+          if (kind === "grass") tuft(x, z, false);
+          else block(x, 0, z, "wheat", { age: (x + 16) % 8 });
+        }
+    const stats = await page.evaluate(
+      ({ parts, kind }) => {
+        layerModes = "0000000";
+        const gl = canvas.getContext("webgl"),
+          view = {
+            position: { x: 0, y: 0, z: 0 },
+            yaw: 0,
+            tick: 6000,
+            entities: [],
+            equipment: [],
+          };
+        const t = performance.now(),
+          scene = blockScene(parts, {}),
+          pose = cameraPose(
+            { mode: "high", turn: 0.2, zoom: 0.8, highPitch: -0.95, cut: null },
+            view,
+            scene,
+            1080 / 460,
+          );
+        const mesh = scene.mesh(10, 50, pose.anchor),
+          day = daylight(view);
+        const draw = () =>
+          render(mesh, new Float32Array(), pose, day.sky, 50, day);
+        const pixels = new Uint8Array(4),
+          sync = () =>
+            gl.readPixels(500, 220, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+        draw();
+        sync();
+        const update = performance.now() - t;
+        const ref = new Uint8Array(400 * 200 * 4);
+        gl.readPixels(340, 130, 400, 200, gl.RGBA, gl.UNSIGNED_BYTE, ref);
+        if (kind === "empty") globalThis.groundReference = ref;
+        let match = 0;
+        for (let i = 0; i < ref.length; i += 4)
+          if (
+            ref[i] === globalThis.groundReference[i] &&
+            ref[i + 1] === globalThis.groundReference[i + 1] &&
+            ref[i + 2] === globalThis.groundReference[i + 2]
+          )
+            match++;
+        // Seven warmup frames, then 35 synchronous draws (including readback).
+        const frame = [],
+          cpu = [];
+        for (let i = 0; i < 42; i++) {
+          const start = performance.now();
+          draw();
+          const submit = performance.now();
+          sync();
+          if (i > 6) {
+            cpu.push(submit - start);
+            frame.push(performance.now() - start);
+          }
+        }
+        const median = (a) => a.sort((a, b) => a - b)[Math.floor(a.length / 2)];
+        return {
+          kind,
+          groundMatchPercent: match / 800,
+          firstDrawMs: update,
+          vertexBytes: mesh.solid.byteLength,
+          syncMs: median(frame),
+          submitMs: median(cpu),
+          heapBytes: performance.memory?.usedJSHeapSize ?? null,
+          err: gl.getError(),
+        };
+      },
+      { parts: slabs(), kind },
+    );
+    if (stats.err) throw Error("WebGL error during vegetation comparison");
+    plants.dense.push(stats);
+  }
   const row = (list, z, s, yaw = -2.69) =>
     list.map((name, i) => ({
       x: (i - (list.length - 1) / 2) * s,
@@ -461,7 +675,7 @@ try {
       )
       .toFixed(2);
   }
-  console.log(JSON.stringify(stats));
+  console.log(JSON.stringify({ ...stats, plants }));
 } finally {
   await browser.close();
 }
