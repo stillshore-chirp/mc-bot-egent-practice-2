@@ -88,6 +88,8 @@ PRODUCT_PATTERNS = (
     "tests/governance/test_assets.py",
     "scripts/review-dashboard.mjs",
     "docs/observation-examples/view-sentries.png",
+    "docs/observation-examples/plant-stages.png",
+    "docs/observation-examples/grass-passage.png",
     ".npmrc",
     ".nvmrc",
     "src/**",

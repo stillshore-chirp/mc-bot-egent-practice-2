@@ -4,8 +4,8 @@
   "contactAssessment": null,
   "decision": "reviewed",
   "dependencyReview": "26e10bf02aa528979a0c4e6233fcf0d5971e405871f609afefd4be7de5fdb9da",
-  "reviewSha256": "a65058e020cca98f3ec2b683067f1f7fc95030760f6660b5b4b749795aa2d018",
-  "reviewedSet": "37ec668f7140d18d8c934c31fa07aad91f5e9d2b995ee355a1ddb56871588a05",
+  "reviewSha256": "a08e3bbf687863d68d3cf38b835123ebd0c764f27972cbd46c6c893f43703ff0",
+  "reviewedSet": "669c1b45d5a56b1f5c228e5f34e14811ffc5c0879c2ca2382146ff6eca8f1b2e",
   "entries": {
     "docs/observation-examples/answer-after.png": {
       "sha256": "08efec71609fc5d70de66155096cbf50d937175c03b048a11208bb44a3a24767",
@@ -478,14 +478,14 @@
       "evidence": "docs/observation-examples/ascent.webp"
     },
     "scripts/review-dashboard.mjs": {
-      "sha256": "1801073810f2aa550a45c8e383dc61ecf8d41e1430664223fe334be8b35d5ab5",
+      "sha256": "472c181d3f2d2d6a05bdb79daffa66ca81043ee80c3e971798695263b8d766a8",
       "source": "scripts/review-dashboard.mjs",
       "kind": "procedural",
       "method": "観測状態と独自部品・材質式による簡易表示",
       "license": "LicenseRef-Project",
       "scope": "source",
       "review": "docs/assets/review.md",
-      "evidence": "docs/observation-examples/view-day.png"
+      "evidence": "docs/observation-examples/grass-passage.png"
     },
     "src/dashboard/activity.ts": {
       "sha256": "70eddb7d003a6a012750f1d9485d55ec2d93b6cd950bf228777464b71f4ca1c5",
@@ -653,14 +653,14 @@
       "evidence": "docs/observation-examples/control-deck.png"
     },
     "src/dashboard/perspective.ts": {
-      "sha256": "98b65f6cd1f99dc4d8fc6c510e43f2815325a968a1ff646a770830102922e0aa",
+      "sha256": "fa0fe2fc92d59b110319c29d3569329d47e4fe3564313603407694722a763d4c",
       "source": "src/dashboard/perspective.ts",
       "kind": "procedural",
       "method": "観測状態と独自部品・材質式による簡易表示",
       "license": "LicenseRef-Project",
       "scope": "source",
       "review": "docs/assets/review.md",
-      "evidence": "docs/observation-examples/expedition-sleep.png"
+      "evidence": "docs/observation-examples/grass-passage.png"
     },
     "src/dashboard/recorder.ts": {
       "sha256": "bfd16e0276c3a2c90412ab4c06047c0df97d642ee4f0d44e61ee0bd9afd38c34",
@@ -693,14 +693,14 @@
       "evidence": "docs/observation-examples/expedition-manual.png"
     },
     "src/minecraft/display-block.ts": {
-      "sha256": "c440e7136e74821f47a7a450ac428cb5d999713f3870e99e890e2e99bbf27c23",
+      "sha256": "3e611702700a8d9b2c8cb4333eb4f6ab2f0413172d3cbc91ce4bc80d257f4144",
       "source": "src/minecraft/display-block.ts",
       "kind": "procedural",
       "method": "観測状態と独自部品・材質式による簡易表示",
       "license": "LicenseRef-Project",
       "scope": "source",
       "review": "docs/assets/review.md",
-      "evidence": "docs/observation-examples/view-day.png"
+      "evidence": "docs/observation-examples/plant-stages.png"
     },
     "src/minecraft/survey.ts": {
       "sha256": "21cec55722777f1e0953c90a12e0d52b7e19ad2f6dcf89e6f0e2e1a8cb8e55e1",
@@ -1364,6 +1364,36 @@
       "scope": "documentation",
       "review": "docs/assets/review.md",
       "evidence": "docs/observation-examples/goal-handoff-after.png"
+    },
+    "docs/observation-examples/grass-passage.png": {
+      "sha256": "85d2bf718cbde5a4f6de562322b64967b0c5c3d7dafb73f64e0cd338a5ece7d0",
+      "source": "scripts/review-dashboard.mjs",
+      "kind": "test-capture",
+      "method": "草むらと柵・石塀の合成配置を一人称で撮影",
+      "license": "LicenseRef-Project",
+      "scope": "documentation",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/grass-passage.png"
+    },
+    "docs/observation-examples/plant-stages.png": {
+      "sha256": "6ef09b00648755a09dca12cddbc7c9a18d972f6c9ca7fdc41bd6e5e4b80f7f28",
+      "source": "scripts/review-dashboard.mjs",
+      "kind": "test-capture",
+      "method": "作物の段階別の合成配置を周辺地形の投影で撮影",
+      "license": "LicenseRef-Project",
+      "scope": "documentation",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/plant-stages.png"
+    },
+    "src/dashboard/plants.ts": {
+      "sha256": "3c3ce971b3a8c8a76893ce9e57737256ec3a79e652763901f066138b89134c2e",
+      "source": "src/dashboard/plants.ts",
+      "kind": "procedural",
+      "method": "観測した生育値、実の有無、位置から独自の葉・穂・実の立体形状を生成",
+      "license": "LicenseRef-Project",
+      "scope": "source",
+      "review": "docs/assets/review.md",
+      "evidence": "docs/observation-examples/plant-stages.png"
     }
   },
   "excludedDependencyAssets": {

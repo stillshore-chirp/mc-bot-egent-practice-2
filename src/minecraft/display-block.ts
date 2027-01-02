@@ -4,7 +4,7 @@ import type { Bot } from "mineflayer";
 export const layers = [
   [
     "葉・草花",
-    /leaves|sapling|vine|fern|flower|grass$|mushroom|azalea|bush|petals|roots|tulip|poppy|dandelion|orchid|lily|daisy|cornflower|bamboo$|sugar_cane|wheat|carrots|potatoes|kelp|cactus|moss_carpet|lichen|dripleaf|rose|peony|lilac|allium|beetroot|propagule|snowdrop/u,
+    /leaves|sapling|vine|fern|flower|grass$|mushroom|azalea|bush|petals|roots|tulip|poppy|dandelion|orchid|lily|daisy|cornflower|bamboo$|sugar_cane|wheat|carrots|potatoes|kelp|cactus|moss_carpet|lichen|dripleaf|rose|peony|lilac|allium|beetroot|nether_wart$|propagule|snowdrop/u,
   ],
   ["幹・原木", /_log$|_wood$|_stem$|_hyphae$/u],
   ["ガラス・鉄格子", /glass|iron_bars/u],
@@ -47,9 +47,24 @@ function blockProperties(
 // Send orientation and visible state once per local palette, never block entities.
 export function displayForm(registry: Registry, state: number) {
   const block = registry.blocksByStateId[state];
+  if (!block) return;
   if (
-    !block ||
-    !/(?:_bed|chest|furnace|smoker|barrel|table|lectern|bookshelf|loom|grindstone|anvil|hopper|campfire|torch|ladder|rail|lantern|beehive|bee_nest|observer|dispenser|dropper|piston|pumpkin|bell|stonecutter|brewing_stand|cauldron|candle|cake|composter|jukebox|decorated_pot|repeater|comparator|_sign|_banner|_door|copper_bulb|redstone_lamp|_button|pressure_plate|lever|flower_pot|mushroom|_rod|beacon|chain|_head|_skull|tnt|_tulip|dandelion|orchid|poppy|daisy|cornflower|lily_of_the_valley|allium|eyeblossom|azure_bluet|_sapling|_fungus|sea_pickle|end_portal_frame)$/u.test(
+    /^(wheat|carrots|potatoes|beetroots|sweet_berry_bush|nether_wart)$/u.test(
+      block.name,
+    )
+  ) {
+    const value = blockProperties(block, state - block.minStateId).get("age");
+    return value === undefined ? undefined : { age: Number(value) };
+  }
+  if (block.name === "cave_vines" || block.name === "cave_vines_plant") {
+    return {
+      berries:
+        blockProperties(block, state - block.minStateId).get("berries") ===
+        true,
+    };
+  }
+  if (
+    !/(?:^tall_grass|_bed|chest|furnace|smoker|barrel|table|lectern|bookshelf|loom|grindstone|anvil|hopper|campfire|torch|ladder|rail|lantern|beehive|bee_nest|observer|dispenser|dropper|piston|pumpkin|bell|stonecutter|brewing_stand|cauldron|candle|cake|composter|jukebox|decorated_pot|repeater|comparator|_sign|_banner|_door|copper_bulb|redstone_lamp|_button|pressure_plate|lever|flower_pot|mushroom|_rod|beacon|chain|_head|_skull|tnt|_tulip|dandelion|orchid|poppy|daisy|cornflower|lily_of_the_valley|allium|eyeblossom|azure_bluet|_sapling|_fungus|sea_pickle|end_portal_frame)$/u.test(
       block.name,
     )
   )
