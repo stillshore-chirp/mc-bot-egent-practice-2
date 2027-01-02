@@ -1,3 +1,4 @@
+import { plantModels } from "./plants.js";
 import { materials as pixelMaterials } from "./materials.js";
 import { creatures } from "./creatures.js";
 import { itemModels } from "./item-models.js";
@@ -7,6 +8,7 @@ ${pixelMaterials}
 ${creatures}
 ${itemModels}
 ${furnitureModels}
+${plantModels}
 // Natural transparency is independent of the operator's additional layer fade.
 function materialOpacity(name) {
   if (name === "glass" || name === "glass_pane") return 0.18;
@@ -152,7 +154,7 @@ function blockScene(parts, cache) {
       const model = slab.models?.[id];
       const boxes =
         name
-          ? furniture(name, model?.form, model?.boxes)
+          ? cropBoxes(name, model?.form) ?? furniture(name, model?.form, model?.boxes)
           : model?.boxes;
       return {
         name,
