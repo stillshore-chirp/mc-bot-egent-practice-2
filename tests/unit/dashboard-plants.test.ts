@@ -14,7 +14,7 @@ function block(name: string) {
   if (!b) throw Error(name);
   return b;
 }
-function render(code: string, data: unknown) {
+function render(code: string, data: unknown): unknown {
   return new Script(perspective + "\n" + code).runInNewContext({
     data,
     atob,
